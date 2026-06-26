@@ -1,6 +1,22 @@
 #!/usr/bin/env sh
-# st-new — scaffold a new super-tool.
-# Usage: st-new <name> [--type shell|python|node|rust]
+# MANPAGE >>>
+# NAME
+#     st-new — scaffold a new super-tool
+# SYNOPSIS
+#     st-new <name> [--type shell|python|node|rust]
+# DESCRIPTION
+#     Creates a tool skeleton already wired into the repo conventions: logging
+#     to stderr (ST_LOG_LEVEL), run-stamped output under var/out, and an
+#     embedded MANPAGE block. <name> must be lowercase kebab-case.
+# OPTIONS
+#     -t, --type TYPE   shell (default): one executable script in bin/
+#                       python|node|rust: source in tools/<name>/ + a bin/ launcher
+# EXAMPLES
+#     st-new myhello                 # shell tool -> bin/myhello
+#     st-new fetchdata --type python # tools/fetchdata/ + bin/fetchdata
+# SEE ALSO
+#     st-man - st-clean - README.md
+# MANPAGE <<<
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -11,11 +27,7 @@ TYPE="shell"
 while [ $# -gt 0 ]; do
   case "$1" in
     -t|--type) TYPE="${2:-}"; shift 2 ;;
-    -h|--help)
-      printf 'Usage: st-new <name> [--type shell|python|node|rust]\n'
-      printf '  shell  (default)  one executable script in bin/\n'
-      printf '  python|node|rust  source in tools/<name>/ + a launcher in bin/<name>\n'
-      exit 0 ;;
+    -h|--help) exec "$ROOT/bin/st-man" st-new ;;
     -*) die "unknown flag: $1" ;;
     *)  [ -z "$NAME" ] && NAME="$1" || die "unexpected argument: $1"; shift ;;
   esac
@@ -36,12 +48,22 @@ case "$TYPE" in
   shell)
     write_exec "$BIN" <<EOF
 #!/usr/bin/env sh
-# $NAME — TODO: describe what this does.
+# MANPAGE >>>
+# NAME
+#     $NAME — TODO: one-line description
+# SYNOPSIS
+#     $NAME [args]
+# DESCRIPTION
+#     TODO: what this tool does.
+# SEE ALSO
+#     st-man
+# MANPAGE <<<
 set -eu
-. "\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)/lib/common.sh"
+ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+. "\$ROOT/lib/common.sh"
 
 case "\${1:-}" in
-  -h|--help) printf 'Usage: $NAME [args]\n'; exit 0 ;;
+  -h|--help) exec "\$ROOT/bin/st-man" $NAME ;;
 esac
 
 # Diagnostics -> stderr via log_* (level: ST_LOG_LEVEL); data -> stdout.
@@ -62,6 +84,18 @@ EOF
     cat > "$DIR/main.py" <<EOF
 #!/usr/bin/env python3
 """$NAME — TODO: describe what this does."""
+# MANPAGE >>>
+# NAME
+#     $NAME — TODO: one-line description
+# SYNOPSIS
+#     $NAME [args]
+# DESCRIPTION
+#     TODO: what this tool does.
+# ENVIRONMENT
+#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+# SEE ALSO
+#     st-man
+# MANPAGE <<<
 import argparse
 import logging
 import os
@@ -117,7 +151,18 @@ EOF
     mkdir -p "$DIR"
     cat > "$DIR/index.mjs" <<EOF
 #!/usr/bin/env node
-// $NAME — TODO: describe what this does.
+// MANPAGE >>>
+// NAME
+//     $NAME — TODO: one-line description
+// SYNOPSIS
+//     $NAME [args]
+// DESCRIPTION
+//     TODO: what this tool does.
+// ENVIRONMENT
+//     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+// SEE ALSO
+//     st-man
+// MANPAGE <<<
 import { mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -166,6 +211,18 @@ EOF
     cargo new --quiet --bin "$DIR" --name "$NAME"
     cat > "$DIR/src/main.rs" <<EOF
 //! $NAME — TODO: describe what this does.
+// MANPAGE >>>
+// NAME
+//     $NAME — TODO: one-line description
+// SYNOPSIS
+//     $NAME [args]
+// DESCRIPTION
+//     TODO: what this tool does.
+// ENVIRONMENT
+//     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+// SEE ALSO
+//     st-man
+// MANPAGE <<<
 use std::{env, fs, path::PathBuf};
 
 fn main() {

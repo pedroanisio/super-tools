@@ -161,9 +161,47 @@ drops can't contaminate the repo). When you're ready, refactor it into a real to
 (`tools/<name>/` + a `bin/<name>` launcher, wired into the logging / `var/` / run-id
 conventions) and delete the original. See [`_ingest_bin/README.md`](_ingest_bin/README.md).
 
+## Tool manpages
+
+Every tool embeds its own manpage as a comment block, so documentation lives next
+to the code and a repo-wide tool can read it **without executing anything**.
+
+The block is delimited by `MANPAGE >>>` … `MANPAGE <<<` and uses classic man
+sections (`NAME`, `SYNOPSIS`, `DESCRIPTION`, `OPTIONS`, `EXAMPLES`, `EXIT STATUS`,
+`ENVIRONMENT`, `SEE ALSO`). The comment leader (`#` or `//`) is stripped on render,
+so the same format works in shell, Python, Node, and Rust. The first line under
+`NAME` must read `tool — one-line summary`.
+
+```sh
+# MANPAGE >>>
+# NAME
+#     mytool — do the thing
+# SYNOPSIS
+#     mytool [--flag] ARG
+# DESCRIPTION
+#     A short paragraph on what it does.
+# OPTIONS
+#     --flag   what it changes
+# MANPAGE <<<
+```
+
+`st-man` is the repo-wide processor:
+
+```sh
+st-man                  # whatis-style list of every tool + its summary
+st-man mytool           # render one tool's full manpage (bold headers on a TTY)
+st-man --check          # exit non-zero if any tool lacks a manpage (CI gate)
+st-man --index TOOLS.md # regenerate a Markdown index of all tools
+```
+
+It looks for the block in `bin/<tool>` first, then the tool's source under
+`tools/<tool>/`. `st-new` scaffolds the block automatically, and scaffolded tools
+route `--help` to `st-man`, so following the format is the path of least resistance.
+
 ## Conventions
 
 - Tool names are short, lowercase, `kebab-case`.
 - Every `bin/` entry has a shebang and the executable bit.
+- Every tool embeds a `MANPAGE` block (verify with `st-man --check`).
 - Keep each tool self-contained; share only via `lib/` and only when it earns its keep.
 - A tool should print useful `--help` / usage when run wrong.

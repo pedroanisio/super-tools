@@ -46,6 +46,34 @@ Exit codes
 
 from __future__ import annotations
 
+# MANPAGE >>>
+# NAME
+#     psd-spec-fetch — extract Adobe's PSD/PSB spec to provenance-stamped Markdown
+# SYNOPSIS
+#     psd-spec-fetch [-o FILE] [--url URL] [--no-fallback]
+#                    [--save-html] [--json] [--timeout S] [--allow-unverified]
+# DESCRIPTION
+#     Fetches Adobe's authoritative Photoshop file-format specification and
+#     mechanically transcribes its headings, paragraphs, and tables to Markdown
+#     with a full provenance block (URL, HTTP status, SHA-256, run id, revision).
+#     It does NOT interpret or validate the spec. By default output lands in
+#     var/out/psd-spec-fetch/<run-id>/; the md path is printed on stdout.
+# OPTIONS
+#     -o FILE            output path (default: run-stamped under var/out)
+#     --url URL          source URL to fetch
+#     --no-fallback      do not fall back to the Internet Archive snapshot
+#     --save-html        also write the exact fetched bytes (source.html)
+#     --json             also write a provenance.json sidecar
+#     --timeout S        HTTP timeout in seconds (default 30)
+#     --allow-unverified emit output even if expected spec markers are absent
+# EXIT STATUS
+#     0  ok      2  could not retrieve source      3  not the expected spec
+# ENVIRONMENT
+#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
+# SEE ALSO
+#     st-man - README.md
+# MANPAGE <<<
+
 import argparse
 import datetime as _dt
 import hashlib
