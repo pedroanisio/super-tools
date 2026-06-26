@@ -1,0 +1,115 @@
+#!/usr/bin/env sh
+# st-new — scaffold a new super-tool.
+# Usage: st-new <name> [--type shell|python|node|rust]
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$ROOT/lib/common.sh"
+
+NAME=""
+TYPE="shell"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -t|--type) TYPE="${2:-}"; shift 2 ;;
+    -h|--help)
+      printf 'Usage: st-new <name> [--type shell|python|node|rust]\n'
+      printf '  shell  (default)  one executable script in bin/\n'
+      printf '  python|node|rust  source in tools/<name>/ + a launcher in bin/<name>\n'
+      exit 0 ;;
+    -*) die "unknown flag: $1" ;;
+    *)  [ -z "$NAME" ] && NAME="$1" || die "unexpected argument: $1"; shift ;;
+  esac
+done
+
+[ -n "$NAME" ] || die "missing tool name. Try: st-new <name> [--type ...]"
+printf '%s' "$NAME" | grep -qE '^[a-z][a-z0-9-]*$' \
+  || die "name must be lowercase kebab-case (got: $NAME)"
+
+BIN="$ROOT/bin/$NAME"
+DIR="$ROOT/tools/$NAME"
+[ -e "$BIN" ] && die "bin/$NAME already exists"
+[ -e "$DIR" ] && die "tools/$NAME already exists"
+
+write_exec() { cat > "$1"; chmod +x "$1"; }
+
+case "$TYPE" in
+  shell)
+    write_exec "$BIN" <<EOF
+#!/usr/bin/env sh
+# $NAME — TODO: describe what this does.
+set -eu
+. "\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)/lib/common.sh"
+
+case "\${1:-}" in
+  -h|--help|"") printf 'Usage: $NAME [args]\n'; exit 0 ;;
+esac
+
+echo "hello from $NAME: \$*"
+EOF
+    echo "Created bin/$NAME (shell)"
+    ;;
+
+  python)
+    mkdir -p "$DIR"
+    cat > "$DIR/main.py" <<EOF
+#!/usr/bin/env python3
+"""$NAME — TODO: describe what this does."""
+import argparse
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="$NAME")
+    p.add_argument("args", nargs="*", help="positional args")
+    ns = p.parse_args()
+    print(f"hello from $NAME: {ns.args}")
+
+
+if __name__ == "__main__":
+    main()
+EOF
+    write_exec "$BIN" <<EOF
+#!/usr/bin/env sh
+set -eu
+ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+exec python3 "\$ROOT/tools/$NAME/main.py" "\$@"
+EOF
+    echo "Created tools/$NAME/main.py + bin/$NAME (python)"
+    ;;
+
+  node)
+    mkdir -p "$DIR"
+    cat > "$DIR/index.mjs" <<EOF
+#!/usr/bin/env node
+// $NAME — TODO: describe what this does.
+const args = process.argv.slice(2);
+console.log("hello from $NAME:", args);
+EOF
+    write_exec "$BIN" <<EOF
+#!/usr/bin/env sh
+set -eu
+ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+exec node "\$ROOT/tools/$NAME/index.mjs" "\$@"
+EOF
+    echo "Created tools/$NAME/index.mjs + bin/$NAME (node)"
+    ;;
+
+  rust)
+    have cargo || die "cargo not found — install Rust to scaffold a rust tool"
+    cargo new --quiet --bin "$DIR" --name "$NAME"
+    write_exec "$BIN" <<EOF
+#!/usr/bin/env sh
+# Launcher: builds a release binary on first run, then execs it.
+set -eu
+ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+MANIFEST="\$ROOT/tools/$NAME/Cargo.toml"
+BINPATH="\$ROOT/tools/$NAME/target/release/$NAME"
+[ -x "\$BINPATH" ] || cargo build --quiet --release --manifest-path "\$MANIFEST"
+exec "\$BINPATH" "\$@"
+EOF
+    echo "Created tools/$NAME/ (cargo) + bin/$NAME (rust)"
+    ;;
+
+  *) die "unknown type: $TYPE (shell|python|node|rust)" ;;
+esac
+
+echo "Run it: $NAME --help"
