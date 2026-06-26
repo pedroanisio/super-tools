@@ -19,6 +19,7 @@ super-tools/
   tools/          # source for multi-file tools; bin/<name> launches them
   lib/            # optional shared helpers (e.g. common.sh)
   var/            # ALL ephemeral output — git-ignored, never committed
+  _ingest_bin/    # landing zone: raw drops awaiting refactor into tools
   setup.sh        # adds bin/ to your PATH (idempotent)
 ```
 
@@ -50,7 +51,7 @@ out=$(st_dir out);     echo "result" > "$out/report.txt"
 tmp=$(st_tmpfile .json)                       # unique temp file under var/tmp/<tool>
 
 # python / node tools get ST_VAR in the environment (set by their launcher);
-# the st-new templates include a var_dir()/varDir() helper.
+# the st-new templates include an out_dir()/outDir() helper.
 ```
 
 Relocate the whole tree (e.g. out of the repo) by setting `ST_VAR`:
@@ -67,6 +68,62 @@ st-clean              # wipe var/tmp (default, always safe)
 st-clean cache        # wipe recomputable results
 st-clean all --yes    # wipe everything under var/ (out/log included)
 ```
+
+## Logging
+
+All tools share one logging convention (helpers in [`lib/common.sh`](lib/common.sh)):
+
+- **Diagnostics → stderr, data → stdout.** Keeps tools pipe-friendly — `mytool | jq`
+  sees real output, never log noise.
+- **Levels** via `ST_LOG_LEVEL` = `debug | info | warn | error` (default `info`).
+- **Color** auto-enables on a TTY; disable with `NO_COLOR`.
+
+```sh
+log_debug "cache miss for $key"
+log_info  "processed $n files"
+log_warn  "retrying ($i/3)"
+log_error "bad config"          # or:  die "bad config"   (logs at error + exits 1)
+```
+
+```sh
+ST_LOG_LEVEL=debug mytool        # show everything
+ST_LOG_LEVEL=error mytool        # errors only
+```
+
+Persist logs under `var/log` (opt-in — one file per run, named by run id):
+
+```sh
+log_to_var                       # in the tool: enables file logging (sets $ST_LOG_FILE)
+# subsequent log_* lines also append to var/log/mytool/<run-id>.log
+```
+
+Other languages follow the same convention (stderr, level from `ST_LOG_LEVEL`); the
+`st-new` python/node templates ship a logger wired up this way.
+
+## Traceable output (run ids)
+
+Every run stamps its output with a sortable, unique **run id**, so results never
+collide and trace back to the run that produced them.
+
+```sh
+out=$(st_out)                    # var/out/mytool/<run-id>/  (created)
+echo "result" > "$out/report.json"
+```
+
+`st_run_id` generates the id once per process and exports `ST_RUN_ID`, so:
+
+- the **same id** names the output dir (`st_out`) *and* the log file (`log_to_var`)
+  — a run's results and its logs line up by id;
+- the format `<UTC timestamp>-<random>` (e.g. `20260626T142530Z-3f9a1c`) is
+  ULID-like — lexicographically sortable, so `ls var/out/mytool` lists runs in
+  time order;
+- export `ST_RUN_ID` before calling another tool to **correlate a whole pipeline**
+  of runs under one id.
+
+Python/Node/Rust tools inherit `ST_RUN_ID` from their launcher's environment, so a
+shell tool and the python tool it calls share one id automatically. (Want true
+ULIDs/UUIDs? A tool can drop in a library — the default scheme is sortable and
+dependency-free.)
 
 ## Setup
 
@@ -95,6 +152,14 @@ st-new fastthing --type rust   # rust tool   -> tools/fastthing/ (cargo) + bin/f
 ```
 
 Or by hand: drop an executable file in `bin/` (`chmod +x`), give it a shebang, done.
+
+### Ingesting a raw script (`_ingest_bin/`)
+
+Got a script you want to *become* a tool but don't have time to conform now? Drop
+it in [`_ingest_bin/`](_ingest_bin/) — a git-ignored landing zone (so unfinished
+drops can't contaminate the repo). When you're ready, refactor it into a real tool
+(`tools/<name>/` + a `bin/<name>` launcher, wired into the logging / `var/` / run-id
+conventions) and delete the original. See [`_ingest_bin/README.md`](_ingest_bin/README.md).
 
 ## Conventions
 

@@ -1,0 +1,8 @@
+# _ingest_bin/ is a landing zone: drop raw scripts/files here to await being
+# refactored into proper tools (bin/ launcher + tools/<name>/, with the logging,
+# var/ output, and run-id conventions). Until then they are NOT committed —
+# this ignores everything here except the docs, so half-baked drops can't
+# contaminate git. Once a file is ingested into a tool, remove it from here.
+*
+!.gitignore
+!README.md
