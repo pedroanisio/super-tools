@@ -16,7 +16,9 @@
 # OPTIONS
 #     (no TOOL), --list   list every tool with its one-line NAME summary
 #     TOOL                render that tool's full manpage
-#     --check             exit non-zero if any tool lacks a manpage; list them
+#     --check             gate: every tool must have a manpage AND respond to
+#                         --help (manpage-bearing tools are run with --help to
+#                         verify); exits non-zero and lists any that fail
 #     --index [FILE]      write a Markdown index of all tools (stdout or FILE)
 # EXAMPLES
 #     st-man                    # whatis-style list of all tools
@@ -96,12 +98,30 @@ list_all() {
   done
 }
 
+# Run <tool> --help safely; ok = exit 0 AND non-empty output. Only ever called
+# for tools that already have a manpage, so --help is wired and side-effect-free.
+_help_ok() {
+  if have timeout; then
+    _o=$(timeout 10 "$ROOT/bin/$1" --help </dev/null 2>/dev/null) || return 1
+  else
+    _o=$("$ROOT/bin/$1" --help </dev/null 2>/dev/null) || return 1
+  fi
+  [ -n "$_o" ]
+}
+
 check_all() {
   _miss=0
   for t in $(_tools); do
-    _man_file "$t" >/dev/null || { warn "missing manpage: $t"; _miss=$((_miss+1)); }
+    if ! _man_file "$t" >/dev/null; then
+      warn "missing manpage: $t"; _miss=$((_miss+1)); continue
+    fi
+    if ! _help_ok "$t"; then
+      warn "$t: has a manpage but --help did not respond (exit!=0 or no output)"
+      _miss=$((_miss+1))
+    fi
   done
-  [ "$_miss" -eq 0 ] && log_info "all tools have a manpage" || die "$_miss tool(s) without a manpage"
+  [ "$_miss" -eq 0 ] && log_info "all tools have a manpage and respond to --help" \
+    || die "$_miss issue(s) found"
 }
 
 index_md() {

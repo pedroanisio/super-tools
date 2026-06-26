@@ -139,6 +139,7 @@ EOF
 #!/usr/bin/env sh
 set -eu
 ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+for a in "\$@"; do case "\$a" in -h|--help) exec "\$ROOT/bin/st-man" $NAME ;; esac; done
 export ST_ROOT="\$ROOT" ST_VAR="\${ST_VAR:-\$ROOT/var}"
 : "\${ST_RUN_ID:=\$(date -u '+%Y%m%dT%H%M%SZ')-\$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
 export ST_RUN_ID
@@ -198,6 +199,7 @@ EOF
 #!/usr/bin/env sh
 set -eu
 ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+for a in "\$@"; do case "\$a" in -h|--help) exec "\$ROOT/bin/st-man" $NAME ;; esac; done
 export ST_ROOT="\$ROOT" ST_VAR="\${ST_VAR:-\$ROOT/var}"
 : "\${ST_RUN_ID:=\$(date -u '+%Y%m%dT%H%M%SZ')-\$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
 export ST_RUN_ID
@@ -249,6 +251,7 @@ EOF
 # Launcher: builds a release binary on first run, then execs it.
 set -eu
 ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+for a in "\$@"; do case "\$a" in -h|--help) exec "\$ROOT/bin/st-man" $NAME ;; esac; done
 export ST_ROOT="\$ROOT" ST_VAR="\${ST_VAR:-\$ROOT/var}"  # ephemeral output under var/
 : "\${ST_RUN_ID:=\$(date -u '+%Y%m%dT%H%M%SZ')-\$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
 export ST_RUN_ID

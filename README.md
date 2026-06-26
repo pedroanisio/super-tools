@@ -202,6 +202,8 @@ route `--help` to `st-man`, so following the format is the path of least resista
 
 - Tool names are short, lowercase, `kebab-case`.
 - Every `bin/` entry has a shebang and the executable bit.
-- Every tool embeds a `MANPAGE` block (verify with `st-man --check`).
+- Every tool embeds a `MANPAGE` block and **must respond to `-h`/`--help`** by
+  rendering it (side-effect-free). `st-man --check` enforces both. Multi-file
+  tools intercept `--help` in their launcher, so it works even if the runtime's
+  dependencies are missing.
 - Keep each tool self-contained; share only via `lib/` and only when it earns its keep.
-- A tool should print useful `--help` / usage when run wrong.
