@@ -1,0 +1,18 @@
+# var/ is the home for all ephemeral, script-generated files:
+# outputs, intermediate/process results, caches, logs, scratch temp.
+#
+# Nothing in here is ever committed. This rule ignores everything in var/
+# except this file itself — so the directory exists after a fresh clone
+# (tools have somewhere to write) but its contents can never contaminate git,
+# not even via `git add -A` or an explicit `git add var/...`.
+#
+# Conventional layout (created on demand by tools — see lib/common.sh `st_dir`):
+#   var/out/<tool>/     outputs you may want to keep or inspect
+#   var/cache/<tool>/   recomputable intermediate / process results
+#   var/tmp/<tool>/     throwaway scratch, safe to wipe anytime
+#   var/log/<tool>/     run logs
+#
+# Relocate entirely with the ST_VAR env var (e.g. ST_VAR=$HOME/.cache/super-tools).
+
+*
+!.gitignore

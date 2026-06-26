@@ -44,6 +44,8 @@ case "\${1:-}" in
   -h|--help|"") printf 'Usage: $NAME [args]\n'; exit 0 ;;
 esac
 
+# Ephemeral output goes under var/ (git-ignored). Get a dir with st_dir:
+#   out=\$(st_dir out); echo "result" > "\$out/result.txt"
 echo "hello from $NAME: \$*"
 EOF
     echo "Created bin/$NAME (shell)"
@@ -55,6 +57,18 @@ EOF
 #!/usr/bin/env python3
 """$NAME — TODO: describe what this does."""
 import argparse
+import os
+from pathlib import Path
+
+# Ephemeral output lives under var/ (git-ignored). ST_VAR is set by the launcher.
+VAR = Path(os.environ.get("ST_VAR") or Path(__file__).resolve().parents[2] / "var")
+
+
+def var_dir(category: str, sub: str = "") -> Path:
+    """Return a created dir under var/<category>/$NAME[/<sub>]."""
+    d = VAR / category / "$NAME" / sub
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def main() -> None:
@@ -62,6 +76,7 @@ def main() -> None:
     p.add_argument("args", nargs="*", help="positional args")
     ns = p.parse_args()
     print(f"hello from $NAME: {ns.args}")
+    # e.g. (var_dir("out") / "result.txt").write_text("...")
 
 
 if __name__ == "__main__":
@@ -71,6 +86,7 @@ EOF
 #!/usr/bin/env sh
 set -eu
 ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+export ST_ROOT="\$ROOT" ST_VAR="\${ST_VAR:-\$ROOT/var}"
 exec python3 "\$ROOT/tools/$NAME/main.py" "\$@"
 EOF
     echo "Created tools/$NAME/main.py + bin/$NAME (python)"
@@ -81,13 +97,30 @@ EOF
     cat > "$DIR/index.mjs" <<EOF
 #!/usr/bin/env node
 // $NAME — TODO: describe what this does.
+import { mkdirSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Ephemeral output lives under var/ (git-ignored). ST_VAR is set by the launcher.
+const VAR = process.env.ST_VAR ||
+  resolve(dirname(fileURLToPath(import.meta.url)), "../..", "var");
+
+/** Return a created dir under var/<category>/$NAME[/<sub>]. */
+function varDir(category, sub = "") {
+  const d = join(VAR, category, "$NAME", sub);
+  mkdirSync(d, { recursive: true });
+  return d;
+}
+
 const args = process.argv.slice(2);
 console.log("hello from $NAME:", args);
+// e.g. writeFileSync(join(varDir("out"), "result.txt"), "...")
 EOF
     write_exec "$BIN" <<EOF
 #!/usr/bin/env sh
 set -eu
 ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+export ST_ROOT="\$ROOT" ST_VAR="\${ST_VAR:-\$ROOT/var}"
 exec node "\$ROOT/tools/$NAME/index.mjs" "\$@"
 EOF
     echo "Created tools/$NAME/index.mjs + bin/$NAME (node)"
@@ -101,6 +134,7 @@ EOF
 # Launcher: builds a release binary on first run, then execs it.
 set -eu
 ROOT=\$(CDPATH= cd -- "\$(dirname -- "\$0")/.." && pwd)
+export ST_ROOT="\$ROOT" ST_VAR="\${ST_VAR:-\$ROOT/var}"  # ephemeral output under var/
 MANIFEST="\$ROOT/tools/$NAME/Cargo.toml"
 BINPATH="\$ROOT/tools/$NAME/target/release/$NAME"
 [ -x "\$BINPATH" ] || cargo build --quiet --release --manifest-path "\$MANIFEST"

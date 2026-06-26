@@ -18,10 +18,55 @@ super-tools/
   bin/            # everything here is on PATH — each entry is one tool
   tools/          # source for multi-file tools; bin/<name> launches them
   lib/            # optional shared helpers (e.g. common.sh)
+  var/            # ALL ephemeral output — git-ignored, never committed
   setup.sh        # adds bin/ to your PATH (idempotent)
 ```
 
 There is intentionally **no central dispatcher** — tools don't know about each other.
+
+## Ephemeral files (`var/`)
+
+Every transient file a tool produces — outputs, intermediate/process results,
+caches, logs, scratch temp — goes under [`var/`](var/). It can **never** land in a
+commit by accident: `var/.gitignore` ignores everything inside it except itself, so
+`git add -A` and even an explicit `git add var/foo` are no-ops. (Only a deliberate
+`git add -f` can override that — true of any git-ignored file.) The directory still
+exists after a fresh clone, so tools always have somewhere to write.
+
+Conventional layout (subdirs are created on demand, namespaced by tool):
+
+```
+var/out/<tool>/      outputs you may want to keep or inspect
+var/cache/<tool>/    recomputable intermediate / process results
+var/tmp/<tool>/      throwaway scratch, safe to wipe anytime
+var/log/<tool>/      run logs
+```
+
+Get a path from any tool instead of hardcoding one:
+
+```sh
+# shell (after sourcing lib/common.sh)
+out=$(st_dir out);     echo "result" > "$out/report.txt"
+tmp=$(st_tmpfile .json)                       # unique temp file under var/tmp/<tool>
+
+# python / node tools get ST_VAR in the environment (set by their launcher);
+# the st-new templates include a var_dir()/varDir() helper.
+```
+
+Relocate the whole tree (e.g. out of the repo) by setting `ST_VAR`:
+
+```sh
+ST_VAR=$HOME/.cache/super-tools mytool        # per-run
+export ST_VAR=$HOME/.cache/super-tools        # for the session
+```
+
+Clean up with `st-clean`:
+
+```sh
+st-clean              # wipe var/tmp (default, always safe)
+st-clean cache        # wipe recomputable results
+st-clean all --yes    # wipe everything under var/ (out/log included)
+```
 
 ## Setup
 

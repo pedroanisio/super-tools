@@ -31,7 +31,9 @@ target/
 **/*.rs.bk
 # Note: Cargo.lock is committed — tools here are binaries, not libraries.
 
-# --- misc ---
+# --- ephemeral output ---
+# All script-generated files live under var/, which is self-ignoring via its
+# own var/.gitignore. Stray ephemerals outside var/ are caught here too.
 *.log
 .tmp/
 scratch/
