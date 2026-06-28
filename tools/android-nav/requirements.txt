@@ -1,0 +1,13 @@
+# android-nav has NO Python package dependencies — it is pure stdlib.
+#
+# Its real requirement is the Android platform-tools (`adb`) on PATH, plus one
+# reachable device or emulator with USB debugging enabled. Those are SYSTEM
+# tools, not pip packages, so there is nothing to `pip install` here.
+#
+#   Linux (Debian/Ubuntu):  sudo apt install android-tools-adb
+#   macOS (Homebrew):        brew install android-platform-tools
+#   Any OS (official):       https://developer.android.com/tools/releases/platform-tools
+#
+# An APK package-name probe optionally uses `aapt`/`aapt2` from the Android
+# build-tools if present; otherwise the name is detected by diffing the
+# installed-package list, or you pass --package explicitly.
