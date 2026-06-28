@@ -1,0 +1,9 @@
+# Install into a tool-local venv (the bin/extract-url launcher prefers it):
+#   cd tools/extract-url && uv venv .venv && uv pip install -r requirements.txt
+# (or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt)
+requests
+trafilatura
+beautifulsoup4
+lxml
+fake-useragent
+playwright
