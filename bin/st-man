@@ -45,16 +45,19 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 START='MANPAGE[[:space:]]*>>>'
 END='MANPAGE[[:space:]]*<<<'
 
-# Print a file's manpage text with comment leaders (# // -- ; *) stripped.
+# Print a file's FIRST manpage block with comment leaders (# // -- ; *) stripped.
+# Only the first block is read, so a file that embeds example manpages — e.g.
+# st-new's scaffold templates — renders just its own page, not every block glued
+# together (and its KEYWORDS don't pick up the templates' placeholder tags).
 _man_text() {
   awk -v s="$START" -v e="$END" '
-    $0 ~ e { inblk=0 }
+    $0 ~ s && !inblk { inblk=1; next }
+    inblk && $0 ~ e  { exit }
     inblk {
       line=$0
       sub(/^[[:space:]]*(#|\/\/|--|;|\*)[[:space:]]?/, "", line)
       print line
     }
-    $0 ~ s { inblk=1 }
   ' "$1"
 }
 
