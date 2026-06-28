@@ -18,6 +18,8 @@
 #     st-clean                # wipe var/tmp
 #     st-clean cache
 #     st-clean all --yes
+# KEYWORDS
+#     clean cleanup wipe gc var ephemeral cache tmp logs housekeeping delete prune
 # SEE ALSO
 #     st-man - README.md (the var/ convention)
 # MANPAGE <<<

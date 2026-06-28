@@ -50,6 +50,9 @@ from __future__ import annotations
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
 #     0  saved      1  capture failed      130  interrupted
+# KEYWORDS
+#     screenshot webpage capture image png jpeg full-page playwright chromium
+#     headless render stitch retina url web thumbnail
 # SEE ALSO
 #     page-archive - st-man
 # MANPAGE <<<

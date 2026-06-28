@@ -70,6 +70,9 @@ from __future__ import annotations
 #     0  ok      2  could not retrieve source      3  not the expected spec
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
+# KEYWORDS
+#     photoshop psd psb adobe spec specification file-format binary markdown
+#     fetch download reference provenance documentation
 # SEE ALSO
 #     st-man - README.md
 # MANPAGE <<<

@@ -53,6 +53,9 @@ from __future__ import annotations
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
 #     0  saved      1  archive failed      130  interrupted
+# KEYWORDS
+#     archive offline save download dom assets html webpage mirror single-file
+#     playwright chromium scrape capture web wget snapshot freeze
 # SEE ALSO
 #     snapshot - st-man
 # MANPAGE <<<

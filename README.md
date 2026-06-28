@@ -168,9 +168,10 @@ to the code and a repo-wide tool can read it **without executing anything**.
 
 The block is delimited by `MANPAGE >>>` … `MANPAGE <<<` and uses classic man
 sections (`NAME`, `SYNOPSIS`, `DESCRIPTION`, `OPTIONS`, `EXAMPLES`, `EXIT STATUS`,
-`ENVIRONMENT`, `SEE ALSO`). The comment leader (`#` or `//`) is stripped on render,
-so the same format works in shell, Python, Node, and Rust. The first line under
-`NAME` must read `tool — one-line summary`.
+`ENVIRONMENT`, `KEYWORDS`, `SEE ALSO`). The comment leader (`#` or `//`) is stripped
+on render, so the same format works in shell, Python, Node, and Rust. The first line
+under `NAME` must read `tool — one-line summary`; the optional `KEYWORDS` section
+holds space-separated search tags (see "Finding tools" below).
 
 ```sh
 # MANPAGE >>>
@@ -182,6 +183,8 @@ so the same format works in shell, Python, Node, and Rust. The first line under
 #     A short paragraph on what it does.
 # OPTIONS
 #     --flag   what it changes
+# KEYWORDS
+#     example demo searchable tags
 # MANPAGE <<<
 ```
 
@@ -189,6 +192,7 @@ so the same format works in shell, Python, Node, and Rust. The first line under
 
 ```sh
 st-man                  # whatis-style list of every tool + its summary
+st-man --search webpage # find tools by keyword/tag (apropos over names + KEYWORDS)
 st-man mytool           # render one tool's full manpage (bold headers on a TTY)
 st-man --check          # exit non-zero if any tool lacks a manpage (CI gate)
 st-man --index TOOLS.md # regenerate a Markdown index of all tools
@@ -198,6 +202,19 @@ It looks for the block in `bin/<tool>` first, then the tool's source under
 `tools/<tool>/`. `st-new` scaffolds the block automatically, and scaffolded tools
 route `--help` to `st-man`, so following the format is the path of least resistance.
 
+### Finding tools by keyword
+
+Tag each tool with a `KEYWORDS` line in its manpage, then search the whole toolset —
+`st-man --search` is the `apropos` to `st-man`'s `man`:
+
+```sh
+st-man --search screenshot      # tools tagged or named "screenshot"
+st-man --search web capture     # AND-ed: tools matching BOTH terms
+```
+
+Matching is case-insensitive over each tool's name, its one-line summary, and its
+`KEYWORDS`. The generated index (`st-man --index`) carries a keywords column too.
+
 ## Conventions
 
 - Tool names are short, lowercase, `kebab-case`.
@@ -206,4 +223,5 @@ route `--help` to `st-man`, so following the format is the path of least resista
   rendering it (side-effect-free). `st-man --check` enforces both. Multi-file
   tools intercept `--help` in their launcher, so it works even if the runtime's
   dependencies are missing.
+- Give each tool a `KEYWORDS` line in its manpage so `st-man --search` can find it.
 - Keep each tool self-contained; share only via `lib/` and only when it earns its keep.

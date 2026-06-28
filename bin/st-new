@@ -6,14 +6,17 @@
 #     st-new <name> [--type shell|python|node|rust]
 # DESCRIPTION
 #     Creates a tool skeleton already wired into the repo conventions: logging
-#     to stderr (ST_LOG_LEVEL), run-stamped output under var/out, and an
-#     embedded MANPAGE block. <name> must be lowercase kebab-case.
+#     to stderr (ST_LOG_LEVEL), run-stamped output under var/out, and an embedded
+#     MANPAGE block (with a KEYWORDS section for st-man --search). <name> must be
+#     lowercase kebab-case.
 # OPTIONS
 #     -t, --type TYPE   shell (default): one executable script in bin/
 #                       python|node|rust: source in tools/<name>/ + a bin/ launcher
 # EXAMPLES
 #     st-new myhello                 # shell tool -> bin/myhello
 #     st-new fetchdata --type python # tools/fetchdata/ + bin/fetchdata
+# KEYWORDS
+#     scaffold generate template new create bootstrap tool skeleton init
 # SEE ALSO
 #     st-man - st-clean - README.md
 # MANPAGE <<<
@@ -55,6 +58,8 @@ case "$TYPE" in
 #     $NAME [args]
 # DESCRIPTION
 #     TODO: what this tool does.
+# KEYWORDS
+#     TODO space-separated search tags (found via: st-man --search)
 # SEE ALSO
 #     st-man
 # MANPAGE <<<
@@ -93,6 +98,8 @@ EOF
 #     TODO: what this tool does.
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+# KEYWORDS
+#     TODO space-separated search tags (found via: st-man --search)
 # SEE ALSO
 #     st-man
 # MANPAGE <<<
@@ -161,6 +168,8 @@ EOF
 //     TODO: what this tool does.
 // ENVIRONMENT
 //     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+// KEYWORDS
+//     TODO space-separated search tags (found via: st-man --search)
 // SEE ALSO
 //     st-man
 // MANPAGE <<<
@@ -222,6 +231,8 @@ EOF
 //     TODO: what this tool does.
 // ENVIRONMENT
 //     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+// KEYWORDS
+//     TODO space-separated search tags (found via: st-man --search)
 // SEE ALSO
 //     st-man
 // MANPAGE <<<

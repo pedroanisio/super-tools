@@ -1,21 +1,25 @@
 #!/usr/bin/env sh
 # MANPAGE >>>
 # NAME
-#     st-man — show and process the embedded manpages of super-tools
+#     st-man — show, search, and process the embedded manpages of super-tools
 # SYNOPSIS
 #     st-man [TOOL]
+#     st-man --search TERM...
 #     st-man --list | --check | --index [FILE]
 # DESCRIPTION
 #     Every tool embeds a manpage as a comment block delimited by
 #         MANPAGE >>>  ...  MANPAGE <<<
 #     in classic man sections (NAME, SYNOPSIS, DESCRIPTION, OPTIONS, EXAMPLES,
-#     EXIT STATUS, ENVIRONMENT, SEE ALSO). st-man finds that block — in
+#     EXIT STATUS, ENVIRONMENT, KEYWORDS, SEE ALSO). st-man finds that block — in
 #     bin/<tool>, or the tool's source under tools/<tool>/ — strips the comment
-#     leader, and renders it. With no TOOL it lists every tool and its summary.
-#     Tools are never executed; the manpage is parsed straight from source.
+#     leader, and renders it. With no TOOL it lists every tool and its summary;
+#     --search is an apropos-style keyword search over each tool's name, summary,
+#     and KEYWORDS tags. Tools are never executed; manpages are parsed from source.
 # OPTIONS
 #     (no TOOL), --list   list every tool with its one-line NAME summary
 #     TOOL                render that tool's full manpage
+#     --search TERM...    list tools whose name, summary, or KEYWORDS match every
+#                         TERM (case-insensitive; multiple TERMs are AND-ed)
 #     --check             gate: every tool must have a manpage AND respond to
 #                         --help (manpage-bearing tools are run with --help to
 #                         verify); exits non-zero and lists any that fail
@@ -23,10 +27,13 @@
 # EXAMPLES
 #     st-man                    # whatis-style list of all tools
 #     st-man psd-spec-fetch     # full manpage for one tool
+#     st-man --search webpage   # find tools by keyword/tag
 #     st-man --check            # CI gate: every tool is documented
 #     st-man --index TOOLS.md   # regenerate the tool index
 # EXIT STATUS
-#     0  ok      1  unknown tool / --check found gaps
+#     0  ok      1  unknown tool / no search match / --check found gaps
+# KEYWORDS
+#     manpage man documentation help docs apropos search keywords tags index whatis
 # SEE ALSO
 #     st-new (scaffolds the MANPAGE skeleton) - README.md
 # MANPAGE <<<
@@ -77,6 +84,15 @@ _summary() {
   '
 }
 
+# Body of the KEYWORDS section (the tool's search tags), up to the next section.
+_keywords() {
+  _man_text "$1" | awk '
+    /^KEYWORDS[[:space:]]*$/ { inkw=1; next }
+    inkw && /^[A-Z][A-Z ]+$/ { inkw=0 }
+    inkw { print }
+  '
+}
+
 render_man() {
   _f=$(_man_file "$1") || die "no manpage for tool: $1"
   if [ -n "$_st_rst" ]; then          # bold the ALL-CAPS section headers
@@ -98,15 +114,51 @@ list_all() {
   done
 }
 
+# apropos: print "tool — summary" for every tool whose name, summary, or KEYWORDS
+# contain ALL of the given TERMs (case-insensitive). Returns 1 if nothing matches.
+apropos_tools() {
+  [ "$#" -gt 0 ] || die "usage: st-man --search TERM..."
+  _hits=0
+  for t in $(_tools); do
+    _f=$(_man_file "$t") || continue
+    _hay=$(printf '%s %s %s' "$t" "$(_summary "$_f")" "$(_keywords "$_f")" \
+            | tr '[:upper:]' '[:lower:]')
+    _ok=1
+    for _term in "$@"; do
+      _lt=$(printf '%s' "$_term" | tr '[:upper:]' '[:lower:]')
+      case "$_hay" in *"$_lt"*) ;; *) _ok=0; break ;; esac
+    done
+    if [ "$_ok" -eq 1 ]; then
+      _s=$(_summary "$_f"); printf '%s\n' "${_s:-$t}"; _hits=$((_hits + 1))
+    fi
+  done
+  [ "$_hits" -gt 0 ] || { warn "no tools match: $*"; return 1; }
+}
+
 # Run <tool> --help safely; ok = exit 0 AND non-empty output. Only ever called
 # for tools that already have a manpage, so --help is wired and side-effect-free.
+#
+# Keep the gate HONEST: --help must render the manpage WITHOUT the tool's runtime
+# deps (multi-file tools intercept --help in their launcher, before exec'ing
+# python/node/cargo). So we run --help with the language runtimes shadowed by
+# stubs that fail: a launcher that defers --help to its runtime then fails here —
+# as it should — instead of passing only because the deps happen to be installed.
+# Correct launchers and shell tools never reach a runtime for --help, and the
+# rest of PATH (awk, grep, basename, …) stays intact, so they are unaffected.
 _help_ok() {
+  _shim=$(mktemp -d "${TMPDIR:-/tmp}/st-man-shim.XXXXXX") || return 1
+  for _rt in python python3 node cargo; do
+    printf '#!/bin/sh\nexit 127\n' > "$_shim/$_rt"
+    chmod +x "$_shim/$_rt"
+  done
+  _rc=0
   if have timeout; then
-    _o=$(timeout 10 "$ROOT/bin/$1" --help </dev/null 2>/dev/null) || return 1
+    _o=$(PATH="$_shim:$PATH" timeout 10 "$ROOT/bin/$1" --help </dev/null 2>/dev/null) || _rc=$?
   else
-    _o=$("$ROOT/bin/$1" --help </dev/null 2>/dev/null) || return 1
+    _o=$(PATH="$_shim:$PATH" "$ROOT/bin/$1" --help </dev/null 2>/dev/null) || _rc=$?
   fi
-  [ -n "$_o" ]
+  rm -rf "$_shim"
+  [ "$_rc" -eq 0 ] && [ -n "$_o" ]
 }
 
 check_all() {
@@ -127,19 +179,22 @@ check_all() {
 index_md() {
   printf '# Tools\n\n'
   printf 'Generated by `st-man --index`. One row per tool in `bin/`.\n\n'
-  printf '| tool | summary |\n| --- | --- |\n'
+  printf '| tool | summary | keywords |\n| --- | --- | --- |\n'
   for t in $(_tools); do
     if _f=$(_man_file "$t"); then
       _s=$(_summary "$_f"); _sum=${_s#*— }; [ "$_sum" = "$_s" ] && _sum="—"
+      _kw=$(_keywords "$_f" | tr '\n' ' '); _kw=$(printf '%s' "$_kw" | sed 's/  */ /g; s/ *$//')
+      [ -n "$_kw" ] || _kw="—"
     else
-      _sum="(no manpage)"
+      _sum="(no manpage)"; _kw="—"
     fi
-    printf '| `%s` | %s |\n' "$t" "$_sum"
+    printf '| `%s` | %s | %s |\n' "$t" "$_sum" "$_kw"
   done
 }
 
 case "${1:-}" in
   ""|--list) list_all ;;
+  --search|--apropos) shift; apropos_tools "$@" ;;
   --check)   check_all ;;
   --index)   if [ -n "${2:-}" ]; then index_md > "$2"; log_info "wrote $2"; else index_md; fi ;;
   -h|--help) render_man st-man ;;
