@@ -1,0 +1,9 @@
+# Core (CPU works out of the box):
+faster-whisper
+numpy
+scipy
+# Optional, better diarization (neural GE2E embeddings; pulls torch):
+#   resemblyzer
+# Optional GPU (CUDA 12): the launcher adds these to LD_LIBRARY_PATH if present:
+#   nvidia-cublas-cu12
+#   nvidia-cudnn-cu12

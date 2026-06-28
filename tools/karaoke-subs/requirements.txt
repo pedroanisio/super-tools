@@ -1,0 +1,4 @@
+faster-whisper
+# Optional GPU (CUDA 12): launcher adds these to LD_LIBRARY_PATH if present:
+#   nvidia-cublas-cu12
+#   nvidia-cudnn-cu12

@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" karaoke-subs ;; esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+PY="$ROOT/tools/karaoke-subs/.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+# faster-whisper/ctranslate2 need the venv's bundled NVIDIA libs on the loader
+# path for CUDA; harmless (and CPU still works) when they aren't installed.
+for d in "$ROOT/tools/karaoke-subs/.venv"/lib/python*/site-packages/nvidia/*/lib; do
+  [ -d "$d" ] && LD_LIBRARY_PATH="$d:${LD_LIBRARY_PATH:-}"
+done
+export LD_LIBRARY_PATH
+exec "$PY" "$ROOT/tools/karaoke-subs/main.py" "$@"
