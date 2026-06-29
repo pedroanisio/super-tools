@@ -37,3 +37,4 @@ target/
 *.log
 .tmp/
 scratch/
+.claude/settings.json
