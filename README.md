@@ -215,6 +215,58 @@ st-man --search web capture     # AND-ed: tools matching BOTH terms
 Matching is case-insensitive over each tool's name, its one-line summary, and its
 `KEYWORDS`. The generated index (`st-man --index`) carries a keywords column too.
 
+## Python API for third-party code
+
+The CLI remains the primary contract, but the repo also exposes a small Python
+API for code that wants to discover and run tools without shelling out manually.
+The first layer is intentionally subprocess-backed: it uses the same `bin/<tool>`
+launchers humans use, so tool independence and side-effect boundaries stay intact.
+
+```python
+from super_tools import discover_tools, get_tool, run_tool
+
+for spec in discover_tools():
+    print(spec.name, spec.summary, spec.keywords)
+
+snapshot = get_tool("snapshot")
+result = snapshot.run(
+    "https://example.com",
+    options={"scale": 2, "format": "png"},
+    env_file=True,          # load <repo>/.env for this run
+    run_id="example-run",
+)
+
+if result.ok:
+    print(result.artifacts[0].path)
+else:
+    print(result.error)
+
+# One-shot convenience:
+result = run_tool(
+    "extract-url",
+    "https://example.com",
+    options={"stdout": True},
+    env_file="research.env",
+)
+```
+
+API guarantees:
+
+- discovery reads embedded manpage blocks from source files and does not execute
+  tools;
+- every run receives `ST_ROOT`, `ST_VAR`, and `ST_RUN_ID`;
+- diagnostics and data keep the CLI convention: stderr and stdout are captured
+  separately;
+- `.env` loading is opt-in via `env_file=True` for `<repo>/.env` or
+  `env_file="path/to/file.env"` for a specific file;
+- environment precedence is: current process environment, then `env_file`, then
+  explicit `env={...}`, then super-tools runtime values (`ST_ROOT`, `ST_VAR`,
+  `ST_RUN_ID`, `PATH`);
+- non-zero exits return a structured `ToolResult` by default, or raise
+  `ToolExecutionError` when `check=True`;
+- stdout lines that point at produced files/directories are returned as
+  `Artifact` objects.
+
 ## Conventions
 
 - Tool names are short, lowercase, `kebab-case`.

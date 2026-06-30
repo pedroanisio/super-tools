@@ -1,0 +1,19 @@
+# Install into a tool-local venv (the bin/pos-annotate launcher prefers it, then
+# falls back to tools/nlp-extract/.venv since the deps are identical):
+#   cd tools/pos-annotate && uv venv .venv && uv pip install -r requirements.txt
+#   .venv/bin/python -m spacy download en_core_web_trf     # default (transformer)
+#   .venv/bin/python -m spacy download en_core_web_sm      # fast fallback
+# (or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && ...)
+spacy
+spacy-transformers   # the en_core_web_trf transformer pipeline (RoBERTa via torch)
+click                # spaCy's top-level import pulls in its CLI (needs click); some resolvers miss it
+
+# Models are NOT pip packages on PyPI — download them after install:
+#   python -m spacy download en_core_web_trf     # DEFAULT: transformer, most accurate POS/NER
+#   python -m spacy download en_core_web_sm       # fallback: small CNN, fast, no torch needed
+# Note: noun-phrase (noun_chunks) extraction needs a model WITH a parser — both
+# en_core_web_trf and en_core_web_sm ship one; --no-noun-phrases skips it.
+
+# GPU (optional, big speedup for the transformer): a CUDA GPU is used automatically
+# when cupy is installed and matches your CUDA toolkit; otherwise it runs on CPU.
+#   pip install "cupy-cuda12x"                     # match your CUDA major version

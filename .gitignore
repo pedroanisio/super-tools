@@ -38,3 +38,6 @@ target/
 .tmp/
 scratch/
 .claude/settings.json
+.agent-tasks/
+1984.txt
+scratchpad/

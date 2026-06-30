@@ -1,0 +1,10 @@
+# Install into a tool-local venv (the bin/txt-to-rdf launcher prefers it):
+#   cd tools/txt-to-rdf && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Both deps are also fine to use from system python3 if already present.
+anthropic>=0.69      # Messages API client; uses output_config structured outputs + adaptive thinking
+rdflib>=7.0          # builds and serializes the RDF graph (turtle / ntriples / json-ld / xml)
+owlrl>=6.0           # optional: OWL 2 RL reasoning for --reason (sameAs, inverses, transitivity)
+
+# The API key is read from $ANTHROPIC_API_KEY, else the ANTHROPIC_API_KEY line of
+# the repo's .env. URL inputs are fetched by delegating to the sibling extract-url
+# tool (no extra fetch deps here).

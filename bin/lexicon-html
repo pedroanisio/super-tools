@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Answer --help via st-man WITHOUT touching the runtime (keeps st-man --check honest).
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" lexicon-html ;; esac; done
+# Stdlib-only tool: plain python3, no venv needed.
+exec python3 "$ROOT/tools/lexicon-html/main.py" "$@"

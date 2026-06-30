@@ -1,0 +1,211 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     web-search — search the web, images, news, or videos via the Brave Search API
+# SYNOPSIS
+#     web-search [-t web|images|news|videos] [-n COUNT] [--json]
+#                [-d [-o DIR]] [--country CC] [--safe off|moderate|strict] QUERY...
+# DESCRIPTION
+#     Queries the Brave Search API and prints the results. By default it searches
+#     the web and emits a clean, numbered list to stdout; --type selects a
+#     different result kind (images, news, videos). With --json it streams the
+#     raw API response for piping into jq. QUERY words are joined with spaces, so
+#     quoting is optional.
+#
+#     Per type, the formatted list shows:
+#       web     title / url / description
+#       images  title / image url [WxH] / source page
+#       news    title / url / age · description
+#       videos  title / url / duration · creator · publisher
+#
+#     With --download the assets behind the results are fetched to a run-stamped
+#     directory under var/out/ (override with --out). The downloaded asset is the
+#     image file for images, and the result page URL for web/news/videos. The
+#     saved file paths are printed to stdout, one per line.
+#
+#     The API key is read from $BRAVE_API_KEY; if unset, it is sourced from the
+#     BRAVE_API_KEY line of the repo's .env file. Get a key at
+#     https://api-dashboard.search.brave.com/ .
+# OPTIONS
+#     -t, --type KIND    result kind: web (default) | images | news | videos
+#     -n, --count N      number of results to request (1-20, default 10)
+#     -d, --download     download each result's asset instead of listing it
+#     -o, --out DIR      destination dir for --download (default: var/out/<run>)
+#     --json             print the raw JSON response instead of a formatted list
+#     --country CC       2-letter country code to bias results (e.g. us, br)
+#     --safe LEVEL       safesearch: off | moderate (default) | strict.
+#                        The images endpoint only accepts off|strict, so for
+#                        images the default 'moderate' is treated as 'strict'.
+# EXAMPLES
+#     web-search rust async runtime comparison
+#     web-search -n 5 "site:arxiv.org diffusion models"
+#     web-search -t images red panda
+#     web-search -t images -d -n 5 "Brazil x Japan World Cup 2026"
+#     web-search --type news -n 5 openai
+#     web-search -t videos --json red panda | jq '.results[].video.duration'
+# EXIT STATUS
+#     0 on success; 1 on usage error, missing key, or API failure.
+# ENVIRONMENT
+#     BRAVE_API_KEY   Brave Search API subscription token (required).
+# KEYWORDS
+#     web search brave query internet google serp results lookup find online www
+#     image images photo picture news article video videos download fetch save
+# SEE ALSO
+#     extract-url - page-archive - st-man
+# MANPAGE <<<
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+. "$ROOT/lib/common.sh"
+
+TYPE="web"
+COUNT=10
+JSON=0
+DOWNLOAD=0
+OUT=""
+COUNTRY=""
+SAFE="moderate"
+QUERY=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -t|--type)     TYPE="${2:-}"; shift 2 ;;
+    -n|--count)    COUNT="${2:-}"; shift 2 ;;
+    -d|--download) DOWNLOAD=1; shift ;;
+    -o|--out)      OUT="${2:-}"; shift 2 ;;
+    --json)        JSON=1; shift ;;
+    --country)     COUNTRY="${2:-}"; shift 2 ;;
+    --safe)        SAFE="${2:-}"; shift 2 ;;
+    -h|--help)     exec "$ROOT/bin/st-man" web-search ;;
+    --)            shift; while [ $# -gt 0 ]; do QUERY="${QUERY:+$QUERY }$1"; shift; done ;;
+    -*)            die "unknown flag: $1" ;;
+    *)             QUERY="${QUERY:+$QUERY }$1"; shift ;;
+  esac
+done
+
+[ -n "$QUERY" ] || die "missing query. Try: web-search <terms...>  (see --help)"
+printf '%s' "$COUNT" | grep -qE '^[1-9][0-9]?$' && [ "$COUNT" -le 20 ] \
+  || die "--count must be an integer 1-20 (got: $COUNT)"
+
+# Each result kind is a distinct endpoint with a distinct results path. web nests
+# results under .web; the others expose them at the top-level .results.
+case "$TYPE" in
+  web)    RESULTS=".web.results" ;;
+  images|news|videos) RESULTS=".results" ;;
+  *)      die "--type must be one of: web | images | news | videos (got: $TYPE)" ;;
+esac
+
+# safesearch validity differs by endpoint: images accepts only off|strict, so we
+# fold the (default) 'moderate' into 'strict' rather than 400/422 on every call.
+if [ "$TYPE" = images ]; then
+  case "$SAFE" in
+    moderate) SAFE=strict ;;
+    off|strict) ;;
+    *) die "--safe for images must be off|strict (got: $SAFE)" ;;
+  esac
+else
+  case "$SAFE" in
+    off|moderate|strict) ;;
+    *) die "--safe must be off|moderate|strict (got: $SAFE)" ;;
+  esac
+fi
+
+have curl || die "curl is required but not found on PATH"
+have jq   || die "jq is required but not found on PATH"
+
+# Key: prefer the environment, else pull just the BRAVE_API_KEY line from .env
+# (sourcing the whole file would import unrelated secrets into this process).
+if [ -z "${BRAVE_API_KEY:-}" ] && [ -f "$ROOT/.env" ]; then
+  BRAVE_API_KEY=$(grep -E '^BRAVE_API_KEY=' "$ROOT/.env" | head -n1 | cut -d= -f2- | tr -d '"'\''')
+fi
+[ -n "${BRAVE_API_KEY:-}" ] || die "BRAVE_API_KEY not set (env or .env). Get one at https://api-dashboard.search.brave.com/"
+
+log_debug "querying Brave $TYPE: '$QUERY' (count=$COUNT, safe=$SAFE${COUNTRY:+, country=$COUNTRY})"
+
+# -G + --data-urlencode -> a properly encoded GET; -f makes curl exit non-zero on HTTP errors.
+set -- -fsS -G "https://api.search.brave.com/res/v1/$TYPE/search" \
+  -H "Accept: application/json" \
+  -H "X-Subscription-Token: $BRAVE_API_KEY" \
+  --compressed \
+  --data-urlencode "q=$QUERY" \
+  --data-urlencode "count=$COUNT" \
+  --data-urlencode "safesearch=$SAFE"
+[ -n "$COUNTRY" ] && set -- "$@" --data-urlencode "country=$COUNTRY"
+
+RESP=$(curl "$@") || die "Brave API request failed (check key, quota, or network)"
+# Brave occasionally returns raw C0 control chars inside string values, which is
+# invalid JSON and chokes jq. Strip them (they are insignificant whitespace at
+# the JSON-grammar level, so the document stays well-formed).
+RESP=$(printf '%s' "$RESP" | LC_ALL=C tr -d '\000-\037')
+
+if [ "$JSON" -eq 1 ]; then
+  printf '%s\n' "$RESP"
+  exit 0
+fi
+
+# Surface an API-level error payload if results are absent. Use printf, not echo:
+# sh's echo mangles the backslash escapes in the JSON and breaks jq parsing.
+printf '%s' "$RESP" | jq -e "$RESULTS | length > 0" >/dev/null 2>&1 || {
+  _msg=$(printf '%s' "$RESP" | jq -r '.error.detail // .error.meta // .message // empty' 2>/dev/null || true)
+  [ -n "$_msg" ] && die "Brave API: $_msg"
+  log_warn "no results for: $QUERY"
+  exit 0
+}
+
+# --- Download mode ------------------------------------------------------------
+# Fetch the asset behind each result into a run-stamped dir. For images that is
+# the full-size image (.properties.url); for everything else it is the page URL.
+if [ "$DOWNLOAD" -eq 1 ]; then
+  if [ -n "$OUT" ]; then OUTDIR="$OUT"; mkdir -p "$OUTDIR"; else OUTDIR=$(st_out); fi
+  case "$TYPE" in
+    images) ASSET='.results[] | (.properties.url // .url)' ;;
+    web)    ASSET='.web.results[].url' ;;
+    *)      ASSET='.results[].url' ;;
+  esac
+  saved=0; n=0
+  # Read URLs from a here-doc-free pipe; the loop runs in a subshell, so tally
+  # via a temp marker file rather than a variable that wouldn't survive.
+  while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    n=$((n + 1))
+    base=$(printf '%s' "$u" | sed -E 's/[?#].*$//; s|.*/||')
+    [ -n "$base" ] || base="item"
+    case "$base" in *.*) ;; *) base="$base.bin" ;; esac
+    fname=$(printf '%03d-%s' "$n" "$base")
+    if curl -fsSL --max-time 60 -o "$OUTDIR/$fname" "$u" 2>/dev/null; then
+      log_info "saved $fname"
+      printf '%s\n' "$OUTDIR/$fname"
+      saved=$((saved + 1))
+    else
+      log_warn "failed to download: $u"
+    fi
+  done <<EOF
+$(printf '%s' "$RESP" | jq -r "$ASSET")
+EOF
+  log_info "downloaded $saved/$n to $OUTDIR"
+  exit 0
+fi
+
+# --- List mode ----------------------------------------------------------------
+# Per-type rendering. Every record is emitted as a title line (no leading space)
+# followed by 2-space-indented detail lines; the awk pass then numbers the title
+# lines. strip() drops HTML tags Brave embeds in titles/descriptions.
+case "$TYPE" in
+  web)
+    FILTER='.web.results[] |
+      "\(.title)\n  \(.url)\n  \(strip(.description))\n"' ;;
+  images)
+    FILTER='.results[] |
+      "\(if (.title // "") == "" then (.source // "image") else .title end)\n  \(.properties.url // .url)  [\(.properties.width // "?")x\(.properties.height // "?")]\n  \(.url)\n"' ;;
+  news)
+    FILTER='.results[] |
+      "\(.title)\n  \(.url)\n  \([.age, strip(.description)] | map(select(. != "")) | join(" · "))\n"' ;;
+  videos)
+    FILTER='.results[] |
+      "\(.title)\n  \(.url)\n  \([.video.duration, .video.creator, .video.publisher] | map(select(. != null and . != "")) | join(" · "))\n"' ;;
+esac
+
+printf '%s' "$RESP" | jq -r "
+  def strip(s): (s // \"\") | gsub(\"<[^>]*>\"; \"\");
+  $FILTER
+" | awk 'BEGIN{n=0} /^[^ ]/{n++; printf "%d. %s\n", n, $0; next} {print}'

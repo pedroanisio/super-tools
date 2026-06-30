@@ -1,0 +1,6 @@
+# Install into a tool-local venv (the bin/pos-to-rdf launcher prefers it, then
+# falls back to tools/txt-to-rdf/.venv which also ships rdflib):
+#   cd tools/pos-to-rdf && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# rdflib is the only dependency; this tool is deterministic and offline — no LLM,
+# no API key, no spaCy (it consumes a pos-annotate annotated.json).
+rdflib>=7.0          # builds and serializes the RDF graph (turtle / ntriples / json-ld / xml)

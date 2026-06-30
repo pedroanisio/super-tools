@@ -1,0 +1,156 @@
+# =============================================================================
+# txt-to-rdf core ontology (TBox)
+# -----------------------------------------------------------------------------
+# The hand-authored OWL axiom layer that the LLM extractor (ABox) is checked
+# against and reasoned over. It declares the entity classes and properties the
+# extractor uses, aligns the tool's `base:` terms onto schema.org / foaf, and —
+# the part that earns its keep on noisy text — adds the identity and quality
+# axioms that drive entity resolution and contradiction detection:
+#
+#   owl:sameAs                     coreference (asserted by the extractor, ABox)
+#   owl:InverseFunctionalProperty  identity-by-value -> derives sameAs (dedup)
+#   owl:FunctionalProperty         single-valued -> conflicting values clash
+#   owl:inverseOf                  normalize a relation stated either direction
+#   owl:SymmetricProperty          spouse / sibling / co-author
+#   owl:TransitiveProperty         part_of / located_in containment chains
+#   owl:disjointWith               Person vs Organization -> mis-type clash
+#   owl:equivalentClass/Property   align minted base: terms onto standards
+#
+# Merge it into an extracted graph with `txt-to-rdf --ontology`, and materialize
+# the entailments with `--reason` (OWL 2 RL via owlrl).
+# =============================================================================
+
+@prefix owl:    <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+@prefix schema: <https://schema.org/> .
+@prefix foaf:   <http://xmlns.com/foaf/0.1/> .
+@prefix dct:    <http://purl.org/dc/terms/> .
+@prefix skos:   <http://www.w3.org/2004/02/skos/core#> .
+@prefix base:   <https://faz.ai/kb/> .
+
+# ----------------------------------------------------------------------------
+# Ontology header
+# ----------------------------------------------------------------------------
+<https://faz.ai/kb/> a owl:Ontology ;
+    dct:title "txt-to-rdf core ontology"@en ;
+    owl:versionInfo "0.1.0" ;
+    rdfs:comment "Core OWL axioms for text-to-RDF extraction: entity classes, property characteristics, schema.org/foaf alignment, identity and disjointness axioms."@en .
+
+# ============================================================================
+# TIER 1 — classes (what kinds of things exist)
+# ============================================================================
+schema:Thing a owl:Class ; rdfs:label "Thing"@en .
+
+schema:Person a owl:Class ; rdfs:label "Person"@en ; rdfs:subClassOf schema:Thing .
+schema:Organization a owl:Class ; rdfs:label "Organization"@en ; rdfs:subClassOf schema:Thing .
+schema:Place a owl:Class ; rdfs:label "Place"@en ; rdfs:subClassOf schema:Thing .
+schema:CreativeWork a owl:Class ; rdfs:label "Creative Work"@en ; rdfs:subClassOf schema:Thing .
+schema:Event a owl:Class ; rdfs:label "Event"@en ; rdfs:subClassOf schema:Thing .
+schema:Product a owl:Class ; rdfs:label "Product"@en ; rdfs:subClassOf schema:Thing .
+schema:ChemicalSubstance a owl:Class ; rdfs:label "Chemical Substance"@en ; rdfs:subClassOf schema:Thing .
+schema:Award a owl:Class ; rdfs:label "Award"@en ; rdfs:subClassOf schema:Thing .
+
+# equivalentClass — let the extractor mint base: types and still align to schema.org
+base:Person       owl:equivalentClass schema:Person .
+base:Organization owl:equivalentClass schema:Organization .
+base:Place        owl:equivalentClass schema:Place .
+
+# disjointWith — catch mis-typed extractions (a thing can't be both)
+schema:Person owl:disjointWith schema:Organization, schema:Place,
+    schema:CreativeWork, schema:Event, schema:ChemicalSubstance .
+schema:Organization owl:disjointWith schema:Place, schema:Event .
+schema:Place owl:disjointWith schema:Event, schema:CreativeWork .
+
+# ============================================================================
+# TIER 1 — object properties (entity -> entity)
+# ============================================================================
+schema:spouse a owl:ObjectProperty, owl:SymmetricProperty ;
+    rdfs:label "spouse"@en ; rdfs:domain schema:Person ; rdfs:range schema:Person .
+
+schema:sibling a owl:ObjectProperty, owl:SymmetricProperty ;
+    rdfs:label "sibling"@en ; rdfs:domain schema:Person ; rdfs:range schema:Person .
+
+schema:knows a owl:ObjectProperty, owl:SymmetricProperty ;
+    rdfs:label "knows"@en ; rdfs:domain schema:Person ; rdfs:range schema:Person .
+
+schema:parent a owl:ObjectProperty ;
+    rdfs:label "parent"@en ; rdfs:domain schema:Person ; rdfs:range schema:Person ;
+    owl:inverseOf schema:children .
+schema:children a owl:ObjectProperty ;
+    rdfs:label "child"@en ; rdfs:domain schema:Person ; rdfs:range schema:Person .
+
+schema:memberOf a owl:ObjectProperty ;
+    rdfs:label "member of"@en ; rdfs:domain schema:Person ; rdfs:range schema:Organization ;
+    owl:inverseOf schema:member .
+schema:member a owl:ObjectProperty ;
+    rdfs:label "member"@en ; rdfs:domain schema:Organization ; rdfs:range schema:Person .
+
+# Transitive containment (located-in / part-of chains)
+schema:containedInPlace a owl:ObjectProperty, owl:TransitiveProperty ;
+    rdfs:label "contained in place"@en ; rdfs:domain schema:Place ; rdfs:range schema:Place .
+base:partOf a owl:ObjectProperty, owl:TransitiveProperty ;
+    rdfs:label "part of"@en ; owl:equivalentProperty schema:isPartOf .
+schema:isPartOf a owl:ObjectProperty, owl:TransitiveProperty ; rdfs:label "is part of"@en .
+
+# Authorship — align a minted base: term and give it an inverse
+schema:author a owl:ObjectProperty ;
+    rdfs:label "author"@en ; rdfs:domain schema:CreativeWork ; rdfs:range schema:Person .
+base:authored a owl:ObjectProperty ;
+    rdfs:label "authored"@en ; rdfs:domain schema:Person ; rdfs:range schema:CreativeWork ;
+    owl:inverseOf schema:author ; owl:equivalentProperty schema:creator .
+
+# Discovery (the extractor mints these on science text) + its inverse
+base:discovered a owl:ObjectProperty ;
+    rdfs:label "discovered"@en ; rdfs:domain schema:Person ; rdfs:range schema:Thing ;
+    owl:inverseOf base:discoveredBy .
+base:discoveredBy a owl:ObjectProperty ; rdfs:label "discovered by"@en .
+
+# Symmetric ad-hoc relation the extractor mints (e.g. a shared award)
+base:sharedWith a owl:ObjectProperty, owl:SymmetricProperty ; rdfs:label "shared with"@en .
+
+# ----------------------------------------------------------------------------
+# Identity-bearing object properties — InverseFunctional => derive sameAs (dedup)
+# ----------------------------------------------------------------------------
+foaf:homepage a owl:ObjectProperty, owl:InverseFunctionalProperty ;
+    rdfs:label "homepage"@en ; rdfs:range foaf:Document .
+base:officialWebsite a owl:ObjectProperty, owl:InverseFunctionalProperty ;
+    rdfs:label "official website"@en ; owl:equivalentProperty foaf:homepage .
+
+# ============================================================================
+# TIER 1 — datatype properties (entity -> literal)
+# ============================================================================
+rdfs:label a owl:AnnotationProperty .
+schema:name a owl:DatatypeProperty ; rdfs:label "name"@en ; rdfs:range xsd:string ;
+    owl:equivalentProperty foaf:name .
+schema:description a owl:DatatypeProperty ; rdfs:label "description"@en ; rdfs:range xsd:string .
+
+# Functional => at most one value; two conflicting values are an inconsistency
+schema:birthDate a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "birth date"@en ; rdfs:domain schema:Person ; rdfs:range xsd:date .
+schema:deathDate a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "death date"@en ; rdfs:domain schema:Person ; rdfs:range xsd:date .
+
+# Functional object property — a person has one birthplace
+schema:birthPlace a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "birth place"@en ; rdfs:domain schema:Person ; rdfs:range schema:Place .
+
+base:awardYear a owl:DatatypeProperty ; rdfs:label "award year"@en ; rdfs:range xsd:gYear .
+
+# ----------------------------------------------------------------------------
+# Identity-bearing literal keys.
+#   - owl:hasKey is the OWL 2 DL-clean way to say "this literal identifies the
+#     instance" (a datatype property cannot legally be InverseFunctional in DL).
+#   - We ALSO type them owl:InverseFunctionalProperty so rule reasoners (OWL 2 RL
+#     / owlrl), which apply prp-ifp regardless, still derive sameAs for dedup.
+# ----------------------------------------------------------------------------
+schema:email a owl:DatatypeProperty, owl:InverseFunctionalProperty ;
+    rdfs:label "email"@en ; rdfs:range xsd:string .
+base:isbn a owl:DatatypeProperty, owl:InverseFunctionalProperty ;
+    rdfs:label "ISBN"@en ; rdfs:range xsd:string .
+base:doi a owl:DatatypeProperty, owl:InverseFunctionalProperty ;
+    rdfs:label "DOI"@en ; rdfs:range xsd:string .
+
+schema:Person      owl:hasKey ( schema:email ) .
+schema:CreativeWork owl:hasKey ( base:isbn ) .

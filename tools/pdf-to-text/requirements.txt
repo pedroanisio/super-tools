@@ -1,0 +1,8 @@
+# Install into a tool-local venv (the bin/pdf-to-text launcher prefers it):
+#   cd tools/pdf-to-text && uv venv .venv && uv pip install -r requirements.txt
+# (or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt)
+#
+# PyMuPDF (imported as `pymupdf`/`fitz`) does the extraction. The --ocr mode
+# additionally needs the Tesseract engine on the system (e.g. `apt install
+# tesseract-ocr`); PyMuPDF shells out to it for scanned/image-only pages.
+pymupdf
