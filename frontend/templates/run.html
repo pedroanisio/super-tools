@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ run['tool'] }} run{% endblock %}
+
+{% block content %}
+<p><a href="{{ url_for('view_vault', vault_id=vault['id']) }}" class="back">← {{ vault['name'] }}</a></p>
+
+<section class="card">
+  <h1>{{ run['tool'] }}
+    {% if run['ok'] %}<span class="ok">✓</span>{% else %}<span class="fail">✗ exit {{ run['exit_code'] }}</span>{% endif %}
+  </h1>
+  <p class="muted">
+    File: {{ run['file_name'] }} · {{ run['created_at'] }}
+    {% if run['st_run_id'] %} · run-id {{ run['st_run_id'] }}{% endif %}
+  </p>
+  {% if run['argv'] %}<p class="muted small">argv: <code>{{ run['tool'] }} {{ run['argv'] }}</code></p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Artifacts <span class="muted">({{ artifacts|length }})</span></h2>
+  {% if artifacts %}
+  <table class="files">
+    <thead><tr><th>Name</th><th>Role</th><th></th></tr></thead>
+    <tbody>
+      {% for a in artifacts %}
+      <tr>
+        <td>{{ a['name'] }}</td>
+        <td class="muted">{{ a['role'] }}</td>
+        <td class="row-actions">
+          <a class="btn btn-sm" href="{{ url_for('get_artifact', artifact_id=a['id'], mode='view') }}" target="_blank">View</a>
+          <a class="btn btn-sm" href="{{ url_for('get_artifact', artifact_id=a['id'], mode='download') }}">Download</a>
+          <form method="post" action="{{ url_for('save_artifact_to_vault', artifact_id=a['id']) }}">
+            <button type="submit" class="btn btn-sm">Save to vault</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted empty">No artifacts produced.</p>
+  {% endif %}
+</section>
+
+{% if run['stdout'] %}
+<section class="card">
+  <h2>stdout</h2>
+  <pre class="stream">{{ run['stdout'] }}</pre>
+</section>
+{% endif %}
+
+{% if run['stderr'] %}
+<section class="card">
+  <h2>stderr</h2>
+  <pre class="stream">{{ run['stderr'] }}</pre>
+</section>
+{% endif %}
+{% endblock %}

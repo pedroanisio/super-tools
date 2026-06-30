@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ vault['name'] }}{% endblock %}
+
+{% block content %}
+<p><a href="{{ url_for('index') }}" class="back">← All vaults</a></p>
+
+<section class="card">
+  <h1>{{ vault['name'] }}</h1>
+  <p class="muted">
+    Created {{ vault['created_at'] }} · Updated {{ vault['updated_at'] }}
+  </p>
+
+  <details class="edit-block">
+    <summary>Edit vault</summary>
+    <form method="post" action="{{ url_for('edit_vault', vault_id=vault['id']) }}" class="stack">
+      <label>Name
+        <input type="text" name="name" value="{{ vault['name'] }}" required>
+      </label>
+      <label>Description
+        <textarea name="description" rows="2">{{ vault['description'] }}</textarea>
+      </label>
+      <button type="submit" class="btn btn-primary">Save changes</button>
+    </form>
+  </details>
+</section>
+
+<section class="card">
+  <h2>Upload files</h2>
+  <form method="post" action="{{ url_for('upload_files', vault_id=vault['id']) }}"
+        enctype="multipart/form-data" class="stack">
+    <input type="file" name="files" multiple required
+           accept="{{ allowed | map('format_accept') | join(',') }}">
+    <p class="muted small">Supported: {{ allowed | join(', ') }}</p>
+    <button type="submit" class="btn btn-primary">Upload</button>
+  </form>
+</section>
+
+<section>
+  <h2>Files <span class="muted">({{ files|length }})</span></h2>
+  {% if files %}
+  <table class="files">
+    <thead>
+      <tr><th>Name</th><th>Type</th><th>Size</th><th>Uploaded</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for f in files %}
+      <tr>
+        <td><a href="{{ url_for('view_file', file_id=f['id']) }}" target="_blank">{{ f['original_name'] }}</a></td>
+        <td class="muted">{{ f['content_type'] or '—' }}</td>
+        <td>{{ f['size_bytes']|human_size }}</td>
+        <td class="muted">{{ f['uploaded_at'] }}</td>
+        <td class="row-actions">
+          <a class="btn btn-sm" href="{{ url_for('download_file', file_id=f['id']) }}">Download</a>
+          <form method="post" action="{{ url_for('delete_file', file_id=f['id']) }}"
+                onsubmit="return confirm('Delete {{ f['original_name'] }}?');">
+            <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+          </form>
+        </td>
+      </tr>
+      <tr class="tool-row">
+        <td colspan="5">
+          <details>
+            <summary>Run a super-tool on this file</summary>
+            <form method="post" action="{{ url_for('run_tool_on_file', file_id=f['id']) }}"
+                  class="tool-form">
+              <select name="tool" required title="Choose a tool">
+                <option value="" disabled selected>Choose a tool…</option>
+                {% for t in tools %}
+                <option value="{{ t['name'] }}" title="{{ t['summary'] }}">
+                  {{ t['name'] }}{% if t['summary'] %} — {{ t['summary'] }}{% endif %}
+                </option>
+                {% endfor %}
+              </select>
+              <input type="text" name="args" placeholder="extra flags (optional), e.g. --json">
+              <button type="submit" class="btn btn-primary btn-sm">Run</button>
+            </form>
+            <p class="muted small">The file path is passed as the final argument. Flags go before it.</p>
+          </details>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted empty">No files in this vault yet.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Tool runs <span class="muted">({{ runs|length }})</span></h2>
+  {% if runs %}
+  <table class="files">
+    <thead>
+      <tr><th>Tool</th><th>File</th><th>Status</th><th>When</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for r in runs %}
+      <tr>
+        <td>{{ r['tool'] }}</td>
+        <td class="muted">{{ r['file_name'] }}</td>
+        <td>
+          {% if r['ok'] %}<span class="ok">✓ ok</span>
+          {% else %}<span class="fail">✗ exit {{ r['exit_code'] }}</span>{% endif %}
+        </td>
+        <td class="muted">{{ r['created_at'] }}</td>
+        <td class="row-actions">
+          <a class="btn btn-sm" href="{{ url_for('view_run', vault_id=vault['id'], run_pk=r['id']) }}">Details</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted empty">No tool runs yet. Expand a file above to run one.</p>
+  {% endif %}
+</section>
+{% endblock %}

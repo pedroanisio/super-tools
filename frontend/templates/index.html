@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Vaults{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h1>New vault</h1>
+  <form method="post" action="{{ url_for('create_vault') }}" class="stack">
+    <label>Name
+      <input type="text" name="name" placeholder="Research papers" required autofocus>
+    </label>
+    <label>Description
+      <textarea name="description" rows="2" placeholder="Optional notes about this vault"></textarea>
+    </label>
+    <button type="submit" class="btn btn-primary">Create vault</button>
+  </form>
+</section>
+
+<section>
+  <h2>Vaults <span class="muted">({{ vaults|length }})</span></h2>
+  {% if vaults %}
+  <ul class="vault-list">
+    {% for v in vaults %}
+    <li class="vault-row">
+      <a class="vault-link" href="{{ url_for('view_vault', vault_id=v['id']) }}">
+        <span class="vault-name">{{ v['name'] }}</span>
+        {% if v['description'] %}<span class="vault-desc">{{ v['description'] }}</span>{% endif %}
+      </a>
+      <span class="vault-meta">
+        {{ v['file_count'] }} file(s) · {{ v['total_bytes']|human_size }}
+      </span>
+      <form method="post" action="{{ url_for('delete_vault', vault_id=v['id']) }}"
+            onsubmit="return confirm('Delete vault “{{ v['name'] }}” and all its files?');">
+        <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted empty">No vaults yet. Create one above.</p>
+  {% endif %}
+</section>
+{% endblock %}
