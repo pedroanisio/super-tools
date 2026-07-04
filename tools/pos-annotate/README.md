@@ -9,9 +9,12 @@ keeping every paragraph's stable address.
 linguistic annotation off those **same addresses**:
 
 - **POS** — every token's coarse [Universal POS](https://universaldependencies.org/u/pos/)
-  (`NOUN`, `VERB`, …), fine-grained tag (`NN`, `VBD`, …), lemma, char offsets, and flags
-  (`is_stop`, `is_alpha`, …). Each token carries the `<ULID>/<paragraph>/<token>` address
-  `doc-envelope --tokens` would mint, so the two views line up exactly.
+  (`NOUN`, `VERB`, …), fine-grained tag (`NN`, `VBD`, …), lemma, char offsets, flags
+  (`is_stop`, `is_alpha`, …), and its **dependency** relation (`dep`) plus the `head`
+  token's address — so the parse tree is recoverable from the token list. Each token
+  carries the `<ULID>/<paragraph>/<token>` address `doc-envelope --tokens` would mint, so
+  the two views line up exactly. Because tokens carry `dep`/`head`, emitting the per-token
+  list **requires a model with a dependency parser** (use `--no-tokens` to skip it).
 - **NER** — every named entity (`PERSON`, `ORG`, `GPE`, `DATE`, `MONEY`, …) with label,
   description, and its span within the paragraph.
 - **NKP** — noun (key) phrases via spaCy `noun_chunks`: the headword-bearing noun spans
@@ -69,9 +72,11 @@ automatically when available. If `trf` isn't installed, the tool **falls back to
 | `en_core_web_trf` *(default)* | RoBERTa transformer | best accuracy |
 | `en_core_web_sm` | small CNN, no torch | speed; CI; no transformer deps |
 
-Noun-phrase extraction needs a model **with a parser** (both models above ship one); if a
-model lacks it the layer is skipped with a warning. Use `--no-noun-phrases` to skip it
-explicitly (also avoids loading the slower parser).
+The per-token list (`dep`/`head`) and noun-phrase extraction both need a model **with a
+parser** (both models above ship one). If a model lacks a parser, `pos-annotate` **exits 3**
+when tokens are requested (a half-populated token contract is worse than a clean error);
+noun phrases alone degrade with a warning. `--no-tokens` and `--no-noun-phrases` skip those
+layers — passing both avoids loading the slower parser entirely.
 
 ## Setup
 

@@ -1,0 +1,1 @@
+# stdlib-only tool — no third-party dependencies (offline, deterministic).

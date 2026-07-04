@@ -1,0 +1,6 @@
+# Install into a tool-local venv (the bin/rdf-prose-pdf launcher prefers it, then
+# falls back to system python3 if these are already available there):
+#   cd tools/rdf-prose-pdf && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Deterministic and offline — no LLM, no API key.
+rdflib>=7.0          # parse the pos-to-rdf graph and resolve labels
+reportlab>=4.0       # render the prose PDF

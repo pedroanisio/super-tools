@@ -8,9 +8,12 @@ This tool takes that envelope and runs spaCy over each paragraph's text, then
 hangs a linguistic annotation off those SAME addresses:
 
   - POS : every token's coarse Universal POS (NOUN, VERB, ...), fine-grained
-          tag (NN, VBD, ...), lemma and character offsets — each token carries
-          the ``<ULID>/<paragraph>/<token>`` address doc-envelope --tokens mints,
-          so the two views line up exactly.
+          tag (NN, VBD, ...), lemma, character offsets, and its dependency
+          relation (``dep``) plus the ``head`` token's address — each token
+          carries the ``<ULID>/<paragraph>/<token>`` address doc-envelope
+          --tokens mints, so the two views (and the parse tree) line up exactly.
+          Because tokens carry ``dep``/``head``, a model WITH a dependency parser
+          is required whenever the per-token list is emitted.
   - NER : every named entity (PERSON, ORG, GPE, DATE, MONEY, ...) with label,
           a human description, and its character span within the paragraph.
   - NKP : noun (key) phrases — spaCy's noun_chunks — the headword-bearing noun
@@ -65,10 +68,12 @@ from __future__ import annotations
 #     GPU is used when available.
 #
 #     For each paragraph it records: every token's coarse Universal POS, fine
-#     grained tag, lemma and character offsets — each token addressed
-#     <ULID>/<paragraph>/<token> exactly as `doc-envelope --tokens` would; every
-#     named entity (label, description, span); and every noun-phrase chunk (the
-#     "NKP" / key-phrase layer). These roll up into document-level pos_counts,
+#     grained tag, lemma, character offsets, dependency relation (dep) and the
+#     address of its head token — each token addressed <ULID>/<paragraph>/<token>
+#     exactly as `doc-envelope --tokens` would; every named entity (label,
+#     description, span); and every noun-phrase chunk (the "NKP" / key-phrase
+#     layer). Emitting tokens therefore requires a model with a dependency parser.
+#     These roll up into document-level pos_counts,
 #     tag_counts, entity_counts and a deduped unique_entities map, with
 #     self-documenting legends. The original envelope fields (ulid, counts,
 #     lexicon, ...) are carried through untouched.
@@ -94,8 +99,9 @@ from __future__ import annotations
 #     0  annotated   2  no usable input   3  model not installed   130  interrupted
 # KEYWORDS
 #     nlp spacy pos part-of-speech tagging ner named-entity noun-phrase noun-chunk
-#     key-phrase keyword lemma tokenize doc-envelope address ulid paragraph
-#     annotate enrich layer linguistics transformer roberta en-core-web-trf
+#     key-phrase keyword lemma tokenize dependency dep head parse-tree syntax
+#     doc-envelope address ulid paragraph annotate enrich layer linguistics
+#     transformer roberta en-core-web-trf
 # SEE ALSO
 #     doc-envelope - nlp-extract - txt-to-rdf - st-man
 # MANPAGE <<<
@@ -213,6 +219,12 @@ class ModelMissing(RuntimeError):
     """Raised when the requested spaCy model is not installed."""
 
 
+def parser_required(*, include_tokens: bool, do_noun_phrases: bool) -> bool:
+    """The dependency parser is needed whenever we emit token `dep`/`head` (the
+    per-token list) OR noun phrases (spaCy `noun_chunks` derive from the parse)."""
+    return include_tokens or do_noun_phrases
+
+
 def load_model(name: str, *, need_parser: bool):
     """Load a spaCy model. Noun_chunks needs the parser; POS/NER do not."""
     try:
@@ -249,6 +261,19 @@ def annotate_paragraph(para: dict, doc, *, separator: str, token_pad: int | None
     n_tok_est = sum(1 for t in doc if not t.is_space)
     pad = token_pad if token_pad else max(4, len(str(max(n_tok_est, 1))))
 
+    # First pass: assign an address to every non-space token, keyed by the spaCy
+    # doc index. The address `seq` skips whitespace and is re-counted per
+    # paragraph, so `tok.head.i` (a full-doc index) CANNOT index it directly — we
+    # resolve `head` through this map instead. Heads are never whitespace, so
+    # every non-root head resolves; a root token points at its own address.
+    addr_by_i: dict[int, str] = {}
+    seq = 0
+    for tok in doc:
+        if tok.is_space:
+            continue
+        seq += 1
+        addr_by_i[tok.i] = f"{base}{separator}{seq:0{pad}d}"
+
     tokens: list[dict] = []
     seq = 0
     for tok in doc:
@@ -258,13 +283,18 @@ def annotate_paragraph(para: dict, doc, *, separator: str, token_pad: int | None
         agg["pos"][tok.pos_] += 1
         agg["tag"][tok.tag_] += 1
         if include_tokens:
+            address = addr_by_i[tok.i]
             tokens.append({
-                "address": f"{base}{separator}{seq:0{pad}d}",
+                "address": address,
                 "i": seq,
                 "text": tok.text,
                 "lemma": tok.lemma_,
                 "pos": tok.pos_,            # coarse Universal POS
                 "tag": tok.tag_,            # fine-grained (e.g. Penn Treebank)
+                "dep": tok.dep_.lower(),    # dependency relation to the head
+                # head as an emitted token address (root -> own address); resolved
+                # through addr_by_i so the whitespace-skipping numbering lines up.
+                "head": addr_by_i.get(tok.head.i, address),
                 "start": tok.idx,
                 "end": tok.idx + len(tok.text),
                 "is_stop": tok.is_stop,
@@ -532,13 +562,16 @@ def main(argv: list[str] | None = None) -> int:
              len(paragraphs), source_meta.get("path") or source_meta.get("source"))
 
     separator = infer_separator(paragraphs, args.separator)
+    include_tokens = not args.no_tokens
     do_noun_phrases = not args.no_noun_phrases
+    need_parser = parser_required(include_tokens=include_tokens,
+                                  do_noun_phrases=do_noun_phrases)
 
     requested = args.model or DEFAULT_MODEL
     log.info("loading model %s ...", requested)
     chosen = requested
     try:
-        nlp = load_model(requested, need_parser=do_noun_phrases)
+        nlp = load_model(requested, need_parser=need_parser)
     except ModelMissing:
         py = sys.executable
         if args.model is None and requested != FALLBACK_MODEL:
@@ -546,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
                         "(get the default with: %s -m spacy download %s)",
                         requested, FALLBACK_MODEL, py, requested)
             try:
-                nlp = load_model(FALLBACK_MODEL, need_parser=do_noun_phrases)
+                nlp = load_model(FALLBACK_MODEL, need_parser=need_parser)
                 chosen = FALLBACK_MODEL
             except ModelMissing:
                 log.error("neither '%s' nor '%s' is installed. Get one with:\n"
@@ -558,7 +591,17 @@ def main(argv: list[str] | None = None) -> int:
                       "    %s -m spacy download %s", requested, py, requested)
             return 3
 
-    # noun_chunks needs the parser (or dependency info); warn if the model can't.
+    # Tokens now carry `dep`/`head`, which require the dependency parse. A model
+    # without a parser cannot honor that contract, so fail loudly rather than emit
+    # half-populated token records.
+    if include_tokens and "parser" not in nlp.pipe_names:
+        log.error("model '%s' has no dependency parser; cannot emit token "
+                  "dep/head. Use a model with a parser (e.g. %s) or pass "
+                  "--no-tokens.", chosen, FALLBACK_MODEL)
+        return 3
+
+    # noun_chunks also needs the parser; if it is somehow absent (only possible
+    # now when --no-tokens drops the token-driven requirement), degrade instead.
     if do_noun_phrases and "parser" not in nlp.pipe_names:
         log.warning("model '%s' has no parser; disabling noun-phrase extraction", chosen)
         do_noun_phrases = False
@@ -577,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         analysis = annotate(
             paragraphs, nlp, separator=separator, token_pad=args.token_pad,
-            include_tokens=not args.no_tokens, do_entities=not args.no_entities,
+            include_tokens=include_tokens, do_entities=not args.no_entities,
             do_noun_phrases=do_noun_phrases)
     except KeyboardInterrupt:
         log.warning("aborted")

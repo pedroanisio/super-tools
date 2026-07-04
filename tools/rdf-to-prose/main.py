@@ -159,15 +159,79 @@ def _past_rule(verb: str) -> str:
         return w + "d"
     if len(w) > 1 and w[-1] == "y" and w[-2] not in "aeiou":
         return w[:-1] + "ied"
-    if (len(w) >= 3 and w[-1] not in "aeiouwxy"
+    # CVC doubling (stop -> stopped) only for monosyllables: a single vowel group.
+    # Multisyllabic verbs stressed off the last syllable don't double
+    # (edit -> edited, visit -> visited), so guard on the vowel-group count.
+    if (len(w) >= 3 and len(re.findall(r"[aeiou]+", w)) == 1
+            and w[-1] not in "aeiouwxy"
             and w[-2] in "aeiou" and w[-3] not in "aeiou"):
-        return w + w[-1] + "ed"  # CVC doubling: stop -> stopped
+        return w + w[-1] + "ed"
     return w + "ed"
 
 
-def verbalize(pred_local: str) -> str:
-    """Turn a predicate local name (e.g. 'not_seem_to') into a past-tense
-    verb phrase ('did not seem to')."""
+# Past PARTICIPLES (for passive voice: "was written", not "was wrote"). Regular
+# verbs fall through to _past_rule, where participle == simple past ("edited").
+_IRR_PART = {
+    "be": "been", "have": "had", "do": "done", "go": "gone", "say": "said",
+    "make": "made", "take": "taken", "come": "come", "see": "seen", "get": "gotten",
+    "give": "given", "find": "found", "think": "thought", "tell": "told",
+    "become": "become", "leave": "left", "feel": "felt", "bring": "brought",
+    "keep": "kept", "hold": "held", "write": "written", "stand": "stood",
+    "hear": "heard", "mean": "meant", "run": "run", "pay": "paid", "sit": "sat",
+    "speak": "spoken", "lead": "led", "read": "read", "grow": "grown",
+    "lose": "lost", "fall": "fallen", "send": "sent", "build": "built",
+    "draw": "drawn", "break": "broken", "spend": "spent", "cut": "cut",
+    "rise": "risen", "drive": "driven", "buy": "bought", "wear": "worn",
+    "choose": "chosen", "seek": "sought", "throw": "thrown", "catch": "caught",
+    "win": "won", "forget": "forgotten", "fight": "fought", "teach": "taught",
+    "shake": "shaken", "sleep": "slept", "strike": "struck", "begin": "begun",
+    "set": "set", "put": "put", "let": "let", "give": "given", "know": "known",
+    "show": "shown", "hide": "hidden", "bear": "borne", "swear": "sworn",
+    "tear": "torn", "freeze": "frozen", "steal": "stolen", "forbid": "forbidden",
+}
+
+
+def _participle(verb: str) -> str:
+    """Past participle of a verb lemma. lemminflect (VBN) when available, else an
+    irregular table, else the regular rule (participle == simple past)."""
+    w = (verb or "").lower()
+    if not w:
+        return w
+    if lemminflect is not None:
+        infl = lemminflect.getInflection(w, "VBN")
+        if infl:
+            return infl[0]
+    if w in _IRR_PART:
+        return _IRR_PART[w]
+    return _past_rule(w)
+
+
+# Subjects that take "were" in the passive aux. Best-effort: an explicit plural-cue
+# set plus a light "ends in -s" heuristic; defaults to "was". The one place in the
+# renderer without a clean grammatical signal (number is not stored on the noun).
+_PLURAL_CUES = {
+    "they", "we", "you", "men", "women", "children", "people", "police",
+    "governments", "rights", "records", "powers", "laws", "forces", "states",
+    "others", "they", "those", "these",
+}
+
+
+def _passive_aux(subject_label: str) -> str:
+    words = re.findall(r"[A-Za-z']+", (subject_label or "").lower())
+    last = words[-1] if words else ""
+    if last in _PLURAL_CUES:
+        return "were"
+    if (len(last) > 3 and last.endswith("s")
+            and not last.endswith(("ss", "us", "is", "as", "os", "ous"))):
+        return "were"
+    return "was"
+
+
+def verbalize(pred_local: str, voice: str = "active",
+              subject_label: str = "") -> str:
+    """Turn a predicate local name into a verb phrase. Active is past tense
+    ('did not seem to'); passive is aux + past participle conjugated to the
+    subject's number ('was not written', 'were instituted')."""
     toks = [t for t in pred_local.split("_") if t]
     if not toks:
         return pred_local.replace("_", " ")
@@ -175,11 +239,15 @@ def verbalize(pred_local: str) -> str:
     if neg:
         toks = toks[1:]
     if not toks:
-        return "did not"
+        return ("was not" if voice == "passive" else "did not")
     parts: List[str] = []
     while len(toks) > 1 and toks[-1] in _PARTICLES:
         parts.insert(0, toks.pop())
-    if neg:
+    if voice == "passive":
+        aux = _passive_aux(subject_label)
+        core = " ".join([_participle(toks[0])] + toks[1:])
+        verb = f"{aux} not {core}" if neg else f"{aux} {core}"
+    elif neg:
         verb = "did not " + " ".join(toks)
     else:
         verb = " ".join([_past(toks[0])] + toks[1:])
@@ -268,27 +336,36 @@ def serialize_prose_html(g, embed_jsonld: bool, source_name: str) -> str:
         return re.split(r"[/#]", types.get(iri, ""))[-1]
 
     # ---- render a single fact as an inline clause -----------------------
-    def clause(f: dict) -> str:
-        verb = _esc(verbalize(f["pred_local"]))
+    # By-subject mode has no reified statements, so voice is unavailable here;
+    # predicates render active (past tense). See the colophon note.
+    def clause(f: dict) -> Optional[str]:
         if f["kind"] == "iri":
             o = f["obj"]
-            lab = _esc(_display(label_of(o)))
+            lab = _display(label_of(o))
+            if not lab.strip():            # empty-object guard
+                return None
+            verb = _esc(verbalize(f["pred_local"]))
+            lab_e = _esc(lab)
             # Object labels are NOT asserted here: `property` + `href` would make
             # the label resolve to the href IRI, not the text. Labels live in the
             # embedded JSON-LD and (for linked objects) in their own paragraph.
             inner = (
-                f'<a class="ref" href="#{_att(_slug(o))}">{lab}</a>'
+                f'<a class="ref" href="#{_att(_slug(o))}">{lab_e}</a>'
                 if o in subject_set else
-                f'<span class="np">{lab}</span>'
+                f'<span class="np">{lab_e}</span>'
             )
             return (f'<span rel="{_att(f["pred"])}" resource="{_att(o)}">'
                     f'<span class="v">{verb}</span> {inner}</span>')
         # literal object: verb is prose (outside), value carries the triple
-        val = _esc(_display(f["value"]))
+        val = _display(f["value"])
+        if not val.strip():                # empty-object guard
+            return None
+        verb = _esc(verbalize(f["pred_local"]))
+        val_e = _esc(val)
         dt = f' datatype="{_att(f["datatype"])}"' if f["datatype"] else ""
         lg = f' lang="{_att(f["lang"])}" xml:lang="{_att(f["lang"])}"' if f["lang"] else ""
         return (f'<span class="v">{verb}</span> '
-                f'<span property="{_att(f["pred"])}"{dt}{lg}>{val}</span>')
+                f'<span property="{_att(f["pred"])}"{dt}{lg}>{val_e}</span>')
 
     # ---- render one subject as an inline run of prose sentences ---------
     # Returns (html, clause_count). The run is subject-scoped with an inline
@@ -299,7 +376,9 @@ def serialize_prose_html(g, embed_jsonld: bool, source_name: str) -> str:
     CH = 22  # clauses per sentence before starting another
 
     def entity_run(s: str, lead: bool = False) -> Tuple[str, int]:
-        clauses = [clause(f) for f in facts[s]]
+        clauses = [c for c in (clause(f) for f in facts[s]) if c is not None]
+        if not clauses:                    # every object was empty -> nothing to say
+            return "", 0
         tlocal = type_local(s)
         pron = _PRONOUN.get(tlocal, "It")
         head = (f'<span class="subj" property="{RDFS_LABEL}">'
@@ -326,6 +405,8 @@ def serialize_prose_html(g, embed_jsonld: bool, source_name: str) -> str:
         budget = 0
         for idx, s in enumerate(members):
             run, n = entity_run(s, lead=(lead_first and idx == 0))
+            if not run:                    # subject with no renderable clauses
+                continue
             if cur and (budget + n > BUDGET or len(cur) >= MAXRUNS):
                 paras.append(cur)
                 cur, budget = [], 0
@@ -402,8 +483,10 @@ def serialize_prose_html(g, embed_jsonld: bool, source_name: str) -> str:
   Its {n_facts} statements about {n_subj} subjects are read back here as prose,
   grouped by subject — the graph preserves no original word order, so the sequence
   is by entity, not by the source's narrative. Verbs were stored as lemmas and are
-  rendered in the past tense, so the prose reads telegraphically and inherits the
-  extraction's noise. Every sentence is live RDFa, and the complete graph is
+  rendered in the past tense; this subject-grouped view carries no reified statements,
+  so passive voice is not distinguished here (use the narrative view for that). The prose
+  reads telegraphically and inherits the extraction's noise. Every sentence is live RDFa,
+  and the complete graph is
   embedded as JSON-LD in this page, so a parser reconstructs the original triples
   exactly.</p>
 </footer>
@@ -473,14 +556,16 @@ a.ref:focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radi
 # --------------------------------------------------------------------------- #
 PROP_SEQ = "https://faz.ai/kb/prop/seq"
 PROP_OCCURS = "https://faz.ai/kb/prop/occursAt"
+PROP_VOICE = "https://faz.ai/kb/prop/voice"
 
 
 def statement_stream(g):
-    """Facts ordered by prop:seq, grouped-ready by source paragraph.
-    Returns a list of (seq, subj_iri, pred_iri, pred_local, obj_dict, para)."""
+    """Facts ordered by prop:seq, grouped-ready by source paragraph. Returns a
+    list of (seq, subj_iri, pred_iri, pred_local, obj_dict, para, voice)."""
     from rdflib import RDF, URIRef, Literal
     SEQ = URIRef(PROP_SEQ)
     OCC = URIRef(PROP_OCCURS)
+    VOICE = URIRef(PROP_VOICE)
     out = []
     for st in g.subjects(RDF.type, RDF.Statement):
         s = g.value(st, RDF.subject)
@@ -501,7 +586,10 @@ def statement_stream(g):
                   "lang": o.language or ""}
         else:
             od = {"kind": "iri", "obj": str(o)}
-        out.append((int(sq), str(s), str(p), re.split(r"[/#]", str(p))[-1], od, para))
+        v = g.value(st, VOICE)
+        voice = str(v) if v is not None else "active"
+        out.append((int(sq), str(s), str(p), re.split(r"[/#]", str(p))[-1],
+                    od, para, voice))
     out.sort(key=lambda r: r[0])
     return out
 
@@ -524,17 +612,24 @@ def serialize_narrative_html(g, embed_jsonld: bool, source_name: str) -> str:
     def type_iri(iri):
         return types.get(iri, "")
 
-    def clause(pred_iri, pred_local, od):
-        verb = _esc(verbalize(pred_local))
+    def clause(pred_iri, pred_local, od, voice="active", subject_label=""):
         if od["kind"] == "iri":
-            lab = _esc(_display(label_of(od["obj"])))
+            lab = _display(label_of(od["obj"]))
+            if not lab.strip():           # empty-object guard: skip, don't strand
+                return None
+            verb = _esc(verbalize(pred_local, voice, subject_label))
+            lab_e = _esc(lab)
             return (f'<span rel="{_att(pred_iri)}" resource="{_att(od["obj"])}">'
-                    f'<span class="v">{verb}</span> <span class="np">{lab}</span></span>')
-        val = _esc(_display(od["value"]))
+                    f'<span class="v">{verb}</span> <span class="np">{lab_e}</span></span>')
+        val = _display(od["value"])
+        if not val.strip():               # empty-object guard
+            return None
+        verb = _esc(verbalize(pred_local, voice, subject_label))
+        val_e = _esc(val)
         dt = f' datatype="{_att(od["datatype"])}"' if od["datatype"] else ""
         lg = f' lang="{_att(od["lang"])}"' if od["lang"] else ""
         return (f'<span class="v">{verb}</span> '
-                f'<span property="{_att(pred_iri)}"{dt}{lg}>{val}</span>')
+                f'<span property="{_att(pred_iri)}"{dt}{lg}>{val_e}</span>')
 
     def sentence(subj_iri, clauses):
         head = (f'<span class="subj" property="{RDFS_LABEL}">'
@@ -556,7 +651,7 @@ def serialize_narrative_html(g, embed_jsonld: bool, source_name: str) -> str:
 
     def flush_sentence():
         nonlocal subj, clauses
-        if subj is not None:
+        if subj is not None and clauses:   # skip subjects whose clauses all dropped
             sents.append(sentence(subj, clauses))
         subj, clauses = None, []
 
@@ -567,16 +662,19 @@ def serialize_narrative_html(g, embed_jsonld: bool, source_name: str) -> str:
             paras.append(sents)
         sents = []
 
-    for seq, s_iri, pred_iri, pl, od, para in statement_stream(g):
+    for seq, s_iri, pred_iri, pl, od, para, voice in statement_stream(g):
         if para != cur_para:
             flush_para()
             cur_para = para
+        c = clause(pred_iri, pl, od, voice, label_of(s_iri))
+        if c is None:                      # empty-object clause: drop it
+            continue
         if s_iri == subj:
-            clauses.append(clause(pred_iri, pl, od))
+            clauses.append(c)
         else:
             flush_sentence()
             subj = s_iri
-            clauses = [clause(pred_iri, pl, od)]
+            clauses = [c]
     flush_para()
 
     body = "\n".join(f'<p class="flow">{" ".join(s)}</p>' for s in paras)
@@ -612,8 +710,9 @@ def serialize_narrative_html(g, embed_jsonld: bool, source_name: str) -> str:
   the source's own order: each fact is placed by its <span class="mono">prop:seq</span>
   in the RDF, and paragraph breaks follow the source paragraphs recorded in the
   graph's provenance. {n_facts} statements are read back as prose; verbs were stored
-  as lemmas and rendered in the past tense, so the text is telegraphic and carries the
-  extraction's noise. Every sentence is live RDFa.</p>
+  as lemmas and rendered in the past tense — active clauses directly, passive clauses
+  (tagged <span class="mono">prop:voice</span>) as "was/were" + past participle — so the
+  text is telegraphic and carries the extraction's noise. Every sentence is live RDFa.</p>
 </footer>
 </article>
 </body>

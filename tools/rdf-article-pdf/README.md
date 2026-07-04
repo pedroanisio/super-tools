@@ -1,0 +1,41 @@
+# rdf-article-pdf
+
+Compose a **publication-grade article** from a `pos-to-rdf` graph and render it to
+PDF.
+
+Pipeline:
+
+1. **Cherry-pick** the salient facts from the TTL — the reified `rdf:Statement`
+   triples (subject/predicate/object, ordered by `prop:seq`) plus the concept and
+   property label dictionaries.
+2. **Compose** — hand that fact sheet to Claude (Opus 4.8, structured output) with
+   a journalism brief; the model reconciles the facts into one coherent account,
+   discards noise and contradictions, and writes a complete, extended article.
+3. **Render** with ReportLab — masthead, standfirst, a key-facts card, justified
+   body with section heads and a pull quote, and a drawn timeline of the key
+   moments.
+
+The finished PDF contains only the article: no provenance, run ids, model names,
+or commentary about how the source was processed.
+
+> This tool calls the **Anthropic API**. Unlike its deterministic sibling
+> `rdf-prose-pdf`, it needs `ANTHROPIC_API_KEY` — set it in the environment or in
+> the repo-root `.env` (located via `ST_ROOT`).
+
+## Usage
+
+```sh
+rdf-article-pdf graph.ttl                      # -> article.pdf beside the graph
+rdf-article-pdf graph.ttl -o out.pdf --save-json
+rdf-article-pdf graph.ttl --model claude-opus-4-8
+rdf-article-pdf                                # defaults to the referenced run
+```
+
+## Install
+
+```sh
+cd tools/rdf-article-pdf && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+The launcher prefers this tool-local `.venv`, then system `python3`. See
+`st-man rdf-article-pdf` for the full manpage.

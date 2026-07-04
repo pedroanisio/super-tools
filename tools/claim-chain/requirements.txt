@@ -1,0 +1,2 @@
+# stdlib-only tool — no third-party dependencies (offline, deterministic).
+# The bin/claim-chain launcher runs it with plain python3; no venv is needed.

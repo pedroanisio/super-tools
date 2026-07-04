@@ -10,17 +10,22 @@ resources, and the verbs between them become predicates, so the graph asserts wh
 the prose says about the world.
 
 This is the deterministic, offline counterpart to `txt-to-rdf` (which asks Claude
-to read the text and propose triples). Here the triples come from a naive but
-explainable Open-Information-Extraction pass over the POS sequence:
+to read the text and propose triples). Here the triples come from an explainable
+Open-Information-Extraction pass over the DEPENDENCY PARSE that pos-annotate
+serializes on each token (`dep` + `head`):
 
-  - Sentences are re-segmented from the token stream (sentence-final punctuation).
   - Mentions = noun-phrase chunks (+ named entities), with leading determiners
     stripped and bare pronouns dropped — these become IRIs typed from their NER
     label (PERSON -> schema:Person, ORG -> schema:Organization, ...) or skos:Concept.
-  - For every content VERB, the nearest preceding mention is the subject and the
-    nearest following mention the object; an immediately-following adposition is
-    folded into the predicate ("win" + "against" -> prop:win_against). Negation
-    ("not"/"never") flips it to a prop:not_* predicate.
+  - Subject = the clause verb's nsubj/nsubjpass (a conj/xcomp/advcl verb with no
+    subject of its own inherits the head verb's); object = its dobj/dative/attr/
+    oprd or a prepositional object with the preposition folded into the predicate
+    ("settle" + "to" -> prop:settle_to). Negation is the `neg` dependency.
+  - Passive voice is resolved: agentive ("X was edited by Y") becomes the ACTIVE
+    relation (Y edit X); agentless ("X was instituted") keeps X and tags the
+    reified statement prop:voice "passive".
+  - If the input predates this (tokens carry no `dep`/`head`), it falls back to
+    the legacy linear POS heuristic with a warning.
 
 rdflib builds and serializes the graph, so the output is guaranteed well-formed
 RDF (Turtle, N-Triples, JSON-LD, or RDF/XML) — never a best-effort string.
@@ -56,12 +61,15 @@ from __future__ import annotations
 # DESCRIPTION
 #     Reads a pos-annotate document (annotated.json, from FILE or stdin) and emits
 #     the RDF form of the ORIGINAL TEXT — the subject-predicate-object content of
-#     the prose, not RDF describing the POS tags. Noun-phrase chunks and named
-#     entities become resources (IRIs minted under --base, typed from their NER
-#     label or as skos:Concept, with an rdfs:label); content verbs between two
-#     mentions become predicates under <base>prop/. A trailing adposition is folded
-#     into the predicate and negation produces a prop:not_* predicate. rdflib builds
-#     and serializes the graph so it is always valid RDF.
+#     the prose, not RDF describing the POS tags. Triples are read off the token
+#     DEPENDENCY PARSE (dep/head): the clause verb's nsubj is the subject and its
+#     dobj/pobj the object. Noun-phrase chunks and named entities become resources
+#     (IRIs minted under --base, typed from their NER label or as skos:Concept,
+#     with an rdfs:label); verbs become predicates under <base>prop/, with a
+#     governed preposition folded in and the `neg` dependency yielding prop:not_*.
+#     Passive voice is resolved (agentive -> active relation; agentless ->
+#     prop:voice "passive" on the reified statement). Inputs without dep/head fall
+#     back to a legacy linear heuristic. rdflib builds/serializes valid RDF.
 #
 #     Output lands run-stamped under var/out/pos-to-rdf/<run-id>/ (graph.<ext>,
 #     triples.json, meta.json, summary.md); the directory path is printed on stdout.
@@ -92,8 +100,8 @@ from __future__ import annotations
 #     0  graph built   2  no usable input   3  rdflib missing   130  interrupted
 # KEYWORDS
 #     rdf turtle ntriples json-ld knowledge-graph triples subject predicate object
-#     pos part-of-speech open-information-extraction openie svo noun-phrase entity
-#     ner rdflib schema.org skos semantic linked-data pos-annotate deterministic
+#     dependency-parse dep head passive-voice open-information-extraction openie svo
+#     noun-phrase entity ner rdflib schema.org skos semantic linked-data pos-annotate
 # SEE ALSO
 #     pos-annotate - txt-to-rdf - doc-envelope - st-man
 # MANPAGE <<<
@@ -277,6 +285,18 @@ def assign_by_span(spans: list[dict], sentences: list[dict]) -> None:
 # --------------------------------------------------------------------------- #
 # Core: build mentions and extract SVO triples per sentence
 # --------------------------------------------------------------------------- #
+def clean_literal(text: str) -> str:
+    """Tidy an UNTYPED literal surface: collapse whitespace and strip a leading
+    determiner/article so the lexical value is the bare phrase — "the 52nd minute"
+    -> "52nd minute". Case is preserved; a one-word determiner ("the") is left as
+    is rather than reduced to empty. Typed numeric literals never reach here."""
+    s = re.sub(r"\s+", " ", (text or "").strip())
+    parts = s.split(" ")
+    while len(parts) > 1 and parts[0].lower() in _DET:
+        parts = parts[1:]
+    return " ".join(parts)
+
+
 def literal_for(label: str, text: str):
     """Return (lexical, datatype-CURIE-or-None) for a quantitative entity."""
     t = text.strip()
@@ -290,7 +310,9 @@ def literal_for(label: str, text: str):
         m = re.search(r"-?\d+(?:\.\d+)?", t.replace(",", ""))
         if m:
             return m.group(0), "xsd:decimal"
-    return t, None
+    # Non-quantitative literal (e.g. a TIME like "1 p.m. ET"): keep it as a plain
+    # string but tidy the surface.
+    return clean_literal(t), None
 
 
 def build_mentions(para: dict, *, entities_only: bool, min_len: int) -> list[dict]:
@@ -341,8 +363,256 @@ def build_mentions(para: dict, *, entities_only: bool, min_len: int) -> list[dic
     return mentions
 
 
+# --------------------------------------------------------------------------- #
+# Dependency-tree Open-IE (§B0–B3): walk the serialized parse pos-annotate emits.
+# Dep labels are lowercased by pos-annotate, so all sets below are lowercase.
+# --------------------------------------------------------------------------- #
+_CLAUSE_DEPS = {"root", "conj", "advcl", "ccomp", "relcl", "acl", "xcomp", "pcomp"}
+_SUBJ_DEPS = {"nsubj", "nsubjpass", "csubj", "csubjpass"}
+_SUBJ_INHERIT = {"nsubj", "nsubjpass"}      # only nominal subjects are inherited
+_INHERIT_VERB_DEPS = {"conj", "xcomp", "advcl", "acl"}
+_PASSIVE_MARKERS = {"auxpass", "nsubjpass", "csubjpass"}
+_OBJ_DEPS = {"dobj", "dative", "attr", "oprd"}
+_OBJ_POS = {"NOUN", "PROPN", "NUM", "PRON"}  # PRON accepted then dropped as a mention
+
+
+def has_dependencies(tokens: list[dict]) -> bool:
+    """True iff every token record carries the dependency fields (`dep`+`head`)."""
+    return bool(tokens) and all("dep" in t and "head" in t for t in tokens)
+
+
+def _children_map(tokens: list[dict]) -> tuple[dict, dict]:
+    """Return (by_addr, children). `children[addr]` lists the tokens whose head is
+    `addr`; the root self-loop is excluded so a root is never its own child."""
+    by_addr = {t["address"]: t for t in tokens}
+    children: dict[str, list[dict]] = {}
+    for t in tokens:
+        head = t.get("head")
+        if head is None or head == t["address"]:
+            continue
+        children.setdefault(head, []).append(t)
+    return by_addr, children
+
+
+def _covering(spans: list[dict], tok: dict) -> dict | None:
+    """The first span whose char range covers the token, else None."""
+    ts, te = tok.get("start"), tok.get("end")
+    if ts is None or te is None:
+        return None
+    for s in spans:
+        if s["start"] <= ts and te <= s["end"]:
+            return s
+    return None
+
+
+def mention_for_token(tok: dict, ents: list[dict], nps: list[dict]) -> dict | None:
+    """Resolve a subject/object head token to a mention by char-span overlap:
+    a covering named entity (typed) first, else its noun phrase, else the bare
+    token. Returns None for pronominal heads / empty labels (dropped as before)."""
+    ner = surface = None
+    e = _covering(ents, tok)
+    if e is not None:
+        ner, surface = e.get("label"), e.get("text")
+    if surface is None:
+        np = _covering(nps, tok)
+        surface = np["text"] if np is not None else tok.get("text", "")
+    canonical = normalize_phrase(surface)
+    if not canonical or not has_alnum(canonical):
+        return None
+    if is_pronominal(canonical, tok.get("pos")):
+        return None
+    return {
+        "label": canonical,
+        "surface": clean_surface(surface),
+        "ner": ner,
+        "literal": (ner in LITERAL_LABELS) if ner else False,
+    }
+
+
+def _object_acceptable(tok: dict, ents: list[dict]) -> bool:
+    """An object head must be a noun/proper-noun/number/pronoun, or a quantitative
+    entity routed to a literal — never an adjective/determiner-only fragment."""
+    if tok.get("pos") in _OBJ_POS:
+        return True
+    e = _covering(ents, tok)
+    return bool(e and e.get("label") in LITERAL_LABELS)
+
+
+def _passes(t: dict, min_len: int, entities_only: bool) -> bool:
+    """Apply --min-len / --entities-only uniformly to every branch's output."""
+    def good(m, allow_literal):
+        if m is None:
+            return False
+        if allow_literal and m["literal"]:
+            return True
+        if len(m["label"]) < min_len:
+            return False
+        if entities_only and not m["ner"]:
+            return False
+        return True
+    if not good(t["subject"], False):
+        return False
+    if t["object"] is None:
+        return True  # objless passive: gated on the subject only
+    return good(t["object"], True)
+
+
+def extract_triples_tree(para: dict, *, entities_only: bool, min_len: int) -> list[dict]:
+    """Dependency-driven Open-IE over one paragraph's serialized parse."""
+    tokens = para.get("tokens") or []
+    by_addr, children = _children_map(tokens)
+    ents = para.get("entities") or []
+    nps = para.get("noun_phrases") or []
+    address = para.get("address")
+    out: list[dict] = []
+
+    def kids(tok):
+        return children.get(tok["address"], [])
+
+    def mention(tok):
+        return mention_for_token(tok, ents, nps)
+
+    def coord_chain(tok):
+        """`tok` plus every token coordinated with it via the `conj` dependency,
+        depth-first. Coordinated subjects/objects each share the verb's relation,
+        so each takes part in its own triple — "Brazil and Japan won" yields two
+        facts, "won the game and the title" yields two — without conflating them."""
+        chain, stack, seen = [tok], [tok], {tok["address"]}
+        while stack:
+            for c in kids(stack.pop()):
+                if c.get("dep") == "conj" and c["address"] not in seen:
+                    seen.add(c["address"])
+                    chain.append(c)
+                    stack.append(c)
+        return chain
+
+    def emit(s_m, o_m, lemma, particle, prep, neg, passive, verb,
+             allow_objless=False):
+        if s_m is None or (o_m is None and not allow_objless):
+            return False
+        pred_core = lemma + particle + ((" " + prep) if prep else "")
+        pred_slug = ("not_" if neg else "") + slug(pred_core)
+        pred_label = ("not " if neg else "") + pred_core
+        out.append({
+            "subject": s_m, "object": o_m,
+            "pred_slug": pred_slug, "pred_label": pred_label,
+            "voice": "passive" if passive else "active",
+            "paragraph": address,
+            # the verb's doc-envelope token address — globally ordered, the natural
+            # sort key for recovering reading order.
+            "verb_address": verb.get("address"),
+        })
+        return True
+
+    for verb in tokens:
+        if verb.get("pos") not in ("VERB", "AUX"):
+            continue
+        if verb.get("dep") not in _CLAUSE_DEPS:
+            continue
+        vkids = kids(verb)
+        subs = [c for c in vkids if c.get("dep") in _SUBJ_DEPS]
+        if not subs and verb.get("dep") in _INHERIT_VERB_DEPS:
+            head = by_addr.get(verb.get("head"))
+            if head is not None:
+                subs = [c for c in kids(head) if c.get("dep") in _SUBJ_INHERIT]
+        if not subs:
+            continue
+        # Coordinated subjects ("Brazil and Japan won") each get their own fact.
+        subj_tokens: list[dict] = []
+        seen_s: set = set()
+        for s in subs:
+            for tok in coord_chain(s):
+                if tok["address"] not in seen_s:
+                    seen_s.add(tok["address"])
+                    subj_tokens.append(tok)
+
+        passive = any(c.get("dep") in _PASSIVE_MARKERS for c in vkids)
+        agent_tok = None
+        if passive:
+            for c in vkids:
+                if c.get("dep") == "agent":
+                    agent_tok = next((g for g in kids(c)
+                                      if g.get("dep") == "pobj"), None)
+                    if agent_tok is not None:
+                        break
+
+        neg = any(c.get("dep") == "neg" for c in vkids)
+        prt = next((c for c in vkids if c.get("dep") == "prt"), None)
+        lemma = (verb.get("lemma") or verb.get("text") or "").lower()
+        particle = (" " + (prt.get("text") or "").lower()) if prt is not None else ""
+
+        # object candidates: direct objects + prepositional objects (prep folded
+        # in), each expanded through coordination ("won the game and the title").
+        cands: list[tuple[dict, str | None]] = []
+
+        def add_cand(tok, prep):
+            for t in coord_chain(tok):
+                if _object_acceptable(t, ents):
+                    cands.append((t, prep))
+
+        for c in vkids:
+            if c.get("dep") in _OBJ_DEPS:
+                add_cand(c, None)
+            elif c.get("dep") == "prep":
+                pobj = next((g for g in kids(c) if g.get("dep") == "pobj"), None)
+                if pobj is not None:
+                    add_cand(pobj, (c.get("text") or "").lower())
+
+        if passive and agent_tok is not None:
+            # promote the by-agent(s) to subject; emit the ACTIVE relation
+            for a in coord_chain(agent_tok):
+                for s in subj_tokens:
+                    emit(mention(a), mention(s), lemma, particle, None,
+                         neg, False, verb)
+            for s in subj_tokens:
+                for head, prep in cands:
+                    emit(mention(s), mention(head), lemma, particle, prep,
+                         neg, True, verb)
+            continue
+
+        if passive and agent_tok is None:
+            handled = False
+            for s in subj_tokens:
+                for head, prep in cands:
+                    if (emit(mention(s), mention(head), lemma, particle, prep,
+                             neg, True, verb)
+                            and _passes(out[-1], min_len, entities_only)):
+                        handled = True
+            if not handled:  # e.g. "the committee was dissolved" — still a fact
+                for s in subj_tokens:
+                    emit(mention(s), None, lemma, particle, None, neg, True,
+                         verb, allow_objless=True)
+            continue
+
+        for s in subj_tokens:
+            s_m = mention(s)
+            for head, prep in cands:
+                emit(s_m, mention(head), lemma, particle, prep, neg, False, verb)
+
+    return [t for t in out if _passes(t, min_len, entities_only)]
+
+
+_warned_fallback = False
+
+
 def extract_triples(para: dict, *, entities_only: bool, min_len: int) -> list[dict]:
-    """Naive POS-driven Open-IE: (subject, verb[, adp], object) per sentence."""
+    """Dispatch to the dependency-tree extractor when the parse is present, else
+    fall back to the legacy linear extractor (warning once)."""
+    if has_dependencies(para.get("tokens") or []):
+        return extract_triples_tree(para, entities_only=entities_only,
+                                    min_len=min_len)
+    global _warned_fallback
+    if not _warned_fallback:
+        log.warning("input tokens lack dep/head; falling back to linear POS "
+                    "extraction. Re-run pos-annotate for dependency-based triples.")
+        _warned_fallback = True
+    return extract_triples_linear(para, entities_only=entities_only,
+                                  min_len=min_len)
+
+
+def extract_triples_linear(para: dict, *, entities_only: bool, min_len: int) -> list[dict]:
+    """Legacy fallback: naive POS-driven Open-IE, (subject, verb[, adp], object)
+    per sentence. Used only when the input lacks dependency fields."""
     tokens = para.get("tokens") or []
     if not tokens:
         return []
@@ -471,40 +741,55 @@ def build_graph(triples: list[dict], base: str, *, provenance: bool,
     emitted = set()
     n_literal_obj = 0
     n_events = 0
+    n_passive = 0
     for seq, t in enumerate(triples, start=1):
-        subj = t["subject"]
-        subj["paragraph"] = t["paragraph"]
-        s_iri = resource(subj)
+        obj = t["object"]
+        if obj is None and not ordered:
+            # An agentless objectless passive ("the inbox was inundated") cannot be
+            # a binary triple; declaring only its subject + predicate would orphan
+            # both. Skip it here (it is still present in triples.json); in --ordered
+            # mode it is captured below as a reified event instead.
+            continue
+
+        s_iri = resource(dict(t["subject"], paragraph=t["paragraph"]))
         p_iri = URIRef(PROP[t["pred_slug"]])
         if t["pred_slug"] not in pred_declared:
             g.add((p_iri, RDF.type, RDF.Property))
             g.add((p_iri, RDFS.label, Literal(t["pred_label"])))
             pred_declared.add(t["pred_slug"])
 
-        obj = t["object"]
-        if obj.get("literal"):
-            lex, dt = literal_for(obj["ner"], obj["surface"])
-            o_node = Literal(lex, datatype=curie(dt)) if dt else Literal(lex)
-            n_literal_obj += 1
-        else:
-            obj["paragraph"] = t["paragraph"]
-            o_node = resource(obj)
+        if t.get("voice") == "passive":
+            n_passive += 1
 
-        spo = (s_iri, p_iri, o_node)
-        if spo not in emitted:
-            g.add(spo)
-            emitted.add(spo)
+        o_node = None
+        if obj is not None:
+            if obj.get("literal"):
+                lex, dt = literal_for(obj["ner"], obj["surface"])
+                o_node = Literal(lex, datatype=curie(dt)) if dt else Literal(lex)
+                n_literal_obj += 1
+            else:
+                o_node = resource(dict(obj, paragraph=t["paragraph"]))
+            spo = (s_iri, p_iri, o_node)
+            if spo not in emitted:
+                g.add(spo)
+                emitted.add(spo)
 
-        # Order-preserving reification: a statement/event resource keyed on the
-        # verb's globally-ordered token address, stamped with a 1-based sequence.
+        # Order-preserving reification: one rdf:Statement per fact, stamped with a
+        # 1-based sequence. The IRI carries the verb's ordered address plus seq so
+        # it stays unique even when one verb yields several objects; occursAt keeps
+        # the bare verb address. Voice rides the statement, never the predicate IRI.
+        # An objless passive is reified WITHOUT an rdf:object — its only graph form.
         if ordered:
-            addr = t.get("verb_address") or f"{t.get('paragraph')}#{seq}"
-            ev = URIRef(STMT[slug(addr)])
+            addr = t.get("verb_address") or t.get("paragraph") or "stmt"
+            ev = URIRef(STMT[slug(f"{addr}#{seq}")])
             g.add((ev, RDF.type, RDF.Statement))
             g.add((ev, RDF.subject, s_iri))
             g.add((ev, RDF.predicate, p_iri))
-            g.add((ev, RDF.object, o_node))
+            if o_node is not None:
+                g.add((ev, RDF.object, o_node))
             g.add((ev, PROP["seq"], Literal(seq, datatype=XSD.integer)))
+            if t.get("voice") == "passive":
+                g.add((ev, PROP["voice"], Literal("passive")))
             if t.get("verb_address"):
                 g.add((ev, PROP["occursAt"], Literal(t["verb_address"])))
             if t.get("paragraph"):
@@ -518,6 +803,7 @@ def build_graph(triples: list[dict], base: str, *, provenance: bool,
         "predicates": len(pred_declared),
         "literal_objects": n_literal_obj,
         "ordered_events": n_events,
+        "passive_facts": n_passive,
     }
     return g, stats
 
@@ -536,8 +822,9 @@ def header_block(doc: dict, source_meta: dict, base: str, fmt: str) -> str:
         f"# envelope_ulid: {env.get('ulid', '—')}",
         f"# pos_model: {model}",
         f"# base: {ensure_slash(base)}",
-        "# method: deterministic POS-driven Open-IE (subject=preceding NP/entity, "
-        "predicate=verb[+adposition], object=following NP/entity)",
+        "# method: dependency-parse Open-IE (subject=nsubj, "
+        "predicate=verb[+particle/preposition], object=dobj/dative/attr/pobj; "
+        "passive voice resolved)",
         "",
     ]
     return "\n".join(lines)
@@ -556,15 +843,18 @@ def triples_to_json(triples: list[dict], base: str) -> list[dict]:
         subj, obj = t["subject"], t["object"]
         s_iri = base + slug(subj["label"])
         p_iri = base + "prop/" + t["pred_slug"]
-        if obj.get("literal"):
-            o_val, o_is_literal = obj["surface"], True
+        if obj is None:                       # objless agentless-passive fact
+            o_val = o_label = o_is_literal = None
+        elif obj.get("literal"):
+            o_val, o_label, o_is_literal = obj["surface"], obj["surface"], True
         else:
-            o_val, o_is_literal = base + slug(obj["label"]), False
+            o_val, o_label, o_is_literal = base + slug(obj["label"]), obj["surface"], False
         out.append({
             "seq": seq,
             "s": s_iri, "s_label": subj["surface"],
             "p": p_iri, "p_label": t["pred_label"],
-            "o": o_val, "o_label": obj["surface"], "o_is_literal": o_is_literal,
+            "o": o_val, "o_label": o_label, "o_is_literal": o_is_literal,
+            "voice": t.get("voice", "active"),
             "occurs_at": t.get("verb_address"),
             "paragraph": t.get("paragraph"),
         })
@@ -591,6 +881,7 @@ def render_summary_md(doc: dict, source_meta: dict, stats: dict, base: str,
         f"| resources | {stats['resources']:,} |",
         f"| predicates | {stats['predicates']:,} |",
         f"| literal objects | {stats['literal_objects']:,} |",
+        f"| passive facts | {stats.get('passive_facts', 0):,} |",
         f"| ordered statements (reified) | {stats['ordered_events']:,} |",
         "",
         "## Top predicates",
@@ -605,7 +896,9 @@ def render_summary_md(doc: dict, source_meta: dict, stats: dict, base: str,
         lines += ["| subject | predicate | object |", "| --- | --- | --- |"]
         for t in sample[:25]:
             s = t["subject"]["label"]
-            o = t["object"]["surface"] if t["object"].get("literal") else t["object"]["label"]
+            obj = t["object"]
+            o = "—" if obj is None else (obj["surface"] if obj.get("literal")
+                                         else obj["label"])
             lines.append(f"| {s} | {t['pred_label']} | {o} |")
     else:
         lines.append("_No triples extracted._")

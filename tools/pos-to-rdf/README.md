@@ -1,30 +1,38 @@
 # pos-to-rdf
 
-Build the **RDF form of a text's content** from its POS annotation — deterministically.
+Build the **RDF form of a text's content** from its dependency parse — deterministically.
 
 It consumes a [`pos-annotate`](../pos-annotate/) document (`annotated.json`: tokens with
-POS tags, named entities, and noun-phrase chunks) and emits subject–predicate–object
-triples about **what the prose says** — *not* RDF describing the tokens. The
-part-of-speech layer is the lever, not the subject:
+POS tags, **dependency relations** (`dep`/`head`), named entities, and noun-phrase chunks)
+and emits subject–predicate–object triples about **what the prose says** — *not* RDF
+describing the tokens. The parse tree is the lever, not the subject:
 
 - **Resources** — noun-phrase chunks and named entities become IRIs minted under
   `--base`, each with an `rdfs:label` and an `rdf:type` mapped from its NER label
   (`PERSON` → `schema:Person`, `ORG` → `schema:Organization`, `GPE`/`LOC`/`FAC` →
   `schema:Place`, `EVENT` → `schema:Event`, …) or `skos:Concept` for a plain noun phrase.
-- **Predicates** — for every content **VERB**, the nearest preceding mention is the
-  subject and the nearest following mention the object. A trailing adposition is folded
-  into the predicate (`win` + `against` → `prop:win_against`); negation (`not`/`never`)
-  yields a `prop:not_*` predicate.
+- **Predicates** — each clause verb becomes a predicate. The subject is its
+  `nsubj`/`nsubjpass` (a coordinated/subordinate verb with none inherits the head verb's);
+  the object its `dobj`/`dative`/`attr`/`oprd` or a prepositional object with the
+  preposition folded in (`settle` + `to` → `prop:settle_to`). The `neg` dependency yields
+  a `prop:not_*` predicate.
+- **Passive voice** — agentive (`X was edited by Y`) is rewritten to the ACTIVE relation
+  (`Y edit X`); agentless (`X was instituted`) keeps `X` and tags the reified statement
+  `prop:voice "passive"` (ordered mode), leaving the plain SPO triple clean.
 - **Literals** — quantitative entities (`DATE`, `PERCENT`, `MONEY`, `CARDINAL`, …) in
   object position become typed `xsd` literals instead of opaque resources.
+
+If the input predates this and its tokens carry no `dep`/`head`, `pos-to-rdf` **falls back**
+to the legacy linear POS heuristic (subject = nearest preceding mention, object = nearest
+following) with a warning — re-run `pos-annotate` to get the dependency-based triples.
 
 `rdflib` builds and serializes the graph, so the output is **always well-formed RDF** —
 Turtle, N-Triples, JSON-LD, or RDF/XML.
 
 It is the deterministic, offline counterpart to [`txt-to-rdf`](../txt-to-rdf/), which asks
 Claude to read the text and propose triples. `pos-to-rdf` needs no LLM, no API key, and no
-spaCy — just `rdflib` and a `pos-annotate` file. The trade-off is precision: this is a
-naive but fully explainable Open-Information-Extraction pass, so expect some noisy triples.
+spaCy at this stage — just `rdflib` and a `pos-annotate` file (the parse was computed once,
+upstream). It is far more accurate than the old linear pass but still fully explainable.
 
 ## Pipeline
 

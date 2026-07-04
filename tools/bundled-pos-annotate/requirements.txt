@@ -1,0 +1,7 @@
+# bundled-pos-annotate reuses pos-annotate's annotation core, so it needs the same
+# deps: spaCy + a model WITH a dependency parser (tokens carry dep/head).
+#   cd tools/bundled-pos-annotate && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+#   .venv/bin/python -m spacy download en_core_web_sm
+# In practice the launcher falls back to tools/pos-annotate/.venv (identical deps,
+# already carrying the model), so a separate venv here is optional.
+spacy>=3.7           # POS + NER + noun chunks + dependency parse

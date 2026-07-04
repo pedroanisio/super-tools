@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Answer --help via st-man WITHOUT touching the runtime (keeps st-man --check honest).
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" lexicon-bundle ;; esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+# Stdlib-only tool: plain python3, no venv needed.
+exec python3 "$ROOT/tools/lexicon-bundle/main.py" "$@"

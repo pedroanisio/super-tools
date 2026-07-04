@@ -199,6 +199,24 @@ def _render_paragraph(p: dict, ent_colors: dict):
     return "".join(spans), tuples
 
 
+def source_descriptor(data: dict) -> dict:
+    """Provenance summary for the title + header. Handles a single doc-envelope
+    passthrough (``envelope`` + ``source``, from pos-annotate) and a multi-source
+    manifest (``sources``, from bundled-pos-annotate)."""
+    sources = data.get("sources")
+    if isinstance(sources, list) and sources:
+        ulids = [s.get("envelope_ulid") for s in sources
+                 if isinstance(s, dict) and s.get("envelope_ulid")]
+        n = len(sources)
+        return {"is_bundle": True, "count": n,
+                "title": f"{n} sources", "ulids": ulids}
+    env = data.get("envelope") or {}
+    ulid = env.get("ulid")
+    return {"is_bundle": False, "count": 1,
+            "title": data.get("source", {}).get("path", "document"),
+            "ulids": [ulid] if ulid else []}
+
+
 def build_html(data: dict, *, title: Optional[str] = None, top_n: int = 25) -> str:
     if not isinstance(data, dict) or "annotation" not in data:
         raise ValueError("input is not a pos-annotate document (missing 'annotation')")
@@ -216,8 +234,9 @@ def build_html(data: dict, *, title: Optional[str] = None, top_n: int = 25) -> s
     entity_counts = ann.get("entity_counts", {})
     ent_colors = _ent_color_map(entity_counts)
 
+    desc = source_descriptor(data)
     if title is None:
-        title = f'Annotation · {data.get("source", {}).get("path", "document")}'
+        title = f'Annotation · {desc["title"]}'
 
     # Charts.
     pos_items = sorted(pos_counts.items(), key=lambda kv: -kv[1])
@@ -266,11 +285,18 @@ def build_html(data: dict, *, title: Optional[str] = None, top_n: int = 25) -> s
     )
 
     model = data.get("model", {})
+    if desc["is_bundle"]:
+        # multi-source: show the source count; list ULIDs in a hover title.
+        tip = ", ".join(desc["ulids"][:50])
+        provenance = (f'<span title="{_esc(tip)}">{_esc(desc["count"])} sources</span>'
+                      if tip else f'{_esc(desc["count"])} sources')
+    else:
+        ulid = desc["ulids"][0] if desc["ulids"] else ""
+        provenance = f'envelope <code>{_esc(ulid)}</code>'
     header = (
         f'<strong>{_esc(model.get("name", "?"))}</strong> '
         f'<small>v{_esc(model.get("version", "?"))} · {_esc(model.get("lang", ""))}</small> · '
-        f'envelope <code>{_esc(data.get("envelope", {}).get("ulid", ""))}</code> · '
-        f'{_esc(len(paras))} paragraphs'
+        f'{provenance} · {_esc(len(paras))} paragraphs'
     )
 
     embedded = (

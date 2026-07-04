@@ -1,0 +1,8 @@
+# Install into a tool-local venv (the bin/rdf-article-pdf launcher prefers it, then
+# falls back to system python3 if these are already available there):
+#   cd tools/rdf-article-pdf && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Unlike its sibling rdf-prose-pdf, this tool calls the Anthropic API to compose
+# the article — set ANTHROPIC_API_KEY (env or repo-root .env).
+rdflib>=7.0          # parse the pos-to-rdf graph and cherry-pick reified statements
+reportlab>=4.0       # render the article PDF (masthead, key-facts card, timeline)
+anthropic>=0.69      # Messages API client; composes the article with Claude (Opus 4.8)
