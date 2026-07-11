@@ -31,6 +31,9 @@ target/
 **/*.rs.bk
 # Note: Cargo.lock is committed — tools here are binaries, not libraries.
 
+# --- vendored binaries (downloaded by tool `deps.py` sidecars; not source) ---
+tools/*/vendor/
+
 # --- ephemeral output ---
 # All script-generated files live under var/, which is self-ignoring via its
 # own var/.gitignore. Stray ephemerals outside var/ are caught here too.
