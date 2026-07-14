@@ -1,0 +1,102 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ttsdialogue"
+version = "0.3.0"
+description = "Multi-voice dialogue TTS: expressive-delivery DSL, pluggable engines (XTTS-v2 / F5-TTS / Chatterbox), pacing, non-verbal sounds, captions."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Pedro Anisio", email = "pedroanisio@gmail.com" }]
+keywords = ["tts", "text-to-speech", "dialogue", "podcast", "voice-cloning", "xtts", "f5-tts"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Typing :: Typed",
+]
+# Core is dependency-free (stdlib + the ffmpeg binary). TTS engines are extras.
+dependencies = []
+
+[project.optional-dependencies]
+xtts = ["coqui-tts>=0.24"]
+f5 = ["f5-tts>=1.0", "faster-whisper>=1.0"]
+# ASR round-trip quality gating (--qa gate/best). Already implied by [f5].
+qa = ["faster-whisper>=1.0"]
+# chatterbox-tts pins its own torch; install it in a SEPARATE venv (see README)
+# and point ttsdialogue at it via --chatterbox-python. No extra here on purpose.
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[project.scripts]
+tts-dialogue = "ttsdialogue.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/pedroanisio/ttsdialogue"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ttsdialogue"]
+
+[tool.ruff]
+line-length = 92
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W",      # pycodestyle / pyflakes
+    "I",                # isort
+    "UP",               # pyupgrade
+    "B",                # bugbear
+    "C4",               # comprehensions
+    "SIM",              # simplify
+    "RET",              # return
+    "PTH",              # pathlib
+    "RUF",
+]
+ignore = [
+    "SIM108",           # ternary is not always clearer
+]
+# The package deliberately processes curly quotes/dashes (clean_text).
+allowed-confusables = ["’", "‘", "“", "”", "–", "—", "×", " ", "ſ", "K"]
+
+[tool.ruff.lint.per-file-ignores]
+# The chatterbox worker intentionally orders imports around the perth patch.
+"src/ttsdialogue/chatterbox_worker.py" = ["E402", "I001"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src/ttsdialogue"]
+# Heavy engine deps are optional and untyped; they are imported lazily.
+[[tool.mypy.overrides]]
+module = [
+    "TTS.*",
+    "f5_tts.*",
+    "faster_whisper.*",
+    "torch.*",
+    "torchaudio.*",
+    "perth.*",
+    "chatterbox.*",
+]
+ignore_missing_imports = true
+[[tool.mypy.overrides]]
+# Runs under an isolated interpreter with its own deps; type-check loosely.
+module = "ttsdialogue.chatterbox_worker"
+disallow_untyped_calls = false
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "ffmpeg: tests that shell out to ffmpeg/ffprobe",
+]

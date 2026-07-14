@@ -1,0 +1,43 @@
+# ttsdialogue — a known-good, working install of the XTTS-v2 engine on CPU.
+#
+#   uv venv .venv --python 3.12
+#   uv pip install --python .venv/bin/python -r requirements.txt
+#
+# The library core is dependency-free (stdlib + the ffmpeg BINARY on PATH);
+# everything below exists only to make an engine run. ffmpeg is a system
+# package, not a pip one:  sudo apt install ffmpeg
+#
+# Why this file exists at all, when pyproject.toml already declares extras:
+# `pip install 'ttsdialogue[xtts]'` installs a BROKEN stack today. The three
+# pins below are the ones upstream does not make for you.
+
+# CPU wheels for torch/torchaudio (~200 MB instead of ~2.5 GB of CUDA blobs).
+# Drop this line and the '+cpu' locals below to get the CUDA build instead.
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# The library itself (editable, so the console script points at this tree).
+-e .
+
+# --- XTTS-v2 engine ----------------------------------------------------------
+# coqui-tts hides torch behind its OWN [cpu]/[cuda] extras, so a bare
+# `coqui-tts` — which is what ttsdialogue[xtts] asks for — installs no torch.
+coqui-tts[cpu]>=0.24
+
+# Pin 1: transformers 5.x removed `isin_mps_friendly`, which coqui-tts imports
+# at module load. coqui-tts declares `transformers>=4.57` with no upper bound,
+# so a fresh resolve picks 5.x and every import of TTS.api dies.
+transformers<5
+
+# Pin 2: from torch 2.9, coqui-tts hard-requires `torchcodec` for audio IO, and
+# torchcodec needs FFmpeg SHARED LIBRARIES (libavcodec.so, ...) on the system —
+# a static ffmpeg binary is not enough. torch 2.8 keeps the torchaudio path and
+# needs nothing but the ffmpeg binary ttsdialogue already requires.
+torch==2.8.0+cpu
+torchaudio==2.8.0+cpu
+
+# --- Other engines (optional; not installed by this file) ---------------------
+# F5-TTS (clone-only):  uv pip install 'f5-tts>=1.0' 'faster-whisper>=1.0'
+# Chatterbox pins its own torch and MUST live in a separate venv:
+#   uv venv .venv-chatterbox --python 3.12
+#   uv pip install --python .venv-chatterbox/bin/python chatterbox-tts
+#   tts-dialogue -e chatterbox --chatterbox-python .venv-chatterbox/bin/python ...

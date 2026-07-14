@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" tts-dialogue ;; esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+TOOL="$ROOT/tools/tts-dialogue"
+# ffmpeg is a hard requirement (the core has no Python deps, but it shells out to
+# ffmpeg for every join, filter and master). Prefer whatever the system provides;
+# fall back to the copy deps.py vendors when the host has none and no sudo.
+[ -x "$TOOL/vendor/ffmpeg/ffmpeg" ] && case ":$PATH:" in
+  *":$TOOL/vendor/ffmpeg:"*) ;;
+  *) PATH="$PATH:$TOOL/vendor/ffmpeg" ;;
+esac
+export PATH
+# Prefer the tool-local venv (self-contained deps); fall back to system python3.
+PY="$TOOL/.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+exec "$PY" "$TOOL/main.py" "$@"

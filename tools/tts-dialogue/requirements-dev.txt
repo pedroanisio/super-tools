@@ -1,0 +1,13 @@
+# Development / CI dependencies: lint, type-check, test.
+#
+#   uv pip install --python .venv/bin/python -r requirements-dev.txt
+#
+# The test suite never loads a real TTS model (it drives the pipeline with a
+# fake engine), so it needs NO engine and no torch — only the ffmpeg binary,
+# without which 65 of the 203 tests skip themselves.
+
+-e .
+
+pytest>=8
+ruff>=0.6
+mypy>=1.11
