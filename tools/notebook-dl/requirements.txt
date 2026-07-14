@@ -1,0 +1,8 @@
+# Unofficial NotebookLM client (drives the web app's private RPC endpoints).
+# Pin-free on purpose: Google changes those endpoints without notice, and the
+# usual fix is simply the newest release — see `deps.py --upgrade`.
+#   [browser]  Playwright, for the interactive `notebook-dl --login` flow
+#   [cookies]  rookiepy, to import an existing browser session instead (headless)
+#   [markdown] markdownify — REQUIRED for `--format markdown`, our default: without
+#              it every source fetch fails, so this is not optional in practice
+notebooklm-py[browser,cookies,markdown]
