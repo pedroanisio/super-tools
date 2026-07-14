@@ -17,6 +17,7 @@ import enum
 import importlib.util
 import io
 import json
+import logging
 import sys
 import tempfile
 import types
@@ -60,12 +61,9 @@ class FakeSource:
     id: str
     title: str | None
     url: str | None = None
+    kind: str = "pdf"
     _type_code: int | None = 3
     created_at: datetime | None = NOW
-
-    @property
-    def kind(self) -> str:
-        return "url"
 
 
 @dataclass
@@ -185,7 +183,8 @@ class FakeClient:
 def make_args(**over):
     base = dict(
         notebooks=[], output_dir=None, list=False, json=False, login=False,
-        no_sources=False, no_notes=False, artifacts=False, chat=False,
+        login_from=None, account=None, no_sources=False, no_notes=False,
+        artifacts=False, originals=False, chat=False, all=False,
         format="markdown", concurrency=4, force=False, profile=None,
     )
     base.update(over)
@@ -194,7 +193,8 @@ def make_args(**over):
 
 def new_stats():
     return dict.fromkeys(
-        ("sources", "notes", "artifacts", "chat", "chars", "skipped", "failed"), 0
+        ("sources", "notes", "artifacts", "chat", "chars", "originals",
+         "skipped", "failed", "artifacts_available", "originals_available"), 0
     )
 
 
@@ -205,8 +205,8 @@ def standard_client(**kw):
     return FakeClient(
         notebooks=[NB],
         sources={NB.id: [
-            FakeSource("s1", "Intro Paper", "https://example.com/a"),
-            FakeSource("s2", "Second/Paper: Notes!", None),
+            FakeSource("s1", "Intro Paper", "https://example.com/a", kind="pdf"),
+            FakeSource("s2", "Second/Paper: Notes!", None, kind="pasted_text"),
         ]},
         notes={NB.id: [FakeNote("n1", NB.id, "My Note", "note body")]},
         artifacts={NB.id: [
@@ -244,7 +244,7 @@ class TestExportTree(unittest.TestCase):
             # sources: index + one full-text file each, numbered and slugged
             index = json.loads((dest / "sources" / "_index.json").read_text())
             self.assertEqual(len(index), 2)
-            self.assertEqual(index[0]["kind"], "url", "public .kind survives serialization")
+            self.assertEqual(index[0]["kind"], "pdf", "public .kind survives serialization")
             self.assertNotIn("_type_code", index[0], "private fields are not serialized")
 
             first = dest / "sources" / "01-intro-paper.md"
@@ -269,7 +269,7 @@ class TestExportTree(unittest.TestCase):
             self.assertGreater(stats["chars"], 0)
             self.assertEqual(rec["sources"], 2)
 
-    def test_artifacts_are_opt_in(self):
+    def test_artifacts_are_opt_in_but_the_skip_is_counted_not_silent(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             client = standard_client()
@@ -278,6 +278,16 @@ class TestExportTree(unittest.TestCase):
             self.assertTrue((root / "my-thesis-abc12345" / "artifacts" / "_index.json").is_file())
             self.assertEqual(client.artifacts.downloaded, [])
             self.assertEqual(stats["artifacts"], 0)
+            # Regression: a default run once omitted ~2 GB of audio/video and still
+            # reported a clean result. The omission must be counted so run() warns.
+            self.assertEqual(stats["artifacts_available"], 3)
+
+    def test_sources_with_urls_are_counted_when_originals_not_requested(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _, stats = self.export(standard_client(), make_args(), root)
+            self.assertEqual(stats["originals_available"], 1, "s1 has an http url")
+            self.assertEqual(stats["originals"], 0)
 
     def test_artifacts_dispatch_by_kind_and_skip_incomplete(self):
         with tempfile.TemporaryDirectory() as td:
@@ -317,6 +327,96 @@ class TestExportTree(unittest.TestCase):
             self.assertEqual(list((dest / "sources").glob("*.md")), [])
             self.assertEqual(client.sources.fulltext_calls, 0, "no full text fetched")
             self.assertEqual(stats["sources"], 0)
+
+
+class TestSkipWarnings(unittest.TestCase):
+    """run() must SAY when it left the bulk of the content behind."""
+
+    def setUp(self):
+        self.logs = []
+        self.handler = logging.Handler()
+        self.handler.emit = lambda r: self.logs.append((r.levelname, r.getMessage()))
+        MOD.log.addHandler(self.handler)
+        self.addCleanup(MOD.log.removeHandler, self.handler)
+
+        outer = self
+
+        class _Ctx:
+            async def __aenter__(self):
+                return outer.client
+
+            async def __aexit__(self, *exc):
+                return False
+
+        self.client = standard_client()
+        pkg = types.ModuleType("notebooklm")
+        pkg.NotebookLMClient = types.SimpleNamespace(from_storage=lambda **kw: _Ctx())
+        exc_mod = types.ModuleType("notebooklm.exceptions")
+        exc_mod.AuthError = type("AuthError", (Exception,), {})
+
+        # save_originals() fetches source URLs for real — stub httpx so the suite
+        # never touches the network.
+        self.fetched = []
+
+        class _Resp:
+            content = b"original-bytes"
+
+            def raise_for_status(self):
+                return None
+
+        class _HTTP:
+            async def __aenter__(self_):
+                return self_
+
+            async def __aexit__(self_, *exc):
+                return False
+
+            async def get(self_, url, **kw):
+                self.fetched.append(url)
+                return _Resp()
+
+        httpx_mod = types.ModuleType("httpx")
+        httpx_mod.AsyncClient = lambda **kw: _HTTP()
+
+        keys = ("notebooklm", "notebooklm.exceptions", "httpx")
+        self._saved = {k: sys.modules.get(k) for k in keys}
+        sys.modules["notebooklm"], sys.modules["notebooklm.exceptions"] = pkg, exc_mod
+        sys.modules["httpx"] = httpx_mod
+
+    def tearDown(self):
+        for k, v in self._saved.items():
+            sys.modules.pop(k, None) if v is None else sys.modules.update({k: v})
+
+    def warnings(self):
+        return [m for lvl, m in self.logs if lvl == "WARNING"]
+
+    def test_default_run_warns_about_undownloaded_artifacts_and_originals(self):
+        with tempfile.TemporaryDirectory() as td:
+            with redirect_stdout(io.StringIO()):
+                asyncio.run(MOD.run(make_args(output_dir=Path(td))))
+        warns = " | ".join(self.warnings())
+        self.assertIn("3 artifacts NOT downloaded", warns)
+        self.assertIn("--artifacts", warns)
+        self.assertIn("original file", warns)
+
+    def test_all_flag_downloads_everything_and_warns_about_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            args = make_args(output_dir=root, all=True,
+                             artifacts=True, originals=True, chat=True)
+            with redirect_stdout(io.StringIO()):
+                asyncio.run(MOD.run(args))
+
+            dest = root / "my-thesis-abc12345"
+            # the URL-backed source's original is re-fetched next to its text
+            self.assertEqual(self.fetched, ["https://example.com/a"])
+            self.assertEqual(
+                (dest / "sources" / "originals" / "01-intro-paper.pdf").read_bytes(),
+                b"original-bytes")
+            self.assertTrue((dest / "artifacts" / "audio-deep-dive.mp3").is_file())
+            self.assertTrue((dest / "chat.md").is_file())
+
+        self.assertEqual([w for w in self.warnings() if "NOT downloaded" in w], [])
 
 
 class TestIncremental(unittest.TestCase):

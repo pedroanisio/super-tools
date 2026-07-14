@@ -4,16 +4,30 @@ Back up your **Google NotebookLM** notebooks to local files — source full text
 notes, chat history, and (opt-in) generated artifacts.
 
 ```sh
-notebook-dl --login                  # one-time Google auth (opens a browser)
-notebook-dl --list                   # what do I have?
-notebook-dl                          # back up everything -> var/out/notebook-dl/<run-id>/
-notebook-dl -o ~/vault/notebooklm    # back up everything into a vault
-notebook-dl "Thesis" --artifacts     # one notebook, with its audio/video/PDFs
+notebook-dl --login                       # one-time Google auth (opens a browser)
+notebook-dl --list                        # what do I have?
+notebook-dl --all -o ~/vault/notebooklm   # REAL backup: everything, into a vault
+notebook-dl                               # text only -> var/out/notebook-dl/<run-id>/
+notebook-dl "Thesis" --all                # one notebook, everything
 notebook-dl --list --json | jq -r '.[].title'
 ```
 
 Read-only by design: it lists and downloads, and never creates, edits or deletes
 anything in your account.
+
+> **Use `--all` for a backup.** By default a run fetches only *text* — the audio
+> and video overviews are opt-in because they're big, and in a typical account
+> they are the overwhelming majority of the bytes. A default run on a 125-notebook
+> account pulled 102 MB of text and left 709 artifacts (~2 GB) behind. It tells
+> you when it does this, but `--all` is what you actually want.
+
+## What can and cannot be recovered
+
+Sources are saved as their **extracted text**. NotebookLM has no API to download a
+source's stored file, so an original is recoverable only if the source came from a
+URL — `--originals` re-fetches those from the web. **A PDF you uploaded from disk
+has no URL and cannot be pulled back out**; its text is all you get. Keep your own
+copies of anything you upload.
 
 ## Why this exists (and the catch)
 

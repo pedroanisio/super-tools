@@ -33,6 +33,17 @@ so this works as an incremental backup you can cron.
 #     notebooklm-py (deps.py --upgrade).
 #
 #     Read-only by design: it never creates, edits or deletes anything remotely.
+# LIMITS — what a backup does and does not capture
+#     Sources are saved as their EXTRACTED TEXT. NotebookLM exposes no API to
+#     download a source's stored file, so the original is recoverable only when
+#     the source came from a URL (--originals re-fetches it from the web). A PDF
+#     you uploaded from disk has no URL and CANNOT be pulled back out — its text
+#     is all you get. Keep your own copies of anything you upload.
+#
+#     Artifacts (audio and video overviews, slide decks, infographics) are off by
+#     default because they are big — and they are typically the large majority of
+#     the bytes in an account. A run that skips them says so, loudly. --all turns
+#     everything on and is the right flag for a backup.
 # AUTHENTICATION
 #     Auth is a Google *session*, not an API token — so there is no code to paste
 #     back from a browser. Authenticate once with --login; the session is cached
@@ -76,10 +87,14 @@ so this works as an incremental backup you can cron.
 #     --login-from BROWSER import the session from firefox|chrome|brave|edge|…
 #                          instead of launching a browser (needs no display)
 #     --account EMAIL      with --login, which signed-in Google account to import
+#     --all                EVERYTHING: sources + notes + artifacts + originals +
+#                          chat. This is what you want for a real backup.
 #     --no-sources         skip source full text (metadata is still written)
 #     --no-notes           skip notes
-#     --artifacts          also download generated artifacts (audio/video/PDFs —
-#                          can be large; off by default)
+#     --artifacts          also download generated artifacts (audio/video/slides —
+#                          usually MOST of the bytes; off by default as they are big)
+#     --originals          also re-fetch each source's original file from its URL
+#                          (PDFs, web pages); see LIMITS below
 #     --chat               also save the notebook's chat history
 #     -f, --format FMT     source text format: markdown (default) or text
 #     -j, --concurrency N  parallel fetches per notebook (default 8)
@@ -447,10 +462,60 @@ async def save_chat(client, nb_id: str, dest: Path, args, stats: dict) -> int:
     return len(turns)
 
 
+async def save_originals(client, nb_id: str, sources: list, dest: Path, args,
+                         stats: dict) -> None:
+    """Re-fetch each source's ORIGINAL file from its URL.
+
+    NotebookLM exposes no way to download a source's stored blob, so the only
+    originals we can recover are the ones that came from a public URL (pdf,
+    web_page, ...). Sources uploaded from disk have no URL and are simply not
+    retrievable through the API — their extracted text is all there is."""
+    import httpx
+
+    targets = [s for s in sources if (s.url or "").startswith("http")]
+    if not targets:
+        return
+    sem = asyncio.Semaphore(args.concurrency)
+    width = max(2, len(str(len(sources))))
+    index = {s.id: i for i, s in enumerate(sources, 1)}
+
+    async def one(client_http, src) -> None:
+        kind = jsonable(getattr(src, "kind", "")) or ""
+        ext = {"pdf": "pdf", "web_page": "html", "youtube": "url"}.get(kind, "bin")
+        stem = f"{str(index[src.id]).zfill(width)}-{slug(src.title or src.id)}"
+        path = dest / "sources" / "originals" / f"{stem}.{ext}"
+        if have(path, args.force):
+            stats["skipped"] += 1
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if kind == "youtube":  # the page is worthless; keep the link for media-dl
+            path.write_text(src.url + "\n", encoding="utf-8")
+            stats["originals"] += 1
+            return
+        async with sem:
+            try:
+                r = await client_http.get(src.url, follow_redirects=True, timeout=60)
+                r.raise_for_status()
+            except Exception as e:  # noqa: BLE001 - a dead link must not sink the run
+                log.warning("original %.40s: %s", src.url, e)
+                stats["failed"] += 1
+                return
+        path.write_bytes(r.content)
+        stats["originals"] += 1
+
+    async with httpx.AsyncClient(headers={"User-Agent": "notebook-dl/1.0"}) as http:
+        await asyncio.gather(*(one(http, s) for s in targets))
+
+
 async def save_artifacts(client, nb_id: str, dest: Path, args, stats: dict) -> list:
     artifacts = await client.artifacts.list(nb_id)
     write_json(dest / "artifacts" / "_index.json", artifacts)
-    if not args.artifacts or not artifacts:
+    if not artifacts:
+        return artifacts
+    if not args.artifacts:
+        # Never skip silently: these are the *big* files (audio/video), so a
+        # backup that omits them must say so rather than report a clean run.
+        stats["artifacts_available"] += len(artifacts)
         return artifacts
 
     for art in artifacts:
@@ -486,6 +551,12 @@ async def export_notebook(client, nb, root: Path, args, stats: dict) -> dict:
 
     write_json(dest / "notebook.json", nb)
     sources = await save_sources(client, nb.id, dest, args, stats)
+    if args.originals:
+        await save_originals(client, nb.id, sources, dest, args, stats)
+    else:
+        stats["originals_available"] += sum(
+            1 for s in sources if (s.url or "").startswith("http")
+        )
     notes = await save_notes(client, nb.id, dest, args, stats) if not args.no_notes else []
     artifacts = await save_artifacts(client, nb.id, dest, args, stats)
     turns = await save_chat(client, nb.id, dest, args, stats) if args.chat else 0
@@ -558,7 +629,8 @@ async def run(args) -> int:
         root.mkdir(parents=True, exist_ok=True)
 
         stats = dict.fromkeys(
-            ("sources", "notes", "artifacts", "chat", "chars", "skipped", "failed"), 0
+            ("sources", "notes", "artifacts", "chat", "chars", "originals",
+             "skipped", "failed", "artifacts_available", "originals_available"), 0
         )
         records = []
         for nb in targets:
@@ -579,12 +651,30 @@ async def run(args) -> int:
 
         log.info(
             "done: %d notebook(s), %d sources (%s chars), %d notes, %d artifacts"
-            "%s%s",
+            "%s%s%s",
             len(records), stats["sources"], f"{stats['chars']:,}", stats["notes"],
             stats["artifacts"],
+            f", {stats['originals']} originals" if stats["originals"] else "",
             f", {stats['skipped']} already present" if stats["skipped"] else "",
             f", {stats['failed']} FAILED" if stats["failed"] else "",
         )
+
+        # A backup must never quietly omit the bulk of the content. Artifacts
+        # (audio/video) are usually most of the bytes, and originals are the only
+        # copies of URL-backed PDFs — say plainly what was left behind.
+        if stats["artifacts_available"]:
+            log.warning(
+                "%d artifacts NOT downloaded (audio/video/slides — usually most of "
+                "the bytes). Re-run with --artifacts (or --all) to fetch them.",
+                stats["artifacts_available"],
+            )
+        if stats["originals_available"]:
+            log.warning(
+                "%d sources have an original file (PDF/web page) that was NOT "
+                "downloaded — only their extracted text was. Re-run with "
+                "--originals (or --all).",
+                stats["originals_available"],
+            )
 
         # data -> stdout: the manifest, or the path we produced.
         if args.json:
@@ -620,8 +710,15 @@ def main() -> int:
     p.add_argument("--no-notes", action="store_true", help="Skip notes.")
     p.add_argument("--artifacts", action="store_true",
                    help="Also download generated artifacts (audio/video/PDFs — large).")
+    p.add_argument("--originals", action="store_true",
+                   help="Also re-fetch each source's original file from its URL "
+                        "(PDFs, web pages). Uploaded-from-disk sources have no URL "
+                        "and cannot be recovered — NotebookLM exposes no such API.")
     p.add_argument("--chat", action="store_true",
                    help="Also save the notebook's chat history.")
+    p.add_argument("--all", action="store_true",
+                   help="Everything: sources + notes + artifacts + originals + chat. "
+                        "Use this for a real backup.")
     p.add_argument("-f", "--format", choices=("markdown", "text"), default="markdown",
                    help="Source text format (default: markdown).")
     p.add_argument("-j", "--concurrency", type=int, default=8, metavar="N",
@@ -631,6 +728,8 @@ def main() -> int:
     p.add_argument("-p", "--profile", metavar="NAME",
                    help="notebooklm-py auth profile (for multiple accounts).")
     args = p.parse_args()
+    if args.all:
+        args.artifacts = args.originals = args.chat = True
 
     try:
         import notebooklm  # noqa: F401
