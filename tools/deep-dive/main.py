@@ -673,8 +673,26 @@ class AnthropicLLM(LLM):
                                 attempt=attempt + 1, wait_s=wait, latency_ms=dt)
                     time.sleep(wait)
                     continue
-                log.error("llm.http_error", call=call, http=e.code, latency_ms=dt)
-                raise
+                # Surface the API's real message instead of a bare "HTTP 400".
+                detail = ""
+                try:
+                    detail = e.read().decode("utf-8", "replace")
+                except Exception:
+                    pass
+                msg = detail
+                try:
+                    msg = json.loads(detail)["error"]["message"]
+                except Exception:
+                    pass
+                log.error("llm.http_error", call=call, http=e.code,
+                          latency_ms=dt, detail=(msg or "")[:300])
+                # Billing/auth failures are terminal and user-actionable: exit
+                # clean (no traceback) with the actual cause. Prior beats have
+                # already been checkpointed to script.partial.txt.
+                hint = ("  -> check ANTHROPIC_API_KEY / Anthropic Plans & Billing"
+                        if ("credit balance" in (msg or "").lower()
+                            or e.code in (401, 403)) else "")
+                raise SystemExit(f"Anthropic API error {e.code}: {msg}{hint}")
             except Exception as e:
                 log.error("llm.error", call=call, err=str(e),
                           latency_ms=round((time.monotonic() - t0) * 1000))
@@ -825,6 +843,8 @@ class Ledger:
 
 WPM = 150
 CHUNK_TURNS = 120
+PERFORM_CHUNK = 50            # perform in smaller spans; the layer abridges less
+PERFORM_RETENTION_MIN = 0.9   # if a perform chunk drops >10% of turns, keep the original
 LONG_RANGE = (40, 65)
 MAX_EXTENSION_BEATS = 8   # length-floor safety cap (avoid runaway top-up loops)
 EVIDENCE_SELECT_CAP = 220 # above this many claims, skip the O(n^2) submodular
@@ -1139,6 +1159,12 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
     ctx = dict(host_sys=host_sys, agendas=agendas, style=style, fid=fid,
                spec=spec, seed=seed, sys_prompt=sys_prompt)
     lines = []
+
+    def _checkpoint():
+        # Persist beats as they land so a mid-run failure (billing 4xx, crash)
+        # never loses completed script work. Removed once script.txt is final.
+        (run_dir / "script.partial.txt").write_text("\n".join(lines))
+
     beats = plan["beats"]
     body, outro = (beats[:-1], beats[-1]) if len(beats) > 1 else (beats, None)
     for bn, beat in enumerate(body, 1):
@@ -1147,6 +1173,7 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
                      word_budget=beat.get("word_budget"))
             bl = _write_beat(llm, cfg, plan, fact_sheet, beat, lines, **ctx)
             lines += bl
+            _checkpoint()
             log.info("beat.done", beat=beat["id"], words=_script_word_count(bl),
                      running_words=_script_word_count(lines))
 
@@ -1175,12 +1202,14 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
                  need_words=floor_words - outro_budget, budget=ext_beat["word_budget"])
         with bound_contextvars(beat=ext_beat["id"]):
             lines += _write_beat(llm, cfg, plan, fact_sheet, ext_beat, lines, **ctx)
+            _checkpoint()
         ext_id += 1
     if outro:
         with bound_contextvars(beat=outro["id"]):
             log.info("beat.start", title=outro.get("title", ""), outro=True,
                      word_budget=outro.get("word_budget"))
             lines += _write_beat(llm, cfg, plan, fact_sheet, outro, lines, **ctx)
+            _checkpoint()
     if _script_word_count(lines) < floor_words:
         log.warning("script.under_floor", words=_script_word_count(lines),
                     est_min=round(_script_word_count(lines) / WPM, 1),
@@ -1201,14 +1230,28 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
     script = "\n".join(lines)
     _artifact(run_dir, "script.txt", script, arts, pass_="script",
               turns=len(lines), words=_script_word_count(lines))
+    (run_dir / "script.partial.txt").unlink(missing_ok=True)  # superseded by script.txt
 
     bind_contextvars(stage="perform")
-    log.info("perform.start", chunks=(len(lines) + CHUNK_TURNS - 1) // CHUNK_TURNS)
-    performed = []
-    for ch in chunks(lines, CHUNK_TURNS):
-        performed.append(llm.complete(PROMPTS["perform_system"],
+    log.info("perform.start",
+             chunks=(len(lines) + PERFORM_CHUNK - 1) // PERFORM_CHUNK)
+    performed, abridged = [], 0
+    for ch in chunks(lines, PERFORM_CHUNK):
+        out = llm.complete(PROMPTS["perform_system"],
             PROMPTS["perform_user"].format(script="\n".join(ch)), 0.7,
-            len(ch) * 70 + 800))
+            len(ch) * 70 + 800)
+        kept = [l for l in out.splitlines() if re.match(r"^[AB]:", l)]
+        # The perform layer must RE-EMIT, not summarize. If it dropped turns,
+        # keep the original chunk verbatim so the TTS bundle never loses content.
+        if len(kept) < PERFORM_RETENTION_MIN * len(ch):
+            abridged += 1
+            log.warning("perform.abridged", in_turns=len(ch),
+                        out_turns=len(kept), action="kept_original")
+            performed.append("\n".join(ch))
+        else:
+            performed.append(out)
+    if abridged:
+        log.warning("perform.retention_guard", chunks_kept_original=abridged)
     performed_text = "\n".join(performed)
     _artifact(run_dir, "performed.txt", performed_text, arts, pass_="perform")
     _tts_export(performed_text, run_dir, plan, seed)
