@@ -1,0 +1,13 @@
+# Install into a tool-local venv (the bin/deep-dive launcher prefers it; it
+# otherwise falls back to the repo-root .venv, which already has structlog):
+#   cd tools/deep-dive && uv venv .venv && uv pip install -r requirements.txt
+#   (or: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt)
+#
+# structlog powers the observable per-LLM-call logging (stage/model/tokens/
+# latency). Everything else the engine needs is the Python standard library.
+#
+# System deps (not pip):
+#   - pdftotext (poppler-utils) — reads PDF sources.  apt install poppler-utils
+#   - ANTHROPIC_API_KEY in the environment or the repo-root .env — the run calls
+#     the Anthropic API (skip with --dry-run, which writes prompts only).
+structlog
