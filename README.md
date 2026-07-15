@@ -277,3 +277,26 @@ API guarantees:
   dependencies are missing.
 - Give each tool a `KEYWORDS` line in its manpage so `st-man --search` can find it.
 - Keep each tool self-contained; share only via `lib/` and only when it earns its keep.
+
+## Checks
+
+One command gates the whole repo — run it before a commit and in CI:
+
+```sh
+make check        # conform + lint + test (bare `make` does the same)
+```
+
+It runs three phases and fails on the first problem:
+
+- **conform** — every tool is strict to the concepts above: `st-man --check` (MANPAGE
+  block + side-effect-free `--help`), the executable bit + shebang on each `bin/`
+  entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`, and
+  `var/` purity (nothing committed under `var/`).
+- **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass, and
+  `sh -n` over every launcher.
+- **test** — the repo `tests/` unittest suite plus each tool's self-test script.
+
+Single phases: `make conform` / `make lint` / `make test`. Heavier per-tool `pytest`
+suites run via `make test-tools` (`make deps-test` installs pytest first); `make
+check-all` is the gate plus those. `make help` lists everything. The `_ingest_bin/`
+landing zone is exempt by design.
