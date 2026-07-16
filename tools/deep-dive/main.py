@@ -869,6 +869,8 @@ class Config:
     allow_truncate: bool = False
     evidence: bool = False           # pass 5: evidence_layer grounding lint
     evidence_strict: bool = False    # exit nonzero if a hallucination gate fails
+    fact_sheet_path: str = ""        # skip EXTRACT; load a pre-built fact sheet
+                                     # (e.g. rendered from a doc-ray briefing_pack)
 
 def load_document(p: str) -> str:
     """Read a source file; PDFs are converted via pdftotext -layout."""
@@ -1093,8 +1095,15 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
              beats_lo=beat_lo, beats_hi=beat_hi, room=cfg.room, model=cfg.model)
 
     bind_contextvars(stage="extract")
-    log.info("extract.start", sources=len(sources))
-    fact_sheet = extract_fact_sheet(llm, sources, cfg)
+    # A pre-built fact sheet (e.g. rendered from a doc-ray briefing_pack) bypasses
+    # the map-reduce EXTRACT entirely: the whole pipeline downstream consumes only
+    # this artifact, so its provenance is irrelevant as long as it parses.
+    if cfg.fact_sheet_path:
+        fact_sheet = Path(cfg.fact_sheet_path).read_text()
+        log.info("extract.supplied", path=cfg.fact_sheet_path, chars=len(fact_sheet))
+    else:
+        log.info("extract.start", sources=len(sources))
+        fact_sheet = extract_fact_sheet(llm, sources, cfg)
     _artifact(run_dir, "fact_sheet.md", fact_sheet, arts, pass_="extract")
     terms = coined_terms(fact_sheet)
     if terms:
@@ -1609,6 +1618,10 @@ def main():
                     help="optional cost budget; 0 = unlimited")
     ap.add_argument("--allow-truncate", action="store_true",
                     help="with a budget: truncate loudly with provenance stamp")
+    ap.add_argument("--fact-sheet", default="",
+                    help="skip EXTRACT: load this pre-built fact sheet instead "
+                         "(e.g. rendered from a doc-ray briefing_pack). Sources "
+                         "become optional.")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--evidence", action="store_true",
                     help="pass 5: evidence_layer grounding lint (coverage, RTM, "
@@ -1634,8 +1647,8 @@ def main():
             srcs, _, focus = line.partition("|")
             jobs.append(([s.strip() for s in srcs.split(",")], focus.strip()))
     else:
-        if not a.sources:
-            sys.exit("Provide source files or --manifest.")
+        if not a.sources and not a.fact_sheet:
+            sys.exit("Provide source files, --manifest, or --fact-sheet.")
         jobs = [(a.sources, a.focus)] * a.batch
 
     base_seed = a.seed or random.randrange(1 << 30)
@@ -1650,7 +1663,8 @@ def main():
                      source_chunk_chars=a.source_chunk_chars,
                      max_source_chars=a.max_source_chars,
                      allow_truncate=a.allow_truncate,
-                     evidence=a.evidence, evidence_strict=a.evidence_strict)
+                     evidence=a.evidence, evidence_strict=a.evidence_strict,
+                     fact_sheet_path=a.fact_sheet)
         if a.dry_run:
             (outdir / RUN_ID).mkdir(parents=True, exist_ok=True)
             llm = DryRunLLM(outdir / RUN_ID)   # prompts land in the run bundle
