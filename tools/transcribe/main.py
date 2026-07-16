@@ -239,19 +239,26 @@ MIN_RELIABLE_DUR = 1.0
 
 def _widen_spans(spans, total_dur, min_dur=MIN_EMBED_DUR):
     """Grow each (start, end) shorter than min_dur symmetrically, clamped to
-    [0, total_dur], pulling in genuine adjacent audio rather than padding."""
+    [0, total_dur], pulling in genuine adjacent audio rather than padding.
+
+    Every returned span is clamped into [0, total_dur] with positive width —
+    including already-long ones — so a segment whose timestamps run past the
+    decoded audio (Whisper/VAD can report a span a hair beyond EOF) still maps
+    to a valid, non-empty clip instead of an empty slice."""
     out = []
+    lo_cap = max(0.0, total_dur - min_dur)
     for s, e in spans:
-        if e - s >= min_dur:
-            out.append((s, e))
-            continue
-        pad = (min_dur - (e - s)) / 2.0
-        s2, e2 = max(0.0, s - pad), min(total_dur, e + pad)
-        if e2 - s2 < min_dur:                     # hit a file edge — extend the other way
-            if s2 <= 0.0:
-                e2 = min(total_dur, min_dur)
-            else:
-                s2 = max(0.0, total_dur - min_dur)
+        s2, e2 = min(max(0.0, s), total_dur), min(max(0.0, e), total_dur)
+        if e2 - s2 < min_dur:
+            pad = (min_dur - (e2 - s2)) / 2.0
+            s2, e2 = max(0.0, s2 - pad), min(total_dur, e2 + pad)
+            if e2 - s2 < min_dur:                 # hit a file edge — extend the other way
+                if s2 <= 0.0:
+                    e2 = min(total_dur, min_dur)
+                else:
+                    s2 = lo_cap
+        if e2 <= s2:                              # degenerate (audio shorter than min_dur)
+            s2, e2 = lo_cap, total_dur
         out.append((s2, e2))
     return out
 
@@ -364,8 +371,9 @@ def _embed_builtin(audio, sr, spans):
         if len(clip) > 6 * sr:                    # analyze the middle 6 s
             c0 = (len(clip) - 6 * sr) // 2
             clip = clip[c0:c0 + 6 * sr]
-        if len(clip) < 3 * frame:
-            clip = np.pad(clip, (0, 3 * frame - len(clip)), mode="reflect")
+        if len(clip) < 3 * frame:                 # too short — or empty if the span
+            clip = np.pad(clip, (0, 3 * frame - len(clip)),  # fell past decoded EOF
+                          mode="reflect" if len(clip) else "constant")
         y = clip.copy()
         y[1:] -= 0.97 * y[:-1]                    # pre-emphasis
 
