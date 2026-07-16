@@ -1,0 +1,82 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     repo — repository-maintenance CLI: .repo/ metadata, health, skills, docs, plugins
+# SYNOPSIS
+#     repo [--json] [--plain]
+#     repo init
+#     repo docs [plans|designs|adrs|refs] [QUERY] [--status S] [--sort K] [--json]
+#     repo health [init|export|fix] [-v] [-u] [--json]
+#     repo skills [init|export|sync|install|fix|deploy] [--json]
+#     repo prompt [init|list] [--tag T] [NAME] [--json]
+#     repo ulid [-n N]
+#     repo plugins [list|info NAME] [--json]
+#     repo completions <shell>
+# DESCRIPTION
+#     A Rust CLI that standardizes repository-local operational metadata and
+#     maintenance workflows. It reads and writes a `.repo/` directory in the
+#     current working tree — `config.toml`, `health.toml`, `skills.toml`,
+#     `prompts/`, `plugins/` — plus an `_docs/` tree for plans, designs, ADRs,
+#     and references. Run it from inside the repository you want to manage.
+#
+#     Every command supports human-readable terminal output and a `--json`
+#     machine-readable form. Diagnostics go to stderr, data to stdout, so
+#     `repo health --json | jq` and `repo docs plans --json` both pipe cleanly.
+#
+#     Extensibility is through repository-local plugins discovered under
+#     `.repo/plugins/`, on `$REPO_PLUGIN_PATH`, and as `repo-*` executables on
+#     `$PATH`; a discovered `<name>` runs as `repo <name> …`.
+# COMMANDS
+#     init         scaffold .repo/ with all built-in defaults
+#     docs         browse plans, designs, ADRs, and references in _docs/
+#     health       validate installed tools and versions against .repo/health.toml
+#     skills       declare, sync, install, and deploy agent skills
+#     prompt       list and materialize reusable prompt snippets
+#     ulid         generate valid ULIDs
+#     plugins      list built-in and external plugins (list | info NAME)
+#     completions  emit a shell completion script (bash|zsh|fish|…)
+# OPTIONS
+#     --json       emit machine-readable JSON where supported
+#     --plain      disable ANSI styling in human-readable output
+# EXIT STATUS
+#     0  ok            1  runtime error / check failed            2  bad usage
+# ENVIRONMENT
+#     REPO_PLUGIN_PATH   extra directories scanned for external plugins
+#     NO_COLOR           disable ANSI styling (also honored by --plain)
+#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
+# EXAMPLES
+#     repo                                 # overview of the current repository
+#     repo init                            # scaffold .repo/ defaults
+#     repo health --verbose --json | jq    # environment check as JSON
+#     repo docs adrs --status accepted     # list accepted ADRs
+#     repo skills deploy --force           # deploy built-in skills locally
+#     repo ulid -n 3                       # three fresh ULIDs
+# KEYWORDS
+#     repo repository maintenance metadata dotrepo health skills prompt docs adr
+#     plugin ulid toml completions cli rust workflow agent
+# SEE ALSO
+#     st-man - spec-vendor - pdf-extract - README.md
+# MANPAGE <<<
+#
+# Launcher: builds a release binary on first run, then execs it. Top-level
+# --help renders this manpage (never reaching cargo); subcommand --help
+# (e.g. `repo docs --help`) passes through to the binary's clap help.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Route only top-level help to st-man: scan leading options; stop at the first
+# subcommand token so `repo docs --help` still reaches clap.
+for a in "$@"; do
+  case "$a" in
+    -h|--help)     exec "$ROOT/bin/st-man" repo ;;
+    --json|--plain) continue ;;
+    -*)            continue ;;
+    *)             break ;;
+  esac
+done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+MANIFEST="$ROOT/tools/repo/Cargo.toml"
+BINPATH="$ROOT/tools/repo/target/release/repo"
+[ -x "$BINPATH" ] || cargo build --quiet --release --manifest-path "$MANIFEST"
+exec "$BINPATH" "$@"
