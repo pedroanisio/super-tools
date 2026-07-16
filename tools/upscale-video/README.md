@@ -8,8 +8,24 @@ upscale-video clip.mp4                       # 720p→4K, ffmpeg Lanczos, NVENC 
 upscale-video clip.mp4 --scale 1080          # gentler 720p→1080p
 upscale-video clip.mp4 --mode ai --scale 4k  # Real-ESRGAN super-resolution
 upscale-video clip.mp4 --scale 8k --force    # 8K is opt-in (huge + slow)
+upscale-video clip.mp4 --mode ai --start 00:01:30 --duration 10   # 10s sample
 upscale-video clip.mp4 --dry-run             # print the commands, run nothing
 ```
+
+## Sampling a time window (`--start` / `--duration`)
+
+AI mode is slow (seconds per frame). Before committing to a full render, test
+your settings on a short slice: `--start` seeks into the source and `--duration`
+caps how much is processed — so only the sampled frames get extracted and
+upscaled, and the audio is trimmed to match. Times accept `SS[.ms]`, `MM:SS`, or
+`HH:MM:SS`.
+
+```sh
+upscale-video movie.mp4 --mode ai --scale 4k --start 90 --duration 5   # 5s @ 1m30s
+```
+
+Tip: `--model realesr-animevideov3` is much faster (and lighter on VRAM) than the
+default `realesrgan-x4plus` — pair it with a sample window for quick iteration.
 
 Two modes (`--mode`):
 

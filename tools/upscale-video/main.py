@@ -26,8 +26,9 @@ from __future__ import annotations
 #     upscale-video — upscale a video to a higher resolution (720p → 4K/8K)
 # SYNOPSIS
 #     upscale-video INPUT [-o OUT] [--mode fast|ai] [--scale 1080|1440|4k|8k]
-#                   [--height PX] [--model NAME] [--encoder auto|nvenc|x264|x265]
-#                   [--crf N] [--force] [--keep-frames] [--dry-run]
+#                   [--height PX] [--start T] [--duration T] [--model NAME]
+#                   [--encoder auto|nvenc|x264|x265] [--crf N] [--force]
+#                   [--keep-frames] [--dry-run]
 # DESCRIPTION
 #     Increases the resolution of INPUT, preserving aspect ratio (width is set
 #     automatically to keep the source ratio, rounded to an even number) and the
@@ -49,11 +50,19 @@ from __future__ import annotations
 #
 #     8K is gated behind --force: it is enormous (33 MP/frame), slow, and rarely
 #     worth it from a 720p source. You must opt in.
+#
+#     To test settings cheaply before a full (slow) render, process only a time
+#     window with --start / --duration — e.g. upscale a 10-second sample of a
+#     long clip, check the result, then run the whole thing.
 # OPTIONS
 #     -o, --output OUT    output file (default: INPUT with a .<scale>.mp4 suffix)
 #     --mode MODE         fast (ffmpeg, default) | ai (Real-ESRGAN)
 #     --scale PRESET      target height preset: 1080 | 1440 | 4k | 8k (default 4k)
 #     --height PX         exact target height in pixels (overrides --scale)
+#     --start T           start offset into the source: SS[.ms], MM:SS, or
+#                         HH:MM:SS (default: beginning)
+#     --duration T        length to process from --start, same time formats
+#                         (default: to the end)
 #     --model NAME        ai model: realesrgan-x4plus (photo, default),
 #                         realesr-animevideov3 (anime/cartoon), realesrgan-x4plus-anime
 #     --encoder ENC       auto (default) | nvenc | x264 | x265. auto uses NVENC
@@ -77,11 +86,13 @@ from __future__ import annotations
 #     upscale-video clip.mp4 --mode ai --scale 4k     # Real-ESRGAN to 4K
 #     upscale-video clip.mp4 --mode ai --scale 8k --force
 #     upscale-video clip.mp4 --height 1600 --encoder x265 --crf 20
+#     upscale-video clip.mp4 --mode ai --start 00:01:30 --duration 10  # 10s sample
 #     upscale-video clip.mp4 --dry-run                # show commands only
 # KEYWORDS
 #     upscale super-resolution superresolution resolution rescale enlarge
 #     realesrgan esrgan ncnn vulkan lanczos 4k 8k uhd 2160 4320 1080 720
-#     nvenc ffmpeg video enhance sharpen frames gpu
+#     nvenc ffmpeg video enhance sharpen frames gpu sample clip trim segment
+#     window start duration seek ss
 # SEE ALSO
 #     make-video - media-dl - to-mp3 - st-man
 # MANPAGE <<<
@@ -89,12 +100,30 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+
+# Accepts SS[.ms] (e.g. 12, 12.5), MM:SS, or HH:MM:SS with optional fraction.
+_TIME_RE = re.compile(r"^\d+(\.\d+)?$|^(\d+:)?\d{1,2}:\d{1,2}(\.\d+)?$")
+
+
+def valid_time(s: str) -> bool:
+    return bool(_TIME_RE.match(s))
+
+
+def window_args(start: str | None, duration: str | None) -> "tuple[list[str], list[str]]":
+    """ffmpeg seek/trim split into the parts that go BEFORE and AFTER an input.
+
+    -ss before -i does a fast input-side seek; -t after -i caps the read
+    duration. Returns (pre_input, post_input)."""
+    pre = ["-ss", start] if start else []
+    post = ["-t", duration] if duration else []
+    return pre, post
 
 # Target height presets. Width is derived from the source aspect ratio, so we
 # only ever pin the height.
@@ -243,9 +272,11 @@ def scratch_root() -> Path:
 # --------------------------------------------------------------------------- #
 
 def run_fast(src: Path, out: Path, target_h: int, enc_args: list[str],
-             dry_run: bool) -> int:
+             dry_run: bool, start: str | None, duration: str | None) -> int:
+    pre, post = window_args(start, duration)
     cmd = [
-        "ffmpeg", "-hide_banner", "-y", "-i", str(src),
+        "ffmpeg", "-hide_banner", "-y",
+        *pre, "-i", str(src), *post,
         "-vf", scale_filter(target_h),
         *enc_args,
         "-c:a", "copy",          # keep the original audio untouched
@@ -262,7 +293,7 @@ def run_fast(src: Path, out: Path, target_h: int, enc_args: list[str],
 
 def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
            enc_args: list[str], info: Probe, keep_frames: bool,
-           dry_run: bool) -> int:
+           dry_run: bool, start: str | None, duration: str | None) -> int:
     binary, models_dir = resolve_realesrgan()
     if binary is None:
         return die(
@@ -281,10 +312,14 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
     frames_out.mkdir()
     log(f"scratch frame dir: {work}")
 
+    pre, post = window_args(start, duration)
     try:
-        # 1) explode source into PNG frames (lossless, so the model sees clean input)
+        # 1) explode source into PNG frames (lossless, so the model sees clean
+        #    input). The --start/--duration window is applied HERE, so only the
+        #    sampled frames get extracted and (expensively) upscaled.
         rc = run([
-            "ffmpeg", "-hide_banner", "-y", "-i", str(src),
+            "ffmpeg", "-hide_banner", "-y",
+            *pre, "-i", str(src), *post,
             str(frames_in / "%08d.png"),
         ], dry_run)
         if rc != 0:
@@ -311,7 +346,9 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
         audio_args = ["-an"]
         inputs = ["-framerate", info.fps, "-i", str(frames_out / "%08d.png")]
         if info.has_audio:
-            inputs += ["-i", str(src)]
+            # Seek/trim the audio to the SAME window so it lines up with the
+            # sampled frames (the frames already cover only [start, start+dur]).
+            inputs += [*pre, *post, "-i", str(src)]
             map_args += ["-map", "1:a:0"]
             audio_args = ["-c:a", "aac", "-b:a", "192k"]
         cmd = [
@@ -346,6 +383,11 @@ def main() -> int:
                    help="Target height preset (default: 4k).")
     p.add_argument("--height", type=int,
                    help="Exact target height in px (overrides --scale).")
+    p.add_argument("--start", metavar="T",
+                   help="Start offset (SS[.ms], MM:SS, HH:MM:SS). Process only "
+                        "from here — useful to sample a clip before a full run.")
+    p.add_argument("--duration", metavar="T",
+                   help="Length to process from --start (same time formats).")
     p.add_argument("--model", choices=tuple(AI_MODELS), default="realesrgan-x4plus",
                    help="Real-ESRGAN model for --mode ai.")
     p.add_argument("--encoder", choices=("auto", "nvenc", "x264", "x265"),
@@ -368,6 +410,11 @@ def main() -> int:
 
     if not args.input.is_file():
         return die(f"input not found: {args.input}")
+
+    for label, val in (("--start", args.start), ("--duration", args.duration)):
+        if val is not None and not valid_time(val):
+            return die(f"{label} {val!r} is not a valid time "
+                       "(use SS[.ms], MM:SS, or HH:MM:SS).")
 
     target_h = args.height if args.height else PRESETS[args.scale]
     if target_h % 2:
@@ -396,15 +443,20 @@ def main() -> int:
 
     enc_args = video_encoder_args(args.encoder, args.crf)
 
+    window = ""
+    if args.start or args.duration:
+        window = (f"  window=[start={args.start or '0'}"
+                  f"{' dur=' + args.duration if args.duration else ''}]")
     log(f"{info.width}x{info.height} → target {target_h}p  "
-        f"mode={args.mode}  encoder={args.encoder}  out={out}")
+        f"mode={args.mode}  encoder={args.encoder}{window}  out={out}")
 
     if args.mode == "fast":
-        rc = run_fast(args.input, out, target_h, enc_args, args.dry_run)
+        rc = run_fast(args.input, out, target_h, enc_args, args.dry_run,
+                      args.start, args.duration)
     else:
         rc = run_ai(args.input, out, target_h, args.model,
                     AI_MODELS[args.model], enc_args, info,
-                    args.keep_frames, args.dry_run)
+                    args.keep_frames, args.dry_run, args.start, args.duration)
 
     if rc == 0 and not args.dry_run:
         log(f"done → {out}")
