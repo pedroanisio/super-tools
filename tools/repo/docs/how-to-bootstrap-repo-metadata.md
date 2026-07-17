@@ -64,4 +64,4 @@ Adjust them to match the actual repository standards and workflow.
 
 - `.repo/storage/` is created automatically when the CLI runs.
 - `_docs/` is not initialized by a dedicated command yet; create it manually if you want to organize plans, designs, ADRs, and references there.
-- External plugin discovery looks in `.repo/plugins/`, but external plugin execution is not complete yet.
+- External plugins are discovered in `.repo/plugins/`, in `[plugins] extra_paths`, and as `repo-*` executables on `$PATH`/`$REPO_PLUGIN_PATH`; `repo <name>` runs the resolved executable and propagates its exit code.

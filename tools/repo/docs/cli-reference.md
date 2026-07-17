@@ -221,10 +221,13 @@ repo plugins [OPTIONS] [COMMAND]
 ### Notes
 
 - built-in plugins are reported by the binary
-- external plugins are discovered from `.repo/plugins/`
+- external plugins are discovered from `.repo/plugins/`, `[plugins] extra_paths`
+  in `.repo/config.toml`, and `repo-*` executables on `$PATH`/`$REPO_PLUGIN_PATH`
 - `repo plugins --json` emits a machine-readable plugin list
 - `repo plugins info <NAME> --json` emits machine-readable plugin metadata
-- external plugin execution is not implemented yet
+- `repo <name> [args...]` dispatches to an external plugin's executable,
+  forwarding args, exposing the repo root as `$REPO_ROOT`, and propagating its
+  exit code; names in `[plugins] disabled` are skipped
 
 ### Examples
 

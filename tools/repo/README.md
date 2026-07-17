@@ -293,4 +293,37 @@ help = "Run my custom check"
 [validation]
 name = "my-check"
 severity = "error"
+
+# Executable to run for `repo my-check ...`, relative to the plugin directory.
+# Defaults (by convention) to an executable named after the plugin.
+command_path = "my-check"
+```
+
+Then drop an executable next to the manifest:
+
+```bash
+.repo/plugins/my-check/my-check   # chmod +x
+```
+
+Running `repo my-check foo bar` executes that program with `foo bar`, inherits
+stdin/stdout/stderr, exposes the repository root as `$REPO_ROOT`, and exits with
+the program's own exit code.
+
+### Discovery sources
+
+Plugins are discovered from, in priority order (a built-in always wins; the
+first source to claim a name wins thereafter):
+
+1. `.repo/plugins/<name>/` — a `plugin.toml` (optionally with `command_path`) or
+   a same-named executable in the directory.
+2. Directories listed in `[plugins] extra_paths` in `.repo/config.toml`.
+3. `repo-<name>` executables on `$PATH` and `$REPO_PLUGIN_PATH` (git-style).
+
+Disable any discovered plugin by name:
+
+```toml
+# .repo/config.toml
+[plugins]
+extra_paths = ["vendor/repo-plugins"]
+disabled = ["my-check"]
 ```

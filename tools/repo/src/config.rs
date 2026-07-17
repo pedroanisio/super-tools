@@ -22,11 +22,11 @@ pub struct RepoSection {
 }
 
 #[derive(Debug, Default, Deserialize)]
-// Fields used in Phase 2 when external plugin paths and disabling are implemented.
-#[allow(dead_code)]
 pub struct PluginsSection {
+    /// Extra directories scanned for plugins, in addition to `.repo/plugins/`.
     #[serde(default)]
     pub extra_paths: Vec<String>,
+    /// Plugin names to drop from discovery/dispatch.
     #[serde(default)]
     pub disabled: Vec<String>,
 }

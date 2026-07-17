@@ -273,23 +273,151 @@ fn init_does_not_overwrite_existing_docs() {
     std::fs::remove_dir_all(repo_root).ok();
 }
 
+#[cfg(unix)]
+fn write_plugin_script(dir: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join(name);
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
-fn external_plugin_without_dispatch_returns_non_zero() {
-    let repo_root = temp_repo("external-plugin");
+fn external_plugin_is_dispatched_and_exit_code_propagates() {
+    let repo_root = temp_repo("external-dispatch");
     let plugin_dir = repo_root.join(".repo").join("plugins").join("demo");
     std::fs::create_dir_all(&plugin_dir).unwrap();
+    // Plugin echoes its args + REPO_ROOT, then exits with a distinctive code.
+    write_plugin_script(
+        &plugin_dir,
+        "demo",
+        "#!/bin/sh\necho \"demo-ran args=[$*] root=$REPO_ROOT\"\nexit 7\n",
+    );
     std::fs::write(
         plugin_dir.join("plugin.toml"),
-        "[plugin]\nname = \"demo\"\nversion = \"1.0.0\"\ndescription = \"Demo plugin\"\nprovides = [\"command\"]\n",
+        "[plugin]\nname = \"demo\"\nversion = \"1.0.0\"\ndescription = \"Demo\"\ncommand_path = \"demo\"\nprovides = [\"command\"]\n",
+    )
+    .unwrap();
+
+    let output = run_repo(&repo_root, &["demo", "hello", "world"]);
+
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "plugin exit code must propagate; stderr: {}",
+        stderr(&output)
+    );
+    let text = stdout(&output);
+    assert!(text.contains("demo-ran args=[hello world]"), "got: {text}");
+    assert!(
+        text.contains(&format!("root={}", repo_root.display())),
+        "REPO_ROOT must be set in the plugin env; got: {text}"
+    );
+
+    std::fs::remove_dir_all(repo_root).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn external_plugin_via_convention_executable_is_dispatched() {
+    // No plugin.toml: a same-named executable in the plugin dir is the command.
+    let repo_root = temp_repo("external-convention");
+    let plugin_dir = repo_root.join(".repo").join("plugins").join("greet");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    write_plugin_script(&plugin_dir, "greet", "#!/bin/sh\necho hi-from-greet\nexit 0\n");
+
+    let output = run_repo(&repo_root, &["greet"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(stdout(&output).contains("hi-from-greet"));
+
+    std::fs::remove_dir_all(repo_root).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn disabled_external_plugin_is_not_dispatched() {
+    let repo_root = temp_repo("external-disabled");
+    let plugin_dir = repo_root.join(".repo").join("plugins").join("demo");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    write_plugin_script(&plugin_dir, "demo", "#!/bin/sh\necho should-not-run\nexit 0\n");
+    std::fs::write(
+        plugin_dir.join("plugin.toml"),
+        "[plugin]\nname = \"demo\"\nversion = \"1.0.0\"\ndescription = \"Demo\"\ncommand_path = \"demo\"\nprovides = [\"command\"]\n",
+    )
+    .unwrap();
+    // Disable it via .repo/config.toml.
+    std::fs::write(
+        repo_root.join(".repo").join("config.toml"),
+        "[plugins]\ndisabled = [\"demo\"]\n",
     )
     .unwrap();
 
     let output = run_repo(&repo_root, &["demo"]);
 
+    assert!(!output.status.success(), "disabled plugin must not run");
+    assert!(!stdout(&output).contains("should-not-run"));
+    assert!(stderr(&output).contains("Unknown command: demo"));
+
+    std::fs::remove_dir_all(repo_root).ok();
+}
+
+#[test]
+fn unknown_external_command_returns_non_zero() {
+    let repo_root = temp_repo("external-unknown");
+    let output = run_repo(&repo_root, &["definitely-not-a-plugin"]);
+
     assert!(!output.status.success());
-    let text = stderr(&output);
-    assert!(text.contains("External plugin dispatch not yet implemented."));
-    assert!(text.contains("Plugin 'demo' was found but cannot be run yet."));
+    assert!(stderr(&output).contains("Unknown command: definitely-not-a-plugin"));
+
+    std::fs::remove_dir_all(repo_root).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn repo_dash_name_on_plugin_path_is_discovered_and_dispatched() {
+    // git-style: a `repo-<name>` executable on $REPO_PLUGIN_PATH provides `<name>`.
+    let repo_root = temp_repo("external-pluginpath");
+    let bindir = repo_root.join("plugbin");
+    std::fs::create_dir_all(&bindir).unwrap();
+    write_plugin_script(&bindir, "repo-hello", "#!/bin/sh\necho path-plugin-ran\nexit 0\n");
+
+    let output = Command::new(repo_bin())
+        .arg("hello")
+        .current_dir(&repo_root)
+        .env("REPO_PLUGIN_PATH", &bindir)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout(&output).contains("path-plugin-ran"));
+
+    std::fs::remove_dir_all(repo_root).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn extra_paths_plugin_dir_is_discovered() {
+    // A plugin living outside .repo/plugins, referenced via [plugins] extra_paths.
+    let repo_root = temp_repo("external-extrapaths");
+    let ext = repo_root.join("more-plugins").join("extra");
+    std::fs::create_dir_all(&ext).unwrap();
+    write_plugin_script(&ext, "extra", "#!/bin/sh\necho extra-ran\nexit 0\n");
+    std::fs::create_dir_all(repo_root.join(".repo")).unwrap();
+    std::fs::write(
+        repo_root.join(".repo").join("config.toml"),
+        "[plugins]\nextra_paths = [\"more-plugins\"]\n",
+    )
+    .unwrap();
+
+    let output = run_repo(&repo_root, &["extra"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(stdout(&output).contains("extra-ran"));
 
     std::fs::remove_dir_all(repo_root).ok();
 }

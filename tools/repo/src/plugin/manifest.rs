@@ -32,14 +32,15 @@ pub struct Manifest {
 }
 
 #[derive(Debug, Deserialize)]
-// `command_path` unused until Phase 2 external plugin dispatch is implemented.
-#[allow(dead_code)]
 pub struct PluginMeta {
     pub name: String,
     #[serde(default)]
     pub version: String,
     #[serde(default)]
     pub description: String,
+    /// Executable to run for this plugin's command, relative to the plugin
+    /// directory. Defaults (by convention) to an executable named after the
+    /// plugin.
     pub command_path: Option<String>,
     #[serde(default)]
     pub provides: Vec<String>,
