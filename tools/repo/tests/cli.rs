@@ -210,17 +210,41 @@ fn init_json_emits_machine_readable_report() {
     let output = run_repo(&repo_root, &["--json", "init"]);
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
-    let last_line = stdout(&output)
-        .lines()
-        .rfind(|line| line.trim_start().starts_with('{'))
-        .map(str::to_owned)
-        .expect("expected at least one JSON object on stdout");
-    let value: serde_json::Value = serde_json::from_str(&last_line).unwrap();
+    // The ENTIRE stdout must be one valid JSON document — no interleaved human
+    // text and no concatenated per-step documents.
+    let value: serde_json::Value = serde_json::from_str(&stdout(&output))
+        .expect("`repo init --json` stdout must be a single JSON document");
     assert_eq!(value["ok"], true);
     assert_eq!(value["exit_code"], 0);
+    // Each orchestrated step reports its own exit code under `steps`.
+    assert_eq!(value["steps"]["health"]["exit_code"], 0);
+    assert_eq!(value["steps"]["skills"]["exit_code"], 0);
+    assert_eq!(value["steps"]["prompts"]["exit_code"], 0);
+    assert_eq!(value["steps"]["docs"]["exit_code"], 0);
 
     assert!(repo_root.join("CLAUDE.md").is_file());
     assert!(repo_root.join("DISCLAIMER.md").is_file());
+
+    std::fs::remove_dir_all(repo_root).ok();
+}
+
+#[test]
+fn init_json_stdout_is_exactly_one_json_document() {
+    // Regression guard for the init --json mixed-output bug: stdout must parse
+    // as a single JSON value and contain no stray non-JSON lines.
+    let repo_root = temp_repo("init-json-single");
+    let output = run_repo(&repo_root, &["--json", "init"]);
+
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let out = stdout(&output);
+    // A single document: a Deserializer over the whole stream yields one value
+    // and then EOF.
+    let mut de = serde_json::Deserializer::from_str(&out).into_iter::<serde_json::Value>();
+    assert!(de.next().is_some(), "expected one JSON document, got none:\n{out}");
+    assert!(
+        de.next().is_none(),
+        "stdout contained more than one JSON document (mixed output):\n{out}"
+    );
 
     std::fs::remove_dir_all(repo_root).ok();
 }

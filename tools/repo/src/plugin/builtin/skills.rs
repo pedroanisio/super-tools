@@ -1181,7 +1181,7 @@ agent. No external registry required — the skill content is embedded in the bi
 fn write_skills_template(repo_dir: &Path) -> Result<(), ()> {
     let toml_path = repo_dir.join("skills.toml");
     if toml_path.exists() {
-        println!("  {} .repo/skills.toml already exists", dim("--"));
+        crate::sout!("  {} .repo/skills.toml already exists", dim("--"));
         return Ok(());
     }
 
@@ -1190,7 +1190,7 @@ fn write_skills_template(repo_dir: &Path) -> Result<(), ()> {
         eprintln!("Error writing {}: {e}", toml_path.display());
         return Err(());
     }
-    println!("  {} wrote .repo/skills.toml", green("ok"));
+    crate::sout!("  {} wrote .repo/skills.toml", green("ok"));
     Ok(())
 }
 
@@ -1225,10 +1225,10 @@ fn write_builtin_asset_groups(repo_dir: &Path) -> Result<(), ()> {
         }
 
         if written > 0 {
-            println!("  {} wrote {written} built-in {}", green("ok"), dir_name,);
+            crate::sout!("  {} wrote {written} built-in {}", green("ok"), dir_name);
         }
         if skipped > 0 {
-            println!(
+            crate::sout!(
                 "  {} {skipped} {} already existed (not overwritten)",
                 dim("--"),
                 dir_name,
@@ -1329,10 +1329,10 @@ fn extract_bundled_skill_zips(skills_dir: &Path) {
     }
 
     if zip_written > 0 {
-        println!("  {} extracted {zip_written} bundled skills", green("ok"));
+        crate::sout!("  {} extracted {zip_written} bundled skills", green("ok"));
     }
     if zip_skipped > 0 {
-        println!(
+        crate::sout!(
             "  {} {zip_skipped} bundled skills already existed (not overwritten)",
             dim("--"),
         );
@@ -1350,9 +1350,9 @@ fn cmd_init(repo_root: &Path) -> i32 {
     }
     extract_bundled_skill_zips(&repo_dir.join("skills"));
 
-    println!();
-    println!("  Edit .repo/skills.toml to declare required external skills.");
-    println!("  Built-in skills, references, and schemas are ready to use.");
+    crate::sout!();
+    crate::sout!("  Edit .repo/skills.toml to declare required external skills.");
+    crate::sout!("  Built-in skills, references, and schemas are ready to use.");
     0
 }
 
@@ -1614,7 +1614,7 @@ fn cmd_check(repo_root: &Path, json: bool) -> i32 {
             );
             return 0;
         }
-        println!("  {} no .repo/skills.toml found", dim("--"),);
+        println!("  {} no .repo/skills.toml found", dim("--"));
         println!("  Run `repo skills init` to create one,");
         println!("  or `repo skills export` to snapshot installed skills.");
         return 0;
@@ -3749,15 +3749,13 @@ mod tests {
 
             // Count files before second run
             let count_before = fs::read_dir(&skills_dir)
-                .map(std::iter::Iterator::count)
-                .unwrap_or(0);
+                .map_or(0, std::iter::Iterator::count);
 
             // Run again — should skip all
             super::extract_bundled_skill_zips(&skills_dir);
 
             let count_after = fs::read_dir(&skills_dir)
-                .map(std::iter::Iterator::count)
-                .unwrap_or(0);
+                .map_or(0, std::iter::Iterator::count);
 
             assert_eq!(count_before, count_after);
             fs::remove_dir_all(&dir).ok();

@@ -6,8 +6,8 @@
 #
 #   make check        conform + lint + test            (default; the gate)
 #   make conform      super-tools concept conformance
-#   make lint         ruff error classes + py compile + shell syntax
-#   make test         repo unittest suite + per-tool self-test scripts
+#   make lint         ruff error classes + py compile + shell syntax + rust clippy
+#   make test         repo unittest suite + per-tool self-tests + rust cargo test
 #   make test-tools   heavier per-tool pytest suites (needs their dev deps)
 #   make check-all    check + test-tools
 #   make deps-test    install pytest into .venv (for test-tools)
@@ -77,6 +77,20 @@ lint: venv
 	$(PY) -m compileall -q tools super_tools tests
 	echo "==> lint: shell syntax (bin/)"
 	for f in bin/*; do sh -n "$$f"; done
+	echo "==> lint: rust clippy (tools/*/Cargo.toml — each crate's own lint config)"
+	if command -v cargo >/dev/null 2>&1; then
+	  for m in tools/*/Cargo.toml; do
+	    [ -f "$$m" ] || continue
+	    td=$$(dirname "$$m")
+	    if out=$$( cargo clippy --manifest-path "$$m" --all-targets --quiet 2>&1 ); then
+	      if printf '%s' "$$out" | grep -q 'warning'; then echo "  WARN $$td (clippy warnings)"; else echo "  OK   $$td"; fi
+	    else
+	      echo "  FAIL $$td (clippy)"; printf '%s\n' "$$out"; exit 1
+	    fi
+	  done
+	else
+	  echo "  SKIP: cargo not installed"
+	fi
 	echo "✓ lint"
 
 ## test: repo unittest suite + per-tool self-test scripts
@@ -97,6 +111,21 @@ test: venv
 	    echo "  FAIL $$t"; printf '%s\n' "$$out"; exit 1
 	  fi
 	done
+	echo "==> test: rust crates (tools/*/Cargo.toml)"
+	if command -v cargo >/dev/null 2>&1; then
+	  for m in tools/*/Cargo.toml; do
+	    [ -f "$$m" ] || continue
+	    td=$$(dirname "$$m")
+	    if out=$$( cargo test --manifest-path "$$m" --quiet 2>&1 ); then
+	      sum=$$(printf '%s\n' "$$out" | grep -oE '[0-9]+ passed' | paste -sd+ - | tr -d ' ' || true)
+	      echo "  PASS $$td $${sum:+($$sum passed)}"
+	    else
+	      echo "  FAIL $$td"; printf '%s\n' "$$out"; exit 1
+	    fi
+	  done
+	else
+	  echo "  SKIP: cargo not installed"
+	fi
 	echo "✓ test"
 
 ## test-tools: per-tool pytest suites (opt-in; need each tool's dev deps)
@@ -124,7 +153,7 @@ help:
 	echo "super-tools checks:"
 	echo "  make check       conform + lint + test   (default; the gate)"
 	echo "  make conform     super-tools concept conformance"
-	echo "  make lint        ruff errors + py compile + shell syntax"
-	echo "  make test        repo unittest suite + per-tool self-test scripts"
+	echo "  make lint        ruff errors + py compile + shell syntax + rust clippy"
+	echo "  make test        repo unittest suite + per-tool self-tests + rust cargo test"
 	echo "  make test-tools  heavier per-tool pytest suites (make deps-test first)"
 	echo "  make check-all   check + test-tools"

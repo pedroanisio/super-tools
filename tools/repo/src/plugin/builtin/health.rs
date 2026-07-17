@@ -81,7 +81,7 @@ fn cmd_init(repo_root: &Path, json: bool) -> i32 {
                 path: &path_str,
                 created: false,
             };
-            println!(
+            crate::sout!(
                 "{}",
                 serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
             );
@@ -105,13 +105,13 @@ fn cmd_init(repo_root: &Path, json: bool) -> i32 {
             path: &path_str,
             created: true,
         };
-        println!(
+        crate::sout!(
             "{}",
             serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
         );
     } else {
-        println!("  {} wrote .repo/health.toml", green("ok"));
-        println!("  Edit the file to specify required tools and versions.");
+        crate::sout!("  {} wrote .repo/health.toml", green("ok"));
+        crate::sout!("  Edit the file to specify required tools and versions.");
     }
     0
 }
@@ -659,21 +659,33 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
     let cage = detect_cage();
     let cage_str = cage_name(&cage);
 
-    // Validate cage against config.
-    let cage_ok = if let Some(cfg) = &health_cfg {
-        if cfg.environment.allowed_runtimes.is_empty() {
-            true
-        } else {
-            cfg.environment
-                .allowed_runtimes
-                .iter()
-                .any(|r| r == cage_str)
+    // Validate cage against config. `Some(allowed)` only when a non-empty
+    // allow-list excludes the current runtime; binding the allow-list here
+    // avoids re-deriving (and unwrapping) the config in the error branch.
+    let cage_violation: Option<String> = match &health_cfg {
+        Some(cfg)
+            if !cfg.environment.allowed_runtimes.is_empty()
+                && !cfg
+                    .environment
+                    .allowed_runtimes
+                    .iter()
+                    .any(|r| r == cage_str) =>
+        {
+            Some(cfg.environment.allowed_runtimes.join(", "))
         }
-    } else {
-        true
+        _ => None,
     };
 
-    if cage_ok {
+    if let Some(allowed) = cage_violation {
+        env_checks.push(HealthCheckRecord {
+            name: "runtime".into(),
+            status: "error".into(),
+            summary: format!("{cage_str} (allowed: {allowed})"),
+            details: Vec::new(),
+            recommendation: Some("switch to an allowed runtime or update `.repo/health.toml` to reflect the supported environments".into()),
+        });
+        fail += 1;
+    } else {
         let label = match cage {
             Cage::Host => "bare host".to_string(),
             _ => cage_str.to_string(),
@@ -686,23 +698,6 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
             recommendation: None,
         });
         pass += 1;
-    } else {
-        env_checks.push(HealthCheckRecord {
-            name: "runtime".into(),
-            status: "error".into(),
-            summary: format!(
-                "{cage_str} (allowed: {})",
-                health_cfg
-                    .as_ref()
-                    .expect("checked above")
-                    .environment
-                    .allowed_runtimes
-                    .join(", ")
-            ),
-            details: Vec::new(),
-            recommendation: Some("switch to an allowed runtime or update `.repo/health.toml` to reflect the supported environments".into()),
-        });
-        fail += 1;
     }
 
     // Privilege escalation.
@@ -750,34 +745,18 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
             recommendation: Some("install a supported login shell or fix `/etc/shells` if shell-based tooling is expected".into()),
         });
     } else {
-        // Validate required shell.
-        let shell_ok = if let Some(cfg) = &health_cfg {
-            if let Some(ref required) = cfg.environment.required_shell {
-                shells.iter().any(|s| s == required)
-            } else {
-                true
-            }
-        } else {
-            true
+        // Validate required shell. `Some(required)` only when a configured
+        // required shell is absent from the detected set; binding it here
+        // avoids the double-unwrap that re-derived it in the error branch.
+        let required_shell_violation: Option<&String> = match &health_cfg {
+            Some(cfg) => match &cfg.environment.required_shell {
+                Some(required) if !shells.iter().any(|s| s == required) => Some(required),
+                _ => None,
+            },
+            None => None,
         };
 
-        if shell_ok {
-            env_checks.push(HealthCheckRecord {
-                name: "shells".into(),
-                status: "ok".into(),
-                summary: shells.join(", "),
-                details: Vec::new(),
-                recommendation: None,
-            });
-            pass += 1;
-        } else {
-            let required = &health_cfg
-                .as_ref()
-                .unwrap()
-                .environment
-                .required_shell
-                .as_ref()
-                .unwrap();
+        if let Some(required) = required_shell_violation {
             env_checks.push(HealthCheckRecord {
                 name: "shells".into(),
                 status: "error".into(),
@@ -786,6 +765,15 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
                 recommendation: Some(format!("install `{required}` or update `.repo/health.toml` to match the supported shell set")),
             });
             fail += 1;
+        } else {
+            env_checks.push(HealthCheckRecord {
+                name: "shells".into(),
+                status: "ok".into(),
+                summary: shells.join(", "),
+                details: Vec::new(),
+                recommendation: None,
+            });
+            pass += 1;
         }
     }
 

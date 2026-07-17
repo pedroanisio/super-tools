@@ -157,7 +157,7 @@ fn cmd_init(prompts_dir: &Path, json: bool) -> i32 {
 
     if json {
         let report = PromptInitReport { written, skipped };
-        println!(
+        crate::sout!(
             "{}",
             serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
         );
@@ -165,16 +165,16 @@ fn cmd_init(prompts_dir: &Path, json: bool) -> i32 {
     }
 
     if written > 0 {
-        println!(
+        crate::sout!(
             "{} Wrote {written} default prompt(s) to .repo/prompts/",
             green("✓")
         );
     }
     if skipped > 0 {
-        println!("  {} {skipped} already existed (not overwritten)", dim("↳"));
+        crate::sout!("  {} {skipped} already existed (not overwritten)", dim("↳"));
     }
     if written == 0 && skipped > 0 {
-        println!("  All defaults already present. Edit them in .repo/prompts/");
+        crate::sout!("  All defaults already present. Edit them in .repo/prompts/");
     }
 
     i32::from(failed)

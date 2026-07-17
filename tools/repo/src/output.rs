@@ -1,9 +1,39 @@
 use std::io::IsTerminal;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static COLOR_ENABLED: OnceLock<bool> = OnceLock::new();
 static COLOR_OVERRIDE: OnceLock<bool> = OnceLock::new();
 static PLAIN_OUTPUT: OnceLock<bool> = OnceLock::new();
+
+/// When set, `sout!` suppresses human-readable stdout. Used while an
+/// orchestrating command (e.g. `repo init`) runs sub-steps whose own stdout
+/// would otherwise interleave with the aggregate report. Diagnostics on stderr
+/// (`eprintln!`) are never suppressed.
+static QUIET_STDOUT: AtomicBool = AtomicBool::new(false);
+
+/// Suppress or restore human-readable stdout emitted through `sout!`.
+pub fn set_quiet(quiet: bool) {
+    QUIET_STDOUT.store(quiet, Ordering::Relaxed);
+}
+
+/// Whether human-readable stdout is currently suppressed.
+#[must_use]
+pub fn is_quiet() -> bool {
+    QUIET_STDOUT.load(Ordering::Relaxed)
+}
+
+/// Like `println!`, but a no-op while stdout is suppressed (see [`set_quiet`]).
+/// Machine-readable output (JSON) should use `println!` directly so it is never
+/// gated by this flag.
+#[macro_export]
+macro_rules! sout {
+    ($($arg:tt)*) => {
+        if !$crate::output::is_quiet() {
+            println!($($arg)*);
+        }
+    };
+}
 
 /// Whether stdout supports color output.
 ///
