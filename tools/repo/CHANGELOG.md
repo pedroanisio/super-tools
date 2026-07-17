@@ -6,6 +6,32 @@ The format is based on Keep a Changelog and this project is intended to follow S
 
 ## [Unreleased]
 
+### Added
+
+- external plugin dispatch: `repo <name> [args...]` runs an external plugin's
+  executable (resolved from `plugin.toml` `command_path`, a same-named
+  executable, or a `repo-<name>` on `$PATH`/`$REPO_PLUGIN_PATH`), forwarding
+  args, exposing the repo root as `$REPO_ROOT`, and propagating its exit code
+- external plugin discovery from `[plugins] extra_paths` and `repo-*` on
+  `$PATH`/`$REPO_PLUGIN_PATH`; `[plugins] disabled` drops plugins by name
+- `error.rs` / `RepoError` typed errors for built-in filesystem and fix
+  operations, replacing information-losing `Result<(), ()>`
+
+### Fixed
+
+- `repo init --json` emitted mixed/multiple JSON documents; it now writes a
+  single aggregate object (`ok`, `exit_code`, `repo_root`, `steps`)
+- custom health check commands ran in the process working directory instead of
+  the repository root, so `repo health` from a subdirectory checked the wrong
+  place
+- removed two fragile `expect`/`unwrap` panics in `health` report building
+
+### Changed
+
+- vendored into super-tools as `tools/repo/` (package renamed `therepo` → `repo`,
+  version `0.4.0`); run via the `bin/repo` launcher. The standalone release
+  pipeline (crates.io, `cargo-dist`, tagged GitHub releases) is retired.
+
 ## [0.4.0-rc-5] - 2026-04-24
 
 ### Added

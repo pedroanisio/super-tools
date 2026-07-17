@@ -496,10 +496,9 @@ Before running any command, verify the binary is available:
 command -v repo >/dev/null 2>&1 && repo --version
 ```
 
-If not installed, install from source:
+Inside super-tools it is on `PATH` via `bin/repo` (built on first use). To build
+the binary directly:
 
 ```bash
-cargo install --path crates/repo-cli
+cargo build --release --manifest-path tools/repo/Cargo.toml
 ```
-
-Or download a release binary from the GitHub releases page.

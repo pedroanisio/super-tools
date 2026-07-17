@@ -4,13 +4,13 @@ This document explains how the `repo` CLI is structured today.
 
 ## Deployment Model
 
-`repo` is a host tool: you install it once (via `cargo install` or a release binary) and run it inside any repository you want to manage. Each repository keeps its own `.repo/` metadata directory; the binary itself is not copied per-codebase.
+`repo` is a host tool vendored in super-tools (`tools/repo/`) and run via the `bin/repo` launcher, which builds it on first use and puts it on `PATH`. You run it inside any repository you want to manage; each repository keeps its own `.repo/` metadata directory and the binary itself is not copied per-codebase.
 
 ## High-Level Shape
 
 The project is currently a single Rust binary crate:
 
-- `crates/repo-cli`
+- `tools/repo`
 
 The crate compiles one executable:
 
@@ -18,7 +18,7 @@ The crate compiles one executable:
 
 ## Entry Point
 
-The binary entry point is `crates/repo-cli/src/main.rs`, which calls into `lib.rs`.
+The binary entry point is `tools/repo/src/main.rs`, which calls into `lib.rs`.
 
 ### `lib.rs`
 
@@ -42,7 +42,7 @@ Thin handlers that sit between CLI argument parsing and the built-in plugin impl
 | `commands/ulid.rs` | `plugin::builtin::ulid` |
 | `commands/plugins.rs` | Plugin discovery and listing |
 | `commands/overview.rs` | Repository overview (default, no subcommand) |
-| `commands/external.rs` | External plugin dispatch attempt |
+| `commands/external.rs` | External plugin dispatch (runs the resolved executable) |
 
 ## Core Support Modules
 
@@ -64,7 +64,7 @@ Contains plugin discovery and plugin manifest parsing.
 
 ## Built-In Command Modules
 
-Built-in command behavior lives under `crates/repo-cli/src/plugin/builtin/`.
+Built-in command behavior lives under `tools/repo/src/plugin/builtin/`.
 
 ### `docs.rs`
 
@@ -116,14 +116,14 @@ Handles ULID generation.
 
 The crate embeds default files with `include_str!` from:
 
-- `crates/repo-cli/defaults/prompts/`
-- `crates/repo-cli/defaults/skills/`
-- `crates/repo-cli/defaults/references/`
-- `crates/repo-cli/defaults/schemas/`
-- `crates/repo-cli/defaults/traits/`
-- `crates/repo-cli/defaults/templates/`
-- `crates/repo-cli/defaults/examples/`
-- `crates/repo-cli/defaults/scripts/`
+- `tools/repo/defaults/prompts/`
+- `tools/repo/defaults/skills/`
+- `tools/repo/defaults/references/`
+- `tools/repo/defaults/schemas/`
+- `tools/repo/defaults/traits/`
+- `tools/repo/defaults/templates/`
+- `tools/repo/defaults/examples/`
+- `tools/repo/defaults/scripts/`
 
 These defaults are copied into `.repo/` by the relevant commands when needed.
 
@@ -131,10 +131,15 @@ These defaults are copied into `.repo/` by the relevant commands when needed.
 
 The implementation is usable, but there are clear structural limits:
 
-- command parsing and command logic are tightly coupled
+- command parsing and command logic are tightly coupled (clap structs are
+  flattened back into `&[&str]` and re-parsed by the built-ins)
 - large built-in modules mix parsing, filesystem I/O, rendering, and policy
-- plugin discovery exists, but external plugin execution is incomplete
-- automated tests and a coverage threshold now exist, but command-path coverage is still shallow
+- automated tests and a coverage threshold exist, but command-path coverage is
+  still shallow in places
+
+External plugin execution is implemented: discovery spans `.repo/plugins/`,
+`[plugins] extra_paths`, and `repo-*` on `$PATH`/`$REPO_PLUGIN_PATH`, and
+`repo <name>` runs the resolved executable.
 
 ## Recommended Refactoring Direction
 

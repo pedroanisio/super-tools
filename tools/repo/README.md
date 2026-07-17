@@ -15,22 +15,21 @@ extending your workflow with plugins, in any codebase.
 
 ## Quick start
 
+`repo` ships as a [super-tools](../../README.md) tool: the `bin/repo` launcher
+builds a release binary on first run and puts `repo` on your `PATH`. Run it from
+inside any repository you want to manage:
+
 ```bash
-# Install from this codebase
-cargo install --path crates/repo-cli
-
-# Or build locally
-cargo build --manifest-path crates/repo-cli/Cargo.toml
-
-# Then run inside the repository you want to manage
 repo --help
 repo docs
+repo health
 ```
 
-If you only built locally, invoke the binary from there:
+To build the binary directly (e.g. to use it outside super-tools):
 
 ```bash
-/path/to/repo-source/target/debug/repo --help
+cargo build --release --manifest-path tools/repo/Cargo.toml
+./tools/repo/target/release/repo --help
 ```
 
 ## Commands

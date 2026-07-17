@@ -1,23 +1,20 @@
 # Quick Start
 
-This guide is for developers who want to install the `repo` CLI from this codebase and use it inside another repository.
+This guide is for developers who want to use the `repo` CLI inside a repository.
 
 ## Prerequisites
 
 - Rust toolchain with `cargo`
 
-## Install The Binary
+## Get The Binary
 
-From this codebase:
+Inside super-tools, `repo` is already on your `PATH` via the `bin/repo` launcher,
+which builds a release binary on first use — nothing to install.
 
-```bash
-cargo install --path crates/repo-cli
-```
-
-If you prefer not to install globally, build it locally instead:
+To build it directly (e.g. to use it elsewhere):
 
 ```bash
-cargo build --manifest-path crates/repo-cli/Cargo.toml
+cargo build --release --manifest-path tools/repo/Cargo.toml
 ```
 
 ## Move To Your Repository
