@@ -1,3 +1,4 @@
+use crate::error::RepoError;
 use crate::output::{bold, dim, green, red, yellow};
 use crate::plugin::builtin::health_config::{self, HealthConfig};
 use serde::Serialize;
@@ -214,7 +215,11 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
 
     for (name, check) in &cfg.checks {
         // Run the check first — only fix if it fails.
-        let output = Command::new("sh").arg("-c").arg(&check.command).output();
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg(&check.command)
+            .current_dir(repo_root)
+            .output();
         let passes = matches!(&output, Ok(out) if out.status.success());
 
         if passes {
@@ -255,16 +260,17 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
                     println!("  {} {name}: {}", green("ok"), records.last().unwrap().detail);
                 }
             }
-            Err(msg) => {
+            Err(err) => {
                 failed += 1;
+                let detail = err.to_string();
+                if !json {
+                    eprintln!("  {} {name}: {detail}", red("!!"));
+                }
                 records.push(HealthFixRecord {
                     name: name.clone(),
                     status: "error".into(),
-                    detail: msg.clone(),
+                    detail,
                 });
-                if !json {
-                    eprintln!("  {} {name}: {msg}", red("!!"));
-                }
             }
         }
     }
@@ -290,38 +296,37 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
     i32::from(failed > 0)
 }
 
-fn run_builtin_fix(repo_root: &Path, arg: &str) -> Result<String, String> {
+fn run_builtin_fix(repo_root: &Path, arg: &str) -> Result<String, RepoError> {
     let parts: Vec<&str> = arg.splitn(2, ' ').collect();
     match parts.first().copied() {
         Some("copy-doc") => {
-            let filename = parts
-                .get(1)
-                .ok_or_else(|| "builtin:copy-doc requires a filename".to_string())?;
+            let filename = parts.get(1).ok_or_else(|| {
+                RepoError::Command("builtin:copy-doc requires a filename".to_string())
+            })?;
             let content = match *filename {
                 "CLAUDE.md" => include_str!("../../../defaults/docs/CLAUDE.md"),
                 "DISCLAIMER.md" => include_str!("../../../defaults/docs/DISCLAIMER.md"),
-                other => return Err(format!("unknown built-in doc: {other}")),
+                other => return Err(RepoError::NotFound(format!("unknown built-in doc: {other}"))),
             };
             let target = repo_root.join(filename);
             if target.exists() {
-                return Err(format!("{filename} already exists (not overwriting)"));
+                return Err(RepoError::AlreadyExists((*filename).to_string()));
             }
-            std::fs::write(&target, content)
-                .map_err(|e| format!("failed to write {filename}: {e}"))?;
+            std::fs::write(&target, content).map_err(|e| RepoError::io("write", &target, e))?;
             Ok(format!("wrote {filename}"))
         }
-        Some(other) => Err(format!("unknown builtin command: {other}")),
-        None => Err("empty builtin command".to_string()),
+        Some(other) => Err(RepoError::NotFound(format!("unknown builtin command: {other}"))),
+        None => Err(RepoError::Command("empty builtin command".to_string())),
     }
 }
 
-fn run_shell_fix(repo_root: &Path, cmd: &str) -> Result<String, String> {
+fn run_shell_fix(repo_root: &Path, cmd: &str) -> Result<String, RepoError> {
     let output = Command::new("sh")
         .arg("-c")
         .arg(cmd)
         .current_dir(repo_root)
         .output()
-        .map_err(|e| format!("failed to run fix: {e}"))?;
+        .map_err(|e| RepoError::Command(format!("failed to run fix: {e}")))?;
 
     if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -330,7 +335,7 @@ fn run_shell_fix(repo_root: &Path, cmd: &str) -> Result<String, String> {
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let msg = stderr.trim().lines().next().unwrap_or("fix command failed");
-        Err(msg.to_string())
+        Err(RepoError::Command(msg.to_string()))
     }
 }
 
@@ -797,7 +802,11 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
         && !cfg.checks.is_empty()
     {
         for (name, check) in &cfg.checks {
-            let output = Command::new("sh").arg("-c").arg(&check.command).output();
+            let output = Command::new("sh")
+            .arg("-c")
+            .arg(&check.command)
+            .current_dir(repo_root)
+            .output();
 
             match output {
                 Ok(out) if out.status.success() => {
@@ -1939,7 +1948,7 @@ mod tests {
 
             let result = run_builtin_fix(&dir, "copy-doc CLAUDE.md");
             assert!(result.is_err());
-            assert!(result.unwrap_err().contains("already exists"));
+            assert!(result.unwrap_err().to_string().contains("already exists"));
 
             fs::remove_dir_all(dir).ok();
         }
@@ -1952,7 +1961,7 @@ mod tests {
 
             let result = run_builtin_fix(&dir, "copy-doc UNKNOWN.md");
             assert!(result.is_err());
-            assert!(result.unwrap_err().contains("unknown built-in doc"));
+            assert!(result.unwrap_err().to_string().contains("unknown built-in doc"));
 
             fs::remove_dir_all(dir).ok();
         }
@@ -1965,7 +1974,7 @@ mod tests {
 
             let result = run_builtin_fix(&dir, "do-something");
             assert!(result.is_err());
-            assert!(result.unwrap_err().contains("unknown builtin"));
+            assert!(result.unwrap_err().to_string().contains("unknown builtin"));
 
             fs::remove_dir_all(dir).ok();
         }
@@ -1990,7 +1999,7 @@ mod tests {
 
             let result = run_builtin_fix(&dir, "copy-doc");
             assert!(result.is_err());
-            assert!(result.unwrap_err().contains("requires a filename"));
+            assert!(result.unwrap_err().to_string().contains("requires a filename"));
 
             fs::remove_dir_all(dir).ok();
         }
@@ -2012,7 +2021,7 @@ mod tests {
             let dir = std::env::temp_dir();
             let result = run_shell_fix(&dir, "echo 'bad' >&2; exit 1");
             assert!(result.is_err());
-            assert!(result.unwrap_err().contains("bad"));
+            assert!(result.unwrap_err().to_string().contains("bad"));
         }
 
         #[test]
@@ -2020,7 +2029,7 @@ mod tests {
             let dir = std::env::temp_dir();
             let result = run_shell_fix(&dir, "exit 1");
             assert!(result.is_err());
-            assert_eq!(result.unwrap_err(), "fix command failed");
+            assert_eq!(result.unwrap_err().to_string(), "fix command failed");
         }
     }
 
@@ -2260,6 +2269,51 @@ hint = "this is expected"
             assert_eq!(fail_check.unwrap().status, "warning");
 
             assert!(report.warnings > 0);
+
+            fs::remove_dir_all(dir).ok();
+        }
+
+        #[test]
+        fn custom_check_command_runs_in_repo_root_not_process_cwd() {
+            // Regression: custom check commands must execute with cwd = repo_root
+            // so that `repo health` run from a subdirectory (or any other cwd)
+            // inspects the repository, not wherever the process happens to be.
+            let dir = std::env::temp_dir().join("health-build-report-cwd");
+            let _ = fs::remove_dir_all(&dir);
+            let repo_dir = dir.join(".repo");
+            fs::create_dir_all(&repo_dir).unwrap();
+
+            // A sentinel that exists ONLY inside repo_root. The test process's
+            // cwd is the crate directory, which does not contain it — so a check
+            // that finds it can only have executed inside repo_root.
+            fs::write(dir.join("repo-root-sentinel.txt"), "").unwrap();
+
+            let toml_content = r#"
+[environment]
+privilege = "auto"
+
+[checks.sentinel]
+command = "test -f repo-root-sentinel.txt"
+description = "sentinel exists in repo root"
+severity = "error"
+"#;
+            fs::write(repo_dir.join("health.toml"), toml_content).unwrap();
+
+            let report = build_report(&dir, false, false);
+
+            let sentinel = report
+                .sections
+                .iter()
+                .find(|s| s.name == "Checks")
+                .expect("expected Checks section")
+                .checks
+                .iter()
+                .find(|c| c.name == "sentinel")
+                .expect("expected sentinel check");
+            assert_eq!(
+                sentinel.status, "ok",
+                "custom check must run in repo_root (where the sentinel is), not the process cwd"
+            );
 
             fs::remove_dir_all(dir).ok();
         }

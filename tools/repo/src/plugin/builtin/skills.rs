@@ -1,3 +1,4 @@
+use crate::error::RepoError;
 use crate::output::{bold, dim, green, red, yellow};
 use crate::progress::Spinner;
 use serde::{Deserialize, Serialize};
@@ -1178,7 +1179,7 @@ agent. No external registry required — the skill content is embedded in the bi
 
 // ── init ────────────────────────────────────────────────────────────
 
-fn write_skills_template(repo_dir: &Path) -> Result<(), ()> {
+fn write_skills_template(repo_dir: &Path) -> Result<(), RepoError> {
     let toml_path = repo_dir.join("skills.toml");
     if toml_path.exists() {
         crate::sout!("  {} .repo/skills.toml already exists", dim("--"));
@@ -1186,15 +1187,12 @@ fn write_skills_template(repo_dir: &Path) -> Result<(), ()> {
     }
 
     let template = include_str!("../../../defaults/skills.toml");
-    if let Err(e) = std::fs::write(&toml_path, template) {
-        eprintln!("Error writing {}: {e}", toml_path.display());
-        return Err(());
-    }
+    std::fs::write(&toml_path, template).map_err(|e| RepoError::io("write", &toml_path, e))?;
     crate::sout!("  {} wrote .repo/skills.toml", green("ok"));
     Ok(())
 }
 
-fn write_builtin_asset_groups(repo_dir: &Path) -> Result<(), ()> {
+fn write_builtin_asset_groups(repo_dir: &Path) -> Result<(), RepoError> {
     let groups: &[(&str, &[DefaultAsset])] = &[
         ("skills", BUILTIN_SKILLS),
         ("references", BUILTIN_REFERENCES),
@@ -1203,10 +1201,7 @@ fn write_builtin_asset_groups(repo_dir: &Path) -> Result<(), ()> {
 
     for (dir_name, assets) in groups {
         let dir = repo_dir.join(dir_name);
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            eprintln!("Failed to create {}: {e}", dir.display());
-            return Err(());
-        }
+        std::fs::create_dir_all(&dir).map_err(|e| RepoError::io("create", &dir, e))?;
 
         let mut written = 0u32;
         let mut skipped = 0u32;
@@ -1342,10 +1337,12 @@ fn extract_bundled_skill_zips(skills_dir: &Path) {
 fn cmd_init(repo_root: &Path) -> i32 {
     let repo_dir = repo_root.join(".repo");
 
-    if write_skills_template(&repo_dir).is_err() {
+    if let Err(e) = write_skills_template(&repo_dir) {
+        eprintln!("  {} {e}", red("!!"));
         return 1;
     }
-    if write_builtin_asset_groups(&repo_dir).is_err() {
+    if let Err(e) = write_builtin_asset_groups(&repo_dir) {
+        eprintln!("  {} {e}", red("!!"));
         return 1;
     }
     extract_bundled_skill_zips(&repo_dir.join("skills"));
