@@ -1,0 +1,94 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://example.invalid/pdf-extract/datacite-resource.schema.json",
+  "title": "DataCite Metadata Schema 4.5 resource (JSON subset)",
+  "description": "The JSON mirror of pdf-extract's typed DataCite 4.5 kernel subset (src/model.rs; XSD of record: vendor/specs/datacite/metadata.xsd). Field names are snake_case; closed vocabularies (resourceTypeGeneral, dateType, titleType, descriptionType, nameType) are enums that mirror the DataCite controlled lists. Schema-mandatory fields carry the DataCite ':unav' marker ('0000' for publication_year) when nothing was found, so identifier/creators/titles/publisher/publication_year/resource_type are always present.",
+  "type": "object",
+  "required": ["identifier", "creators", "titles", "publisher", "publication_year", "resource_type"],
+  "additionalProperties": false,
+  "properties": {
+    "identifier": {
+      "type": "object",
+      "required": ["value", "identifier_type"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string", "minLength": 1 },
+        "identifier_type": { "const": "DOI" }
+      }
+    },
+    "creators": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/creator" } },
+    "titles": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/title" } },
+    "publisher": { "type": "string", "minLength": 1 },
+    "publication_year": { "type": "string", "pattern": "^[0-9]{4}$" },
+    "resource_type": {
+      "type": "object",
+      "required": ["value", "general"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string" },
+        "general": { "$ref": "#/definitions/resourceTypeGeneral" }
+      }
+    },
+    "dates": { "type": "array", "items": { "$ref": "#/definitions/date" } },
+    "language": { "type": "string" },
+    "alternate_identifiers": { "type": "array", "items": { "$ref": "#/definitions/alternateIdentifier" } },
+    "formats": { "type": "array", "items": { "type": "string" } },
+    "descriptions": { "type": "array", "items": { "$ref": "#/definitions/description" } }
+  },
+  "definitions": {
+    "creator": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "name_type": { "enum": ["Personal", "Organizational"] },
+        "given_name": { "type": "string" },
+        "family_name": { "type": "string" }
+      }
+    },
+    "title": {
+      "type": "object",
+      "required": ["value"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string" },
+        "title_type": { "enum": ["AlternativeTitle", "Subtitle", "TranslatedTitle", "Other"] }
+      }
+    },
+    "date": {
+      "type": "object",
+      "required": ["value", "date_type"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string" },
+        "date_type": {
+          "enum": ["Accepted", "Available", "Copyrighted", "Collected", "Created", "Issued", "Submitted", "Updated", "Valid", "Withdrawn", "Other"]
+        }
+      }
+    },
+    "alternateIdentifier": {
+      "type": "object",
+      "required": ["value", "alternate_identifier_type"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string" },
+        "alternate_identifier_type": { "type": "string" }
+      }
+    },
+    "description": {
+      "type": "object",
+      "required": ["value", "description_type"],
+      "additionalProperties": false,
+      "properties": {
+        "value": { "type": "string" },
+        "description_type": {
+          "enum": ["Abstract", "Methods", "SeriesInformation", "TableOfContents", "TechnicalInfo", "Other"]
+        }
+      }
+    },
+    "resourceTypeGeneral": {
+      "enum": ["Audiovisual", "Book", "BookChapter", "Collection", "ComputationalNotebook", "ConferencePaper", "ConferenceProceeding", "DataPaper", "Dataset", "Dissertation", "Event", "Image", "Instrument", "InteractiveResource", "Journal", "JournalArticle", "Model", "OutputManagementPlan", "PeerReview", "PhysicalObject", "Preprint", "Report", "Service", "Software", "Sound", "Standard", "StudyRegistration", "Text", "Workflow", "Other"]
+    }
+  }
+}

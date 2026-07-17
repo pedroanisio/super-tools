@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resource xmlns="http://datacite.org/schema/kernel-4" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://datacite.org/schema/kernel-4 http://schema.datacite.org/meta/kernel-4.5/metadata.xsd">
+  <identifier identifierType="DOI">10.5555/spec.2026.042</identifier>
+  <creators>
+    <creator>
+      <creatorName nameType="Personal">Rivera, Tomás</creatorName>
+      <givenName>Tomás</givenName>
+      <familyName>Rivera</familyName>
+    </creator>
+    <creator>
+      <creatorName nameType="Personal">Oyelaran, Bisi</creatorName>
+      <givenName>Bisi</givenName>
+      <familyName>Oyelaran</familyName>
+    </creator>
+  </creators>
+  <titles>
+    <title>Coverage-Measured Mechanical Transcription of Vendored Specifications</title>
+  </titles>
+  <publisher>:unav</publisher>
+  <publicationYear>2026</publicationYear>
+  <resourceType resourceTypeGeneral="Text">PDF document</resourceType>
+  <dates>
+    <date dateType="Created">2026-07-16</date>
+  </dates>
+  <alternateIdentifiers>
+    <alternateIdentifier alternateIdentifierType="arXiv">2607.09876</alternateIdentifier>
+    <alternateIdentifier alternateIdentifierType="ISBN">9780306406157</alternateIdentifier>
+  </alternateIdentifiers>
+  <formats>
+    <format>application/pdf</format>
+  </formats>
+  <descriptions>
+    <description descriptionType="Abstract">We present a provenance-first pipeline for vendoring canonical specifications.</description>
+  </descriptions>
+</resource>

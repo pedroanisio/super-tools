@@ -1,0 +1,75 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     pdf-extract — extract DataCite 4.5 metadata & doc-ray content bundles from a PDF
+# SYNOPSIS
+#     pdf-extract <file.pdf> [--xml | --ingest] [--slice-pages DIR]
+#                 [--word-spans] [--geometry] [--scan-pages N]
+#     pdf-extract batch <dir> [--out DIR] [--jobs N] [--timeout-secs S]
+#                 [--force] [--slice] [--word-spans] [--geometry] [--scan-pages N]
+# DESCRIPTION
+#     Extracts bibliographic evidence from a PDF and emits a formal DataCite
+#     Metadata Schema 4.5 instance (kernel XML that validates against the
+#     official XSD), plus a JSON extraction report with per-field provenance.
+#     Closed vocabularies are Rust enums (out-of-vocabulary values are
+#     unrepresentable); every populated value carries a provenance row
+#     {field, value, source, confidence} — nothing is invented. Evidence
+#     precedence: XMP > DocInfo > first-N-page text scan (DOI/arXiv/ISBN).
+#
+#     --ingest emits the full-content bundle for doc-ray's acquired->extracted
+#     stages (document core with byte/content/text SHA-256, full_text, per-page
+#     rows, embedded-image inventory), validating against
+#     schemas/docray-ingest.schema.json. Default output is JSON on stdout; --xml
+#     emits the kernel-4.5 XML instead. Diagnostics go to stderr.
+# OPTIONS
+#     --xml              emit the DataCite kernel-4.5 XML instance (not JSON)
+#     --ingest           emit the complete-content doc-ray bundle (JSON)
+#     --slice-pages DIR  also write one single-page PDF per page into DIR
+#                        (page-NNNN.pdf); implies --ingest
+#     --word-spans       add doc-ray word-granularity span rows; implies --ingest
+#     --geometry         pdfium backend: add layout_runs + word bboxes; implies
+#                        --ingest. Needs libpdfium.so (see ENVIRONMENT)
+#     --scan-pages N     scan the first N pages for identifiers (default 3)
+# SUBCOMMANDS
+#     batch <dir>        corpus-scale, one-process-per-document orchestration:
+#                        recursive discovery, N workers, per-job kill timeout,
+#                        gzip-streamed <out>/<relpath>.json.gz, append-only
+#                        manifest.ndjson, idempotent resume (--force to redo).
+#                        --out defaults to ./batch-out.
+# EXIT STATUS
+#     0  ok            1  extraction failure (or a batch job failed/timed out)
+#     2  bad usage
+# ENVIRONMENT
+#     PDFIUM_LIB_PATH   libpdfium.so location for --geometry (file or dir);
+#                       resolve order PDFIUM_LIB_PATH -> ./libpdfium.so ->
+#                       beside the exe -> system. pdfium is not bundled.
+#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
+# EXAMPLES
+#     pdf-extract paper.pdf                        # JSON report + provenance
+#     pdf-extract paper.pdf --xml                  # kernel-4.5 XML instance
+#     pdf-extract paper.pdf --ingest               # complete-content bundle
+#     pdf-extract paper.pdf --slice-pages out/     # bundle + one PDF per page
+#     pdf-extract batch corpus/ --out var/out/pdf-extract --jobs 8
+# KEYWORDS
+#     pdf datacite metadata bibliographic doi arxiv isbn xmp docinfo extraction
+#     provenance kernel-4.5 xml json docray ingest bundle page slice word-spans
+#     geometry layout-runs pdfium sha256 batch corpus rust
+# SEE ALSO
+#     st-man - spec-vendor - psd-spec-fetch - README.md
+# MANPAGE <<<
+#
+# Launcher: builds a release binary on first run, then execs it.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" pdf-extract ;; esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+# --geometry needs libpdfium.so; point at the vendored copy if the caller
+# hasn't set PDFIUM_LIB_PATH (see tools/pdf-extract/README + vendor/).
+VENDORED_PDFIUM="$ROOT/tools/pdf-extract/vendor/libpdfium.so"
+[ -f "$VENDORED_PDFIUM" ] && export PDFIUM_LIB_PATH="${PDFIUM_LIB_PATH:-$VENDORED_PDFIUM}"
+MANIFEST="$ROOT/tools/pdf-extract/Cargo.toml"
+BINPATH="$ROOT/tools/pdf-extract/target/release/pdf-extract"
+[ -x "$BINPATH" ] || cargo build --quiet --release --manifest-path "$MANIFEST"
+exec "$BINPATH" "$@"

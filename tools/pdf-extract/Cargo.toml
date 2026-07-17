@@ -1,0 +1,18 @@
+[package]
+name = "pdf-extract"
+version = "0.1.0"
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+flate2 = "1.1.9"
+lopdf = "0.44.0"
+pdfium-render = "0.9.3"
+quick-xml = "0.41.0"
+regex = "1.13.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+sha2 = "0.11.0"
+thiserror = "2.0.18"
+unicode-segmentation = "1.13.3"

@@ -1,0 +1,157 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://example.invalid/pdf-extract/docray-ingest.schema.json",
+  "title": "pdf-extract ingest bundle",
+  "description": "Complete-content extraction bundle for the doc-ray acquired->extracted stages. Field names mirror doc-ray tables; if/then clauses encode the same CHECK constraints as the DDL (document_pages_check, document_pages_check1, positive dimensions, sha256 shape, image source vocabulary).",
+  "type": "object",
+  "required": ["document", "datacite", "content", "pages", "images", "provenance", "extraction", "text_source"],
+  "additionalProperties": false,
+  "definitions": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "page": {
+      "type": "object",
+      "required": ["page_number", "page_width", "page_height", "has_text", "text_run_count", "text", "char_start", "char_end"],
+      "additionalProperties": false,
+      "properties": {
+        "page_number": { "type": "integer", "minimum": 1 },
+        "page_width": { "type": "number", "exclusiveMinimum": 0 },
+        "page_height": { "type": "number", "exclusiveMinimum": 0 },
+        "has_text": { "type": "boolean" },
+        "text_run_count": { "type": "integer", "minimum": 0 },
+        "text": { "type": "string" },
+        "char_start": { "type": "integer", "minimum": 0 },
+        "char_end": { "type": "integer", "minimum": 0 },
+        "bbox_available": { "type": "boolean" },
+        "slice_path": { "type": "string", "minLength": 1 },
+        "pdf_byte_size": { "type": "integer", "minimum": 1 },
+        "pdf_sha256": { "$ref": "#/definitions/sha256" }
+      },
+      "dependencies": {
+        "slice_path": ["pdf_sha256", "pdf_byte_size"]
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "has_text": { "const": false } } },
+          "then": { "properties": { "text_run_count": { "const": 0 } } }
+        },
+        {
+          "if": { "properties": { "has_text": { "const": true } } },
+          "then": { "properties": { "text_run_count": { "minimum": 1 } } }
+        }
+      ]
+    },
+    "image": {
+      "type": "object",
+      "required": ["page_number", "source", "xref", "name", "width_px", "height_px", "sha256", "byte_len", "detector", "detector_version"],
+      "additionalProperties": true,
+      "properties": {
+        "page_number": { "type": "integer", "minimum": 1 },
+        "source": { "enum": ["embedded-raster", "rendered-region", "full-page"] },
+        "xref": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string" },
+        "width_px": { "type": "integer", "minimum": 1 },
+        "height_px": { "type": "integer", "minimum": 1 },
+        "sha256": { "$ref": "#/definitions/sha256" },
+        "byte_len": { "type": "integer", "minimum": 0 },
+        "detector": { "type": "string" },
+        "detector_version": { "type": "string" }
+      }
+    }
+  },
+  "properties": {
+    "document": {
+      "type": "object",
+      "required": ["source_uri", "mime_type", "byte_size", "content_sha256", "page_count", "char_count", "scan_score", "text_sha256", "text_quality"],
+      "additionalProperties": false,
+      "properties": {
+        "source_uri": { "type": "string", "minLength": 1 },
+        "mime_type": { "const": "application/pdf" },
+        "byte_size": { "type": "integer", "minimum": 1 },
+        "content_sha256": { "$ref": "#/definitions/sha256" },
+        "page_count": { "type": "integer", "minimum": 0 },
+        "char_count": { "type": "integer", "minimum": 0 },
+        "scan_score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "text_sha256": { "$ref": "#/definitions/sha256" },
+        "text_quality": {
+          "type": "object",
+          "required": ["space_ratio", "mean_token_len", "plausible"],
+          "additionalProperties": false,
+          "properties": {
+            "space_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+            "mean_token_len": { "type": "number", "minimum": 0 },
+            "plausible": { "type": ["boolean", "null"] }
+          }
+        }
+      }
+    },
+    "datacite": { "$ref": "datacite-resource.schema.json" },
+    "text_source": { "enum": ["lopdf", "pdfium"] },
+    "layout_runs": {
+      "description": "doc-ray document_layout_runs rows. bbox is PDF user space (points, origin bottom-left). DDL CHECKs bbox_x1>=x0, bbox_y1>=y0, char_end>=char_start hold by construction and are test-enforced.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ordinal", "page_number", "page_width", "page_height", "char_start", "char_end", "bbox_x0", "bbox_y0", "bbox_x1", "bbox_y1", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "ordinal": { "type": "integer", "minimum": 1 },
+          "page_number": { "type": "integer", "minimum": 1 },
+          "page_width": { "type": "number", "exclusiveMinimum": 0 },
+          "page_height": { "type": "number", "exclusiveMinimum": 0 },
+          "char_start": { "type": "integer", "minimum": 0 },
+          "char_end": { "type": "integer", "minimum": 0 },
+          "bbox_x0": { "type": "number" },
+          "bbox_y0": { "type": "number" },
+          "bbox_x1": { "type": "number" },
+          "bbox_y1": { "type": "number" },
+          "text": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "content": {
+      "type": "object",
+      "required": ["full_text"],
+      "additionalProperties": false,
+      "properties": { "full_text": { "type": "string" } }
+    },
+    "pages": { "type": "array", "items": { "$ref": "#/definitions/page" } },
+    "word_spans": {
+      "description": "doc-ray `spans` rows at word granularity (UAX#29). char offsets are char indices into content.full_text; the DDL CHECK char_end>=char_start holds by construction (draft-07 cannot express cross-property comparison) and is enforced by the crate's tests.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "char_start", "char_end", "page_number"],
+        "additionalProperties": false,
+        "properties": {
+          "text": { "type": "string", "minLength": 1 },
+          "char_start": { "type": "integer", "minimum": 0 },
+          "char_end": { "type": "integer", "minimum": 1 },
+          "page_number": { "type": "integer", "minimum": 1 },
+          "bbox_x0": { "type": "number" },
+          "bbox_y0": { "type": "number" },
+          "bbox_x1": { "type": "number" },
+          "bbox_y1": { "type": "number" }
+        },
+        "dependencies": {
+          "bbox_x0": ["bbox_y0", "bbox_x1", "bbox_y1"]
+        }
+      }
+    },
+    "images": { "type": "array", "items": { "$ref": "#/definitions/image" } },
+    "provenance": { "type": "array", "items": { "$ref": "provenance-row.schema.json" } },
+    "extraction": {
+      "type": "object",
+      "required": ["stages", "detector", "detector_version"],
+      "additionalProperties": false,
+      "properties": {
+        "stages": {
+          "type": "array",
+          "items": { "enum": ["acquired", "stored", "extracted", "decomposed", "segmented", "embedded", "indexed", "redacted", "translated", "superseded", "annotated", "vision_captioned"] },
+          "minItems": 1
+        },
+        "detector": { "type": "string" },
+        "detector_version": { "type": "string" }
+      }
+    }
+  }
+}
