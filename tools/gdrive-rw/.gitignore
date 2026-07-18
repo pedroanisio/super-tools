@@ -1,0 +1,5 @@
+/target
+# Cargo.lock kept: pins transitive crates for old-toolchain (1.75) builds
+.agent-tasks/
+*.json.key
+sa.json

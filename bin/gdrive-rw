@@ -1,0 +1,70 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     gdrive-rw — read and write Google Drive files (Drive API v3) from the CLI
+# SYNOPSIS
+#     gdrive-rw list [-q EXPR] [--all] [--page-size N] [--order-by S]
+#     gdrive-rw meta <file-id>
+#     gdrive-rw download <file-id> [-o PATH]
+#     gdrive-rw export <file-id> --mime MIME [-o PATH]
+#     gdrive-rw upload <local-path> [--name N] [--parent ID] [--mime M]
+#     gdrive-rw update <file-id> <local-path> [--mime M]
+#     gdrive-rw mkdir <name> [--parent ID]
+#     gdrive-rw mv <file-id> [--to NEW_PARENT] [--from OLD_PARENT]
+#     gdrive-rw patch <file-id> [--name N] [--description D] [--mime M] [--trashed BOOL]
+#     gdrive-rw rm <file-id>
+# DESCRIPTION
+#     A small, auditable CLI over the gdrive-rw Rust client for Google Drive
+#     (Drive API v3). Reads: list/search, metadata, download, export a
+#     Google-native doc to a concrete MIME type. Writes: create folders,
+#     upload (multipart <=5MB, resumable above), replace content, patch
+#     metadata, move between folders, delete. TLS via rustls; #![forbid(unsafe)].
+#
+#     Data — JSON metadata, downloaded/exported bytes, or created/deleted ids —
+#     goes to stdout; diagnostics to stderr. So `gdrive-rw meta ID | jq` and
+#     `gdrive-rw download ID > file` both work.
+# COMMANDS
+#     list       list/search files; -q is a Drive query, --all paginates fully
+#     meta       print a file's metadata as JSON
+#     download   fetch binary content (to -o PATH, else raw bytes to stdout)
+#     export     export a Google Doc/Sheet/Slides to --mime (e.g. application/pdf)
+#     upload     create a file from a local path (--name defaults to basename)
+#     update     replace an existing file's content
+#     mkdir      create a folder (application/vnd.google-apps.folder)
+#     mv         re-parent via addParents/removeParents (--to / --from)
+#     patch      update name/description/mime/trashed metadata
+#     rm         permanently delete (bypasses the trash)
+# EXIT STATUS
+#     0  ok            1  runtime / API error            2  bad usage
+# ENVIRONMENT
+#     Credentials (first match wins):
+#       GDRIVE_SA_KEY     path to a service-account JSON key (recommended)
+#       GDRIVE_SUBJECT    user email to impersonate (domain-wide delegation)
+#       GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET / GDRIVE_REFRESH_TOKEN  (OAuth user)
+#       GDRIVE_TOKEN      a fixed access token (no refresh)
+#     A service account sees only its own Drive plus what is shared with its
+#     client_email — share a folder with it, or use GDRIVE_SUBJECT delegation.
+#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
+# EXAMPLES
+#     GDRIVE_SA_KEY=sa.json gdrive-rw list -q "trashed = false" --page-size 20
+#     gdrive-rw meta 1AbC... | jq .name
+#     gdrive-rw export 1DocId --mime application/pdf -o paper.pdf
+#     gdrive-rw upload report.csv --parent FOLDER_ID --mime text/csv
+# KEYWORDS
+#     google drive gdrive upload download export list search oauth2 service-account
+#     jwt rfc7523 rustls reqwest resumable multipart api-v3 files folders rust cloud
+# SEE ALSO
+#     st-man - pdf-extract - README.md
+# MANPAGE <<<
+#
+# Launcher: builds a release binary on first run, then execs it.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" gdrive-rw ;; esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+MANIFEST="$ROOT/tools/gdrive-rw/Cargo.toml"
+BINPATH="$ROOT/tools/gdrive-rw/target/release/gdrive-rw"
+[ -x "$BINPATH" ] || cargo build --quiet --release --manifest-path "$MANIFEST"
+exec "$BINPATH" "$@"
