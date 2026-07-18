@@ -31,8 +31,8 @@ page_count, char_count), `content.full_text`, per-page rows mirroring
 `document_pages` (page_number, width/height from MediaBox, has_text,
 text_run_count, text + char offsets), and `document_image`-shaped embedded
 raster inventory (xref, dims, sha256, filter). The bundle validates against
-`schemas/docray-ingest.schema.json` (draft-07), which encodes the same CHECK
-constraints as the doc-ray DDL. Segmentation/NLP stay downstream by design.
+`docs/shared/schemas/docray-ingest.schema.json` (draft-07), which encodes the
+same CHECK constraints as the doc-ray DDL. Segmentation/NLP stay downstream by design.
 
 ## Page slicing (`--slice-pages DIR`)
 Writes one single-page PDF per page (`page-NNNN.pdf`) via transitive-closure
@@ -102,15 +102,15 @@ Library: `pdf_extract::extract_datacite(path, scan_pages) -> ExtractionReport`.
 
 ## Output schemas
 
-Every JSON pdf-extract emits is a formal JSON Schema (draft-07) under
-[`schemas/`](schemas/):
+Every JSON pdf-extract emits is a formal JSON Schema (draft-07), published as a
+shared contract under [`docs/shared/schemas/`](../../docs/shared/schemas/):
 
 | output | schema | shape |
 |--------|--------|-------|
-| default (`pdf-extract file.pdf`) | [`extract-report.schema.json`](schemas/extract-report.schema.json) | `{ resource, provenance }` |
-| `--ingest` (+ `--word-spans` / `--geometry` / `--slice-pages`) | [`docray-ingest.schema.json`](schemas/docray-ingest.schema.json) | full content bundle; embeds the same `resource` as `datacite` |
-| shared | [`datacite-resource.schema.json`](schemas/datacite-resource.schema.json) | DataCite 4.5 kernel subset (closed vocabularies as enums) |
-| shared | [`provenance-row.schema.json`](schemas/provenance-row.schema.json) | one `{field, value, source, confidence}` row |
+| default (`pdf-extract file.pdf`) | [`extract-report.schema.json`](../../docs/shared/schemas/extract-report.schema.json) | `{ resource, provenance }` |
+| `--ingest` (+ `--word-spans` / `--geometry` / `--slice-pages`) | [`docray-ingest.schema.json`](../../docs/shared/schemas/docray-ingest.schema.json) | full content bundle; embeds the same `resource` as `datacite` |
+| shared | [`datacite-resource.schema.json`](../../docs/shared/schemas/datacite-resource.schema.json) | DataCite 4.5 kernel subset (closed vocabularies as enums) |
+| shared | [`provenance-row.schema.json`](../../docs/shared/schemas/provenance-row.schema.json) | one `{field, value, source, confidence}` row |
 
 `--xml` emits the `resource` as kernel-4.5 XML validating against the official
 DataCite XSD (`vendor/specs/datacite/metadata.xsd`) instead of JSON.
