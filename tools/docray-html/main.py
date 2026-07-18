@@ -66,6 +66,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import contract as contract_mod
 import render as render_mod
@@ -80,7 +81,7 @@ def log(level: str, msg: str) -> None:
         sys.stderr.write(f"docray-html: {level}: {msg}\n")
 
 
-def die(msg: str, code: int = 2) -> "NoReturn":  # type: ignore[name-defined]
+def die(msg: str, code: int = 2) -> NoReturn:
     log("error", msg)
     raise SystemExit(code)
 
