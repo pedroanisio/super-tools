@@ -1,0 +1,56 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     pdf-ocr — OCR scanned PDF pages into text + boxes (tesseract or oar-ocr)
+# SYNOPSIS
+#     pdf-ocr <file.pdf> [--engine tesseract|oar-ocr] [--device cpu|cuda]
+#             [--dpi N] [--pages A-B] [--lang L] [--min-confidence P]
+# DESCRIPTION
+#     The scanned-page counterpart to pdf-extract: renders each page (pdftoppm),
+#     OCRs it, and emits a JSON bundle of per-page text and line boxes (PDF
+#     points, origin bottom-left — the same space as pdf-extract's layout_runs).
+#     Route a document here when pdf-extract's scan_score is high (no text layer).
+#     Data goes to stdout; diagnostics to stderr.
+# OPTIONS
+#     --engine E          tesseract (default) — fast, CPU, plain text;
+#                         oar-ocr — PP-OCRv5 (ONNX), native detection boxes, GPU-capable
+#     --device D          cpu (default) | cuda | cuda:N   (oar-ocr only)
+#     --dpi N             render resolution (default 200)
+#     --pages A-B         page range: 5-9, 5-, -9, or a single page (default all)
+#     --lang L            tesseract language (default eng)
+#     --min-confidence P  drop regions below P% confidence (default 50)
+# ENGINES
+#     tesseract  ~0.6 s/page CPU; best plain-text throughput. Needs the
+#                `tesseract` CLI + a language pack (eng bundled).
+#     oar-ocr    PP-OCRv5 via ONNX Runtime; ~1.6 s/page on a small GPU, ~5 s CPU.
+#                Emits detection boxes natively. Models auto-download to ~/.oar.
+#                --device cuda needs a CUDA/cuDNN runtime (e.g. a CUDA container);
+#                on a bare host it falls back to CPU.
+# EXIT STATUS
+#     0  ok        1  runtime error (render/OCR failed)        2  bad usage
+# ENVIRONMENT
+#     Requires `pdftoppm` (poppler-utils) for rendering, and `tesseract` for the
+#     tesseract engine. ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher;
+#     rendered PNGs are scratch under var/tmp/pdf-ocr/<run-id>/.
+# EXAMPLES
+#     pdf-ocr scan.pdf                               # tesseract, all pages -> JSON
+#     pdf-ocr scan.pdf --pages 1-5 --dpi 300         # first 5 pages at 300 dpi
+#     pdf-ocr scan.pdf --engine oar-ocr --device cuda  # PP-OCRv5 on GPU (in a CUDA env)
+# KEYWORDS
+#     ocr scanned pdf tesseract oar-ocr paddleocr pp-ocrv5 onnx cuda gpu text
+#     recognition boxes layout pipeline scan_score pdf-extract docray rust
+# SEE ALSO
+#     st-man - pdf-extract - README.md
+# MANPAGE <<<
+#
+# Launcher: builds a release binary on first run, then execs it.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" pdf-ocr ;; esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+MANIFEST="$ROOT/tools/pdf-ocr/Cargo.toml"
+BINPATH="$ROOT/tools/pdf-ocr/target/release/pdf-ocr"
+[ -x "$BINPATH" ] || cargo build --quiet --release --manifest-path "$MANIFEST"
+exec "$BINPATH" "$@"
