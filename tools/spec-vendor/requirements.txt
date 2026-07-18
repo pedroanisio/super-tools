@@ -1,0 +1,3 @@
+# spec-vendor has no third-party dependencies — it uses only the Python
+# standard library (urllib, hashlib, json, dataclasses). This file exists so
+# the tool's dependency posture is explicit and greppable.

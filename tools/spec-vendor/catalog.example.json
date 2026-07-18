@@ -1,0 +1,280 @@
+{
+  "adapters": [
+    {
+      "key": "xsd",
+      "name": "xsd",
+      "spec_version": "1.0",
+      "files": [
+        {
+          "url": "https://www.w3.org/TR/2004/REC-xmlschema-1-20041028/",
+          "filename": "xmlschema-1-structures.html",
+          "description": "W3C XML Schema Part 1: Structures (Second Edition, 2004)"
+        },
+        {
+          "url": "https://www.w3.org/TR/2004/REC-xmlschema-2-20041028/",
+          "filename": "xmlschema-2-datatypes.html",
+          "description": "W3C XML Schema Part 2: Datatypes (Second Edition, 2004)"
+        }
+      ]
+    },
+    {
+      "key": "xsd-1-1",
+      "name": "xsd-1-1",
+      "spec_version": "1.1",
+      "files": [
+        {
+          "url": "https://www.w3.org/TR/2012/REC-xmlschema11-1-20120405/",
+          "filename": "xmlschema11-1-structures.html",
+          "description": "W3C XML Schema 1.1 Part 1: Structures (REC, 2012-04-05)"
+        },
+        {
+          "url": "https://www.w3.org/TR/2012/REC-xmlschema11-2-20120405/",
+          "filename": "xmlschema11-2-datatypes.html",
+          "description": "W3C XML Schema 1.1 Part 2: Datatypes (REC, 2012-04-05)"
+        }
+      ]
+    },
+    {
+      "key": "json-schema",
+      "name": "JSON Schema",
+      "spec_version": "draft-07",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/json-schema-org/json-schema-spec/draft-07/schema.json",
+          "filename": "meta-schema.json",
+          "description": "JSON Schema draft-07 meta-schema (the schema that schemas validate against)"
+        }
+      ]
+    },
+    {
+      "key": "avro",
+      "name": "Apache Avro",
+      "spec_version": "1.11",
+      "files": [
+        {
+          "url": "https://avro.apache.org/docs/1.11.1/specification/",
+          "filename": "specification.html",
+          "description": "Apache Avro 1.11.1 Specification (published HTML)",
+          "markers": ["Apache Avro", "Schema Declaration"],
+          "derive": "markdown"
+        }
+      ]
+    },
+    {
+      "key": "protobuf",
+      "name": "Protocol Buffers",
+      "spec_version": "proto3",
+      "files": [
+        {
+          "url": "https://protobuf.dev/programming-guides/proto3/",
+          "filename": "proto3.html",
+          "description": "protobuf.dev Programming Guide: proto3 (the closest thing to a spec; there is no formal RFC-style proto3 spec)"
+        }
+      ]
+    },
+    {
+      "key": "graphql",
+      "name": "GraphQL",
+      "spec_version": "October 2021",
+      "base_url": "https://raw.githubusercontent.com/graphql/graphql-spec/October2021/spec/",
+      "files": [
+        { "path": "GraphQL.md", "description": "GraphQL Specification index, October 2021 edition" },
+        { "path": "Section%201%20--%20Overview.md", "description": "Section 1 — Overview" },
+        { "path": "Section%202%20--%20Language.md", "description": "Section 2 — Language" },
+        { "path": "Section%203%20--%20Type%20System.md", "description": "Section 3 — Type System" },
+        { "path": "Section%204%20--%20Introspection.md", "description": "Section 4 — Introspection" },
+        { "path": "Section%205%20--%20Validation.md", "description": "Section 5 — Validation" },
+        { "path": "Section%206%20--%20Execution.md", "description": "Section 6 — Execution" },
+        { "path": "Section%207%20--%20Response.md", "description": "Section 7 — Response" },
+        { "path": "Appendix%20A%20--%20Notation%20Conventions.md", "description": "Appendix A — Notation Conventions" },
+        { "path": "Appendix%20B%20--%20Grammar%20Summary.md", "description": "Appendix B — Grammar Summary" }
+      ]
+    },
+    {
+      "key": "shacl",
+      "name": "SHACL",
+      "spec_version": "2017 Recommendation",
+      "files": [
+        {
+          "url": "https://www.w3.org/TR/2017/REC-shacl-20170720/",
+          "filename": "shacl.html",
+          "description": "W3C Shapes Constraint Language (SHACL) Recommendation, 20 July 2017",
+          "markers": ["Shapes Constraint Language", "sh:NodeShape"],
+          "derive": "markdown"
+        }
+      ]
+    },
+    {
+      "key": "linkml",
+      "name": "LinkML",
+      "spec_version": "1.11",
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/linkml/linkml-model/v1.11.0/linkml_model/model/schema/meta.yaml",
+          "filename": "meta.yaml",
+          "description": "LinkML metamodel, self-describing (meta.yaml from linkml/linkml-model v1.11.0)"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/models.html",
+          "filename": "schemas-models.html",
+          "description": "LinkML schema models — classes, slots, types overview"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/slots.html",
+          "filename": "schemas-slots.html",
+          "description": "LinkML slots — attributes, multivalued, required"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/inheritance.html",
+          "filename": "schemas-inheritance.html",
+          "description": "LinkML inheritance — is_a, mixins, abstract"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/constraints.html",
+          "filename": "schemas-constraints.html",
+          "description": "LinkML constraints and rules"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/enums.html",
+          "filename": "schemas-enums.html",
+          "description": "LinkML semantic enumerations"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/imports.html",
+          "filename": "schemas-imports.html",
+          "description": "LinkML imports and schema composition"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/uris-and-mappings.html",
+          "filename": "schemas-uris-and-mappings.html",
+          "description": "LinkML URIs and external mappings"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/inlining.html",
+          "filename": "schemas-inlining.html",
+          "description": "LinkML inlining vs. referencing"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/arrays.html",
+          "filename": "schemas-arrays.html",
+          "description": "LinkML multidimensional arrays"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/type-designators.html",
+          "filename": "schemas-type-designators.html",
+          "description": "LinkML type designators (class hierarchy discriminators)"
+        },
+        {
+          "url": "https://linkml.io/linkml/schemas/subsets.html",
+          "filename": "schemas-subsets.html",
+          "description": "LinkML subsets (tagged groupings of schema elements)"
+        }
+      ]
+    },
+    {
+      "key": "epub",
+      "name": "EPUB",
+      "spec_version": "3.3",
+      "files": [
+        {
+          "url": "https://www.w3.org/TR/2023/REC-epub-33-20230525/",
+          "filename": "epub-33.html",
+          "description": "W3C EPUB 3.3 Recommendation, 25 May 2023 (the core packaging and content spec)",
+          "fallback_urls": ["https://web.archive.org/web/2id_/https://www.w3.org/TR/2023/REC-epub-33-20230525/"],
+          "markers": ["EPUB 3.3", "package document"],
+          "derive": "markdown"
+        },
+        {
+          "url": "https://www.w3.org/TR/2023/REC-epub-rs-33-20230525/",
+          "filename": "epub-rs-33.html",
+          "description": "W3C EPUB Reading Systems 3.3 Recommendation, 25 May 2023 (reading-system conformance)",
+          "markers": ["EPUB Reading Systems"],
+          "derive": "markdown"
+        },
+        {
+          "url": "https://www.w3.org/TR/2023/REC-epub-a11y-11-20230525/",
+          "filename": "epub-a11y-11.html",
+          "description": "W3C EPUB Accessibility 1.1 Recommendation, 25 May 2023 (accessibility requirements)",
+          "markers": ["EPUB Accessibility"],
+          "derive": "markdown"
+        }
+      ]
+    },
+    {
+      "key": "pdf",
+      "name": "PDF",
+      "spec_version": "1.7 (ISO 32000-1:2008)",
+      "files": [
+        {
+          "url": "https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf",
+          "filename": "PDF32000_2008.pdf",
+          "description": "Adobe's free publication of ISO 32000-1:2008 (PDF 1.7), the base PDF specification. ISO 32000-2 (PDF 2.0) is paywalled; this is the authoritative freely-available reference. A binary PDF, so no derived layer; the %PDF-1 marker guards against a non-PDF error page.",
+          "markers": ["%PDF-1"]
+        }
+      ]
+    },
+    {
+      "key": "jats",
+      "name": "NISO JATS (Journal Article Tag Suite) — Article Authoring",
+      "spec_version": "1.4 (ANSI/NISO Z39.96-2024)",
+      "base_url": "https://jats.nlm.nih.gov/articleauthoring/",
+      "files": [
+        {
+          "path": "1.4/",
+          "filename": "articleauthoring-1.4-overview.html",
+          "description": "JATS Article Authoring Tag Set v1.4 — version overview page (ANSI/NISO Z39.96-2024)",
+          "markers": ["Article Authoring Tag Set"]
+        },
+        {
+          "path": "tag-library/1.4/",
+          "filename": "articleauthoring-1.4-tag-library.html",
+          "description": "JATS Article Authoring Tag Library v1.4 — the full element/attribute reference",
+          "markers": ["Article Authoring", "Tag Library"],
+          "derive": "markdown"
+        }
+      ]
+    },
+    {
+      "key": "bits",
+      "name": "BITS (Book Interchange Tag Suite)",
+      "spec_version": "2.2",
+      "base_url": "https://jats.nlm.nih.gov/extensions/bits/",
+      "files": [
+        {
+          "path": "2.2/",
+          "filename": "bits-2.2-overview.html",
+          "description": "BITS Book Interchange Tag Set v2.2 — version overview page (a JATS extension for books)",
+          "markers": ["Book Interchange Tag Set"]
+        },
+        {
+          "path": "tag-library/2.2/",
+          "filename": "bits-2.2-tag-library.html",
+          "description": "BITS Book Interchange Tag Suite v2.2 Tag Library — the full element/attribute reference",
+          "markers": ["Book Interchange Tag Suite", "Tag Library"],
+          "derive": "markdown"
+        }
+      ]
+    },
+    {
+      "key": "typescript",
+      "name": "TypeScript",
+      "spec_version": "5.7",
+      "no_spec_reason": "TypeScript has no formal language specification. The original spec at github.com/microsoft/TypeScript/blob/master/doc/spec-ARCHIVED.md was archived in 2014 and has not tracked the language since.",
+      "no_spec_closest_reference": "Closest authoritative reference: the TypeScript Handbook (https://www.typescriptlang.org/docs/handbook/) and release notes for v5.7. Behavior is ultimately defined by the compiler."
+    },
+    {
+      "key": "zod",
+      "name": "Zod",
+      "spec_version": "3.x",
+      "no_spec_reason": "Zod is a TypeScript library, not a standardized format. There is no spec separate from the library's source and README.",
+      "no_spec_closest_reference": "Closest authoritative reference: the colinhacks/zod repository and its README (https://github.com/colinhacks/zod). Pinning a minor version (e.g. 3.23.x) recommended for any concrete claim."
+    },
+    {
+      "key": "effect-schema",
+      "name": "Effect Schema",
+      "spec_version": "0.x",
+      "no_spec_reason": "Effect Schema is a TypeScript library, not a standardized format. There is no spec separate from the library's source.",
+      "no_spec_closest_reference": "Closest authoritative reference: the Effect-TS/effect repository and its docs (https://effect.website/docs/schema/introduction/). Pinning a minor version recommended for any concrete claim."
+    }
+  ]
+}
