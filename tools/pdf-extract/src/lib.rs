@@ -48,7 +48,7 @@ pub fn extract_datacite(
 }
 
 /// The complete-content bundle: doc-ray `acquired -> extracted` stages.
-/// Validates against `schemas/docray-ingest.schema.json` (draft-07).
+/// Validates against `docs/shared/schemas/docray-ingest.schema.json` (draft-07).
 #[derive(Debug, Serialize)]
 pub struct IngestBundle {
     pub document: content::DocumentCore,
@@ -149,6 +149,10 @@ pub fn extract_ingest_opts(
                     bbox_x1: r.bbox[2],
                     bbox_y1: r.bbox[3],
                     text: r.text.clone(),
+                    bold: r.bold,
+                    italic: r.italic,
+                    font_size: r.font_size,
+                    font: r.font.clone(),
                 });
             }
             page_char_boxes.insert(g.page_number, g.char_boxes);

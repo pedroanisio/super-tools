@@ -148,6 +148,10 @@ pub struct LayoutRun {
     pub bbox_x1: f64,
     pub bbox_y1: f64,
     pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub font_size: f64,
+    pub font: String,
 }
 
 /// UAX#29 word segmentation of one page's text; `base` is the page's

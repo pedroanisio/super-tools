@@ -23,6 +23,60 @@ pub struct RawRun {
     pub char_end: u64,
     pub bbox: BBox,
     pub text: String,
+    /// Font attributes, constant within a run (runs break on style change).
+    pub bold: bool,
+    pub italic: bool,
+    pub font_size: f64,
+    pub font: String,
+}
+
+/// Per-character font attributes captured from pdfium; a run is a maximal
+/// baseline span sharing bold/italic/size, so run-in bold terms and italic
+/// emphasis survive as their own runs instead of dissolving into the line.
+#[derive(Clone, Debug, PartialEq)]
+struct Style {
+    bold: bool,
+    italic: bool,
+    size: f64,
+    font: String,
+}
+
+fn weight_num(w: PdfFontWeight) -> u32 {
+    use PdfFontWeight::*;
+    match w {
+        Weight100 => 100,
+        Weight200 => 200,
+        Weight300 => 300,
+        Weight400Normal => 400,
+        Weight500 => 500,
+        Weight600 => 600,
+        Weight700Bold => 700,
+        Weight800 => 800,
+        Weight900 => 900,
+        Custom(n) => n,
+    }
+}
+
+fn char_style(ch: &PdfPageTextChar) -> Style {
+    let font = ch.font_name();
+    let nl = font.to_ascii_lowercase();
+    let heavy = ch
+        .font_weight()
+        .map(|w| weight_num(w) >= 600)
+        .unwrap_or(false);
+    let bold = heavy
+        || ch.font_is_bold_reenforced()
+        || nl.contains("bold")
+        || nl.contains("black")
+        || nl.contains("heavy")
+        || nl.contains("semibold");
+    let italic = ch.font_is_italic() || nl.contains("italic") || nl.contains("oblique");
+    Style {
+        bold,
+        italic,
+        size: ch.scaled_font_size().value as f64,
+        font,
+    }
 }
 
 #[derive(Debug)]
@@ -103,64 +157,83 @@ fn union(a: BBox, b: BBox) -> BBox {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
-/// Group a page's char stream into baseline runs: break on newlines and on
-/// vertical baseline shifts greater than 40% of the char height.
-fn group_runs(text: &str, boxes: &[Option<BBox>]) -> Vec<RawRun> {
+/// One accumulating run: its start index, union bbox, and captured style.
+struct Cur {
+    start: usize,
+    bbox: BBox,
+    style: Style,
+}
+
+fn push_run(runs: &mut Vec<RawRun>, cur: Option<Cur>, end: usize, chars: &[char]) {
+    if let Some(c) = cur {
+        let run_text: String = chars[c.start..end].iter().collect();
+        if !run_text.trim().is_empty() {
+            runs.push(RawRun {
+                char_start: c.start as u64,
+                char_end: end as u64,
+                bbox: c.bbox,
+                text: run_text,
+                bold: c.style.bold,
+                italic: c.style.italic,
+                font_size: c.style.size,
+                font: c.style.font,
+            });
+        }
+    }
+}
+
+/// Group a page's char stream into style runs: break on newlines, on vertical
+/// baseline shifts greater than 40% of the char height, and on a font-style
+/// change (bold/italic toggle or a size jump) so styled spans stay intact.
+fn group_runs(text: &str, boxes: &[Option<BBox>], styles: &[Style]) -> Vec<RawRun> {
     let chars: Vec<char> = text.chars().collect();
     let mut runs = Vec::new();
-    let mut start: Option<usize> = None;
-    let mut bbox: Option<BBox> = None;
+    let mut cur: Option<Cur> = None;
     let mut last_bottom: Option<f64> = None;
-
-    let mut flush = |start: &mut Option<usize>,
-                     bbox: &mut Option<BBox>,
-                     end: usize,
-                     chars: &[char],
-                     runs: &mut Vec<RawRun>| {
-        if let (Some(s), Some(b)) = (start.take(), bbox.take()) {
-            let run_text: String = chars[s..end].iter().collect();
-            if !run_text.trim().is_empty() {
-                runs.push(RawRun {
-                    char_start: s as u64,
-                    char_end: end as u64,
-                    bbox: b,
-                    text: run_text,
-                });
-            }
-        }
-        *start = None;
-        *bbox = None;
-    };
 
     for (i, &c) in chars.iter().enumerate() {
         if c == '\n' || c == '\r' {
-            flush(&mut start, &mut bbox, i, &chars, &mut runs);
+            push_run(&mut runs, cur.take(), i, &chars);
             last_bottom = None;
             continue;
         }
         let b = boxes[i];
-        if let Some(b) = b {
-            let height = (b[3] - b[1]).abs().max(1.0);
-            if let Some(lb) = last_bottom {
-                if (b[1] - lb).abs() > 0.4 * height {
-                    flush(&mut start, &mut bbox, i, &chars, &mut runs);
-                }
+        let st = &styles[i];
+
+        let mut brk = false;
+        if let Some(ref cc) = cur {
+            // Style break only on visible chars, so spaces don't split a run.
+            if !c.is_whitespace()
+                && (cc.style.bold != st.bold
+                    || cc.style.italic != st.italic
+                    || (cc.style.size - st.size).abs() > 1.5)
+            {
+                brk = true;
             }
-            last_bottom = Some(b[1]);
-            if start.is_none() {
-                start = Some(i);
+        }
+        if let (Some(bx), Some(lb)) = (b, last_bottom) {
+            let height = (bx[3] - bx[1]).abs().max(1.0);
+            if (bx[1] - lb).abs() > 0.4 * height {
+                brk = true;
             }
-            bbox = Some(match bbox {
-                Some(cur) => union(cur, b),
-                None => b,
-            });
-        } else if start.is_none() {
+        }
+        if brk {
+            push_run(&mut runs, cur.take(), i, &chars);
+        }
+
+        if let Some(bx) = b {
+            last_bottom = Some(bx[1]);
+            match &mut cur {
+                Some(cc) => cc.bbox = union(cc.bbox, bx),
+                None => cur = Some(Cur { start: i, bbox: bx, style: st.clone() }),
+            }
+        } else if cur.is_none() {
             // boundless char (often spaces) before any box: skip as run lead
             continue;
         }
-        // boundless char inside a run: stays in the text slice, no bbox change
+        // boundless char inside a run stays in the text slice, no bbox change
     }
-    flush(&mut start, &mut bbox, chars.len(), &chars, &mut runs);
+    push_run(&mut runs, cur.take(), chars.len(), &chars);
     runs
 }
 
@@ -179,11 +252,13 @@ pub fn extract(pdfium: &Pdfium, bytes: &[u8]) -> Result<Vec<PageGeom>, String> {
             .map_err(|e| format!("pdfium text page {page_number}: {e}"))?;
         let mut text = String::new();
         let mut boxes: Vec<Option<BBox>> = Vec::new();
+        let mut styles: Vec<Style> = Vec::new();
         for ch in tp.chars().iter() {
             text.push(ch.unicode_char().unwrap_or('\u{FFFD}'));
             boxes.push(ch.loose_bounds().ok().map(|r| rect_to_bbox(&r)));
+            styles.push(char_style(&ch));
         }
-        let runs = group_runs(&text, &boxes);
+        let runs = group_runs(&text, &boxes, &styles);
         out.push(PageGeom {
             page_number,
             page_width,
