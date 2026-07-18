@@ -1,0 +1,15 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://example.invalid/pdf-extract/provenance-row.schema.json",
+  "title": "pdf-extract provenance row",
+  "description": "One per-field provenance row (src/provenance.rs): where a value came from and how much to trust it. Shape mirrors doc-ray's document_metadata_suggestion so a row feeds that table directly. `field` is a DataCite property path (e.g. 'identifier', 'titles[0]', 'alternateIdentifiers[arXiv]', 'creators[1]').",
+  "type": "object",
+  "required": ["field", "value", "source", "confidence"],
+  "additionalProperties": false,
+  "properties": {
+    "field": { "type": "string", "minLength": 1 },
+    "value": { "type": "string" },
+    "source": { "enum": ["docinfo", "xmp", "text-scan", "catalog", "unknown"] },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+  }
+}
