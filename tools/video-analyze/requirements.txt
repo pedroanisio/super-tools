@@ -1,0 +1,6 @@
+numpy
+pillow
+faster-whisper
+anthropic>=1.0
+markdown
+weasyprint
