@@ -67,7 +67,11 @@ The key is sent only in the `xi-api-key` header. It is never written to a record
 
 ## Guards
 
-Characters are a monthly budget: 280,161 a month on the Creator plan, checked 2026-10-06. The kit guards that budget in four ways.
+Characters are a monthly budget: 280,161 a month on the Creator plan, checked 2026-10-06.
+
+The account debits fewer units than the text has characters. On 2026-10-06, `history` showed about 19 units for a 160-character `eleven_v4` scene, roughly 0.12 per character, measured over the F-35 run. The reason was not found in the docs. The guard below compares the text length with the units left, so it is conservative. The records' `characters` field is text length, not billed units.
+
+The kit guards that budget in four ways.
 
 - **Before each call:**
   - it reads `/v1/user/subscription`;

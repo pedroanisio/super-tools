@@ -188,6 +188,12 @@ class Kit(unittest.TestCase):
         al = jload(os.path.join(self.dir, "s.alignment.json"))
         self.assertEqual(al["alignment"]["characters"], list("Oi."))
 
+    def test_timestamps_into_a_missing_directory(self):
+        out = os.path.join(self.dir, "new", "deeper", "s.mp3")
+        xk.tts(self.c, "pre1", "Oi.", out, timestamps=True, log=lambda *_: None)
+        self.assertEqual(rb(out), b"ID3fake-ts:Oi.")
+        self.assertTrue(os.path.isfile(os.path.join(self.dir, "new", "deeper", "s.alignment.json")))
+
     def test_scenes_carry_neighbour_text_and_previous_request_ids(self):
         sc = os.path.join(self.dir, "scenes.json")
         jdump([{"id": "a", "text": "Um."}, {"id": "b", "text": "Dois."}, {"id": "c", "text": "Três."}], sc)

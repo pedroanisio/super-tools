@@ -253,6 +253,7 @@ def tts(c, voice, text, out, model=DEFAULT_MODEL, fmt=DEFAULT_FORMAT, language=N
         headers = {k.lower(): v for k, v in headers.items()}
         j = json.loads(raw)
         data = base64.b64decode(j["audio_base64"])
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
         with open(os.path.splitext(out)[0] + ".alignment.json", "w") as f:
             json.dump({"alignment": j.get("alignment"), "normalized_alignment": j.get("normalized_alignment")}, f, ensure_ascii=False)
     else:
