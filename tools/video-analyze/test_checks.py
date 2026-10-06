@@ -35,7 +35,7 @@ except ImportError:
 
 sys.path.insert(0, str(HERE))
 
-from va import motion, timing  # noqa: E402
+from va import grid, motion, timing  # noqa: E402
 
 OK: list[tuple[str, bool]] = []
 
@@ -253,6 +253,51 @@ finally:
     motion.available = _real
 check("motion: without opencv the check is skipped with the stated reason and does not touch the file",
       r == {"skipped": "opencv-python-headless not installed"})
+
+# ══ 3. Pixel-grid alignment ratio ════════════════════════════════════
+def blocky(p: int, h: int = 144, w: int = 192, seed: int = 3) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    small = rng.integers(0, 256, (h // p, w // p), dtype=np.uint8)
+    return np.kron(small, np.ones((p, p), dtype=np.uint8))
+
+
+art = blocky(4)
+g = grid.gradient_ratio(art, 4)
+check("grid: random 4 px blocks give a very high ratio at P=4", g["ratio"] > 20 and g["ratio_h"] > 20 and g["ratio_v"] > 20)
+check("grid: the same art read at P=3 is not grid-aligned (ratio near 1 or below)", grid.gradient_ratio(art, 3)["ratio"] < 1.6)
+shifted = np.roll(art, 1, axis=1)
+check("grid: shifting the art by 1 px off the grid removes the alignment at P=4",
+      grid.gradient_ratio(shifted, 4)["ratio_h"] < 1.6)
+sm = smooth_texture(144, 192, 5, blur=6)
+gs = grid.gradient_ratio(sm, 4)
+check("grid: smooth texture gives about 1 (0.8 to 1.25)", 0.8 < gs["ratio"] < 1.25)
+from PIL import Image, ImageFilter  # noqa: E402
+blur_art = np.asarray(Image.fromarray(art).filter(ImageFilter.GaussianBlur(2)))
+check("grid: blurring the art lowers the ratio substantially", grid.gradient_ratio(blur_art, 4)["ratio"] < 0.5 * g["ratio"])
+g8 = grid.gradient_ratio(art, 8)
+check("grid: the 2P ratio is lower than the P ratio for a 4 px grid (the 8 px boundaries hold only half the edges)",
+      1.0 < g8["ratio"] < g["ratio"])
+check("grid: a flat image has no gradient, so no ratio", grid.gradient_ratio(np.full((64, 64), 9, np.uint8), 4)["ratio"] is None)
+try:
+    grid.gradient_ratio(art, 1)
+    bad_p = False
+except ValueError:
+    bad_p = True
+check("grid: P below 2 is rejected", bad_p)
+
+if HAVE_FFMPEG:
+    tmp = Path(tempfile.mkdtemp(prefix="va-checks-"))
+    try:
+        write_clip(tmp / "art.mp4", (rgb(blocky(4, seed=s)) for s in range(12)))
+        r = grid.measure(tmp / "art.mp4", 192, 144, 0.4, p=4, samples=3)
+        check("grid/clip: P=4 art clip reports min/median/max, P and sample count, all well above 1",
+              r["p"] == 4 and r["samples"] == 3 and r["min"] > 5 and r["min"] <= r["median"] <= r["max"]
+              and "ratio_2p" in r)
+        write_clip(tmp / "smooth.mp4", (rgb(smooth_texture(144, 192, 5, blur=6)) for _ in range(12)))
+        r = grid.measure(tmp / "smooth.mp4", 192, 144, 0.4, p=4, samples=3)
+        check("grid/clip: a smooth clip reads about 1", 0.75 < r["median"] < 1.3)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 n_fail = sum(1 for _, c in OK if not c)
 print(f"\n{len(OK) - n_fail}/{len(OK)} passed")
