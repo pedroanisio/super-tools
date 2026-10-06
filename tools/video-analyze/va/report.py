@@ -47,7 +47,7 @@ def checks_section(a: dict) -> list[str]:
                 (f"Irregular intervals (more than {p['tolerance']:.0%} from the median)",
                  f"{p['irregular_intervals']} ({p['irregular_share']:.1%})"),
                 ("Variable frame timing", "yes" if p["variable_frame_timing"] else "no"),
-                ("Longest gaps", "; ".join(f"{g['interval_s']}s at {clock(g['t'])}"
+                ("Longest gaps (beyond the tolerance)", "none" if not p["longest_gaps"] else "; ".join(f"{g['interval_s']}s at {clock(g['t'])}"
                                            + (" (keyframe)" if g["at_keyframe"] else "")
                                            for g in p["longest_gaps"][:5])),
             ])

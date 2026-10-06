@@ -92,7 +92,8 @@ def analyse_times(times: list[float], nominal_fps: float | None = None,
         return sum(1 for e in defects if e["kind"] == kind)
 
     n_irreg = count("irregular interval")
-    longest = sorted(((x, i) for i, x in enumerate(iv, start=1) if x > EPS), reverse=True)[:5]
+    longest = sorted(((x, i) for i, x in enumerate(iv, start=1) if med > 0 and x > med * (1 + tolerance)),
+                     reverse=True)[:5]
     out = {
         "frames": n,
         "nominal_interval_s": round(1 / nominal_fps, 6) if nominal_fps else None,
