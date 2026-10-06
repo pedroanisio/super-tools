@@ -13,6 +13,11 @@
 - `python chatterbox_worker.py cpu --model pt-br --load-only` loads everything, stamps a synthetic tone with the
   model's watermarker and prints a JSON report, synthesising no speech.
 
+- `chatterbox-v3-requirements.txt`: the stack Resemble's Space runs the v3 code on (torch 2.8.0, transformers
+  4.46.3, numpy 1.26.0, librosa 0.10.0, diffusers 0.29.0, ...), for a Python 3.11 venv. Load-only checked for both
+  models on sr-lab-01 (`~/venv-chatterbox-v3`, CPU): real Perth watermarker, text vocabulary 2454. Generation
+  has not been run on any stack yet.
+
 ### Changed
 - **The Perth watermark stays ON.** The old worker replaced the real watermarker with the no-op
   `DummyWatermarker` at import time because `perth` swallows an ImportError and leaves

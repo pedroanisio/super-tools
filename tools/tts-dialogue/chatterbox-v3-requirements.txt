@@ -1,0 +1,24 @@
+# The stack Resemble's pt-BR demo Space runs the v3 code on (its requirements.txt at revision 9e515821),
+# for a CPU host. Python 3.11 (numpy 1.26.0 has no wheel for 3.13). Install with:
+#   uv python install 3.11
+#   uv venv ~/venv-chatterbox-v3 --python 3.11
+#   uv pip install --python ~/venv-chatterbox-v3/bin/python --extra-index-url https://download.pytorch.org/whl/cpu \
+#       --index-strategy unsafe-best-match -r chatterbox-v3-requirements.txt
+# Then:  python src/ttsdialogue/chatterbox_worker.py cpu --model pt-br --load-only
+# On a CUDA host use the cu128 index of the Space instead of the CPU one.
+torch==2.8.0
+torchaudio==2.8.0
+numpy==1.26.0
+resampy==0.4.3
+librosa==0.10.0
+s3tokenizer
+transformers==4.46.3
+diffusers==0.29.0
+omegaconf==2.3.0
+resemble-perth==1.0.1
+silero-vad==5.1.2
+conformer==0.3.2
+safetensors
+# transformers 4.46.3 needs huggingface_hub below 1.0 (the Space gets it from the same resolution)
+huggingface_hub<1.0
+setuptools<81
