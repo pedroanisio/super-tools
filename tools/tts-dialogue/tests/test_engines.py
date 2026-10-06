@@ -122,11 +122,20 @@ if mode and mode[0] == "--fail=load":
     print("ERR the real watermarker is not available", flush=True)
     sys.exit(3)
 print("READY " + json.dumps(report), flush=True)
+import wave
+log = open(sys.argv[0] + ".requests", "a")
 for line in sys.stdin:
     req = json.loads(line)
     if req.get("cmd") == "quit":
         break
-    print("ERR boom" if req["text"].startswith("FAIL") else "OK", flush=True)
+    log.write(json.dumps(req["text"]) + "\\n"); log.flush()
+    if req["text"].startswith("FAIL"):
+        print("ERR boom", flush=True)
+        continue
+    n = 2400 * max(1, len(req["text"]) // 10)          # 0.1 s per ten characters at 24 kHz
+    with wave.open(req["out"], "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000); w.writeframes(b"\\x01\\x00" * n)
+    print("OK", flush=True)
 """
 
 
@@ -199,3 +208,65 @@ class TestChatterboxWorkerProtocol:
         eng._worker_command = lambda dev: [sys.executable, str(fake_worker), dev, "--model", "pt-br", "--fail=load"]  # type: ignore[method-assign]
         with pytest.raises(EngineError, match="real watermarker is not available"):
             eng.load()
+
+
+class TestChatterboxChunking:
+    LONG = ("Na Câmara, o PL elegeu 121 de 513 deputados. A federação PT, PCdoB e PV tem 88. A federação União e PP tem 87. "
+            "No Senado, 54 cadeiras foram decididas agora e 27 seguem até 2031. Somando, o PL fica com 28, o PT com 9 e o MDB com 8. "
+            "Para emendar a Constituição são necessários 308 deputados e 49 senadores.")
+
+    def test_a_long_turn_goes_in_chunks_and_comes_back_as_one_wav(self, tmp_path: Path, fake_worker: Path):
+        import json as _json
+        import wave
+
+        eng = engine_with_fake_worker(tmp_path, fake_worker, language="pt", device="cpu")
+        ref = tmp_path / "ref.wav"
+        ref.write_bytes(b"x")
+        out = tmp_path / "turn.wav"
+        try:
+            eng.load()
+            eng.synth(self.LONG, str(ref), "pt", 1.0, out)
+        finally:
+            eng.close()
+        sent = [_json.loads(l) for l in Path(str(fake_worker) + ".requests").read_text().splitlines()]
+        assert len(sent) == 2 and all(len(t) <= 300 for t in sent)
+        assert " ".join(sent).replace("..", ".") .startswith("Na Câmara") and "121 de 513" in sent[0]
+        with wave.open(str(out), "rb") as w:
+            n = w.getnframes()
+        per = [2400 * max(1, len(t) // 10) for t in sent]
+        assert n == sum(per) + int(round(0.18 * 24000))        # both chunks plus one 0.18 s pause
+
+    def test_a_short_turn_is_one_request(self, tmp_path: Path, fake_worker: Path):
+        eng = engine_with_fake_worker(tmp_path, fake_worker, language="pt", device="cpu")
+        ref = tmp_path / "ref.wav"
+        ref.write_bytes(b"x")
+        try:
+            eng.load()
+            eng.synth("Olá, mundo", str(ref), "pt", 1.0, tmp_path / "o.wav")
+        finally:
+            eng.close()
+        assert len(Path(str(fake_worker) + ".requests").read_text().splitlines()) == 1
+
+    def test_a_failing_chunk_fails_the_turn(self, tmp_path: Path, fake_worker: Path):
+        eng = engine_with_fake_worker(tmp_path, fake_worker, language="pt", device="cpu")
+        ref = tmp_path / "ref.wav"
+        ref.write_bytes(b"x")
+        try:
+            eng.load()
+            with pytest.raises(SynthesisError, match="boom"):
+                eng.synth("FAIL " + self.LONG, str(ref), "pt", 1.0, tmp_path / "o.wav")
+        finally:
+            eng.close()
+
+
+class TestJoinWavs:
+    def test_format_mismatch_is_an_error(self, tmp_path: Path):
+        import wave
+
+        from ttsdialogue.engines import join_wavs
+
+        for name, rate in (("a.wav", 24000), ("b.wav", 16000)):
+            with wave.open(str(tmp_path / name), "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(b"\x00\x00" * 100)
+        with pytest.raises(SynthesisError, match="different wav format"):
+            join_wavs([tmp_path / "a.wav", tmp_path / "b.wav"], tmp_path / "o.wav", 0.1)

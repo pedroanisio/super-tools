@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from .chatterbox_models import resolve_model
+from .chunking import DEFAULT_LIMIT, chunk_text
 from .const import SAMPLE_RATE
 from .errors import DependencyError, EngineError, SynthesisError, VoiceError
 
@@ -428,6 +429,9 @@ class ChatterboxEngine(Engine):
         # a finetune has fewer languages than the engine class: validate against the model
         self.languages = set(self.model.languages) if self.model.languages is not None else type(self).languages
         self.allow_dummy_watermark = allow_dummy_watermark
+        #: characters per request (the demo's limit) and the pause between the chunks of one turn
+        self.max_chars = DEFAULT_LIMIT
+        self.chunk_pause = 0.18
         self.load_report: dict[str, object] = {}
         self._py = Path(
             venv_python
@@ -517,6 +521,25 @@ class ChatterboxEngine(Engine):
         # (post-fx pitch/gain/filters still apply downstream).
         if self._proc is None or self._proc.poll() is not None:
             raise EngineError("chatterbox worker is not running")
+        # The model takes about 300 characters per request (and stops after ~20 s of speech): a longer turn goes
+        # in sentence-boundary chunks, never cut inside a number or a name, joined with a short natural pause.
+        chunks = chunk_text(text or "", self.max_chars)
+        for f in chunks.forced:
+            log.warning("chatterbox: no safe break in %r; cut at a space", f[:60])
+        parts = chunks.parts or [""]
+        if len(parts) == 1:
+            self._synth_chunk(parts[0], voice, language, dest)
+            return
+        with tempfile.TemporaryDirectory(prefix="cbx_") as td:
+            files = []
+            for i, part in enumerate(parts):
+                f = Path(td) / f"c{i}.wav"
+                self._synth_chunk(part, voice, language, f)
+                files.append(f)
+            join_wavs(files, dest, self.chunk_pause)
+
+    def _synth_chunk(self, text: str, voice: str, language: str, dest: Path) -> None:
+        assert self._proc is not None
         # Chatterbox raises "max(): reduction dim 1" on ultra-short fragments;
         # ensure terminal punctuation so tiny spans still generate tokens.
         text = (text or "").strip()
@@ -534,6 +557,24 @@ class ChatterboxEngine(Engine):
         resp = self._proc.stdout.readline().strip()
         if resp != "OK":
             raise SynthesisError(f"chatterbox synth failed: {resp or '<worker died>'}")
+
+
+def join_wavs(files: list[Path], dest: Path, pause: float) -> None:
+    """Concatenate 16-bit PCM wavs (same rate and channels) with ``pause`` seconds of silence between them."""
+    import wave
+
+    with wave.open(str(files[0]), "rb") as first:
+        params = first.getparams()
+    with wave.open(str(dest), "wb") as out:
+        out.setparams(params)
+        gap = b"\x00" * (int(round(pause * params.framerate)) * params.sampwidth * params.nchannels)
+        for i, f in enumerate(files):
+            with wave.open(str(f), "rb") as w:
+                if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (params.framerate, params.nchannels, params.sampwidth):
+                    raise SynthesisError(f"chunk {f.name} has a different wav format from the first chunk")
+                if i:
+                    out.writeframes(gap)
+                out.writeframes(w.readframes(w.getnframes()))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
