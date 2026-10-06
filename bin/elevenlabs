@@ -1,0 +1,41 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     elevenlabs — the ElevenLabs API: speech, sound effects, music, transcription and voices, with provenance
+# SYNOPSIS
+#     elevenlabs account | models [--language L] | voices | library [--language pt --locale pt-BR ...] | voice ID
+#     elevenlabs tts --voice ID (--text T | --file F) --out OUT.mp3 [--model eleven_v4] [--language pt] [--timestamps]
+#     elevenlabs tts-scenes SCENES.json --voice ID --out-dir DIR
+#     elevenlabs sfx --text T --out OUT.mp3 [--duration S] [--loop]
+#     elevenlabs music --prompt T --out OUT.mp3 [--length-ms N] [--instrumental]
+#     elevenlabs dict-create --name N --rules RULES.json | stt FILE --out OUT.json | history | add-library-voice OWNER ID --name N --yes
+# DESCRIPTION
+#     A standard-library client for the ElevenLabs API. Every generation writes OUT and OUT.provenance.json
+#     (tool, plan, model, voice and its Library terms, the request without the key, characters, request id,
+#     output sha256, the terms that applied). An identical request whose output still matches its record is not
+#     sent again, because characters are a monthly budget; --force regenerates. Before each generation it checks
+#     the characters left and refuses if the subscription is not active. Endpoints and parameters follow the
+#     official OpenAPI spec (https://api.elevenlabs.io/openapi.json, read 2026-10-06).
+# OPTIONS
+#     --max-chars N   refuse a call longer than N characters (tts 5000, tts-scenes 20000 by default)
+#     --timestamps    also write OUT-stem.alignment.json (character start and end times) for caption timing
+#     --dict ID[:VER] apply a pronunciation dictionary (repeatable); --normalization auto|on|off
+# ENVIRONMENT
+#     ELEVENLABS_API_KEY  the key (else read from PALS_ENV_FILE, default ~/.config/pals-notes/.env); never printed
+#     ELEVENLABS_BASE_URL override the API host (tests use a local fake)
+# EXAMPLES
+#     elevenlabs account
+#     elevenlabs library --language pt --locale pt-BR --use-case narrative_story
+#     elevenlabs tts --voice VOICE --model eleven_v4 --language pt --text "Ninguém foi eleito." --out s01.mp3 --timestamps
+#     elevenlabs sfx --text "heavy door slam in a stone hall" --duration 2 --out door.mp3
+# EXIT STATUS
+#     0 on success, 1 on an API or budget error, 2 on bad usage.
+# KEYWORDS
+#     elevenlabs tts voice narration speech sound-effects music transcription scribe provenance
+# SEE ALSO
+#     tts-dialogue; pals-notes-channel/production/SOUND-AND-NARRATION.md (the ElevenLabs rules)
+# MANPAGE <<<
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" elevenlabs ;; esac; done
+exec python3 "$ROOT/tools/elevenlabs/elevenlabs_kit.py" "$@"
