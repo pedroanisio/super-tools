@@ -35,7 +35,7 @@ except ImportError:
 
 sys.path.insert(0, str(HERE))
 
-from va import timing  # noqa: E402
+from va import motion, timing  # noqa: E402
 
 OK: list[tuple[str, bool]] = []
 
@@ -50,6 +50,7 @@ def skip(name: str, why: str) -> None:
 
 
 HAVE_FFMPEG = shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None
+HAVE_CV2 = motion.available()
 
 
 def ffmpeg(*args: str) -> None:
@@ -183,6 +184,75 @@ if HAVE_FFMPEG:
         shutil.rmtree(tmp, ignore_errors=True)
 else:
     skip("pts/ffprobe tests", "ffmpeg/ffprobe not on PATH")
+
+# ══ 2. Motion: pure pair metrics ═════════════════════════════════════
+W, H = 320, 180
+bg = smooth_texture(H, W, 1)
+if HAVE_CV2:
+    still = motion.pair_metrics(bg, bg.copy(), dt=0.1)
+    check("motion: identical frames give ~0 global and residual motion, no active area",
+          still["global_pct_per_s"] < 0.2 and still["residual_pct_per_s"] < 0.2 and still["active_fraction"] == 0.0)
+
+    shift = 6                                     # 6 px in 0.1 s at 320 px wide = 18.75 % of width per second
+    pan = np.roll(bg, shift, axis=1)
+    m = motion.pair_metrics(bg, pan, dt=0.1)
+    expect = shift / W * 100 / 0.1
+    check(f"motion: a pure pan of {expect:.2f} %/s is measured as global motion within 15 %",
+          abs(m["global_pct_per_s"] - expect) / expect < 0.15)
+    check("motion: a pure pan leaves little residual and a small active area",
+          m["residual_pct_per_s"] < 0.15 * expect and m["active_fraction"] < 0.1)
+
+    obj = smooth_texture(60, 60, 7, blur=2)
+    f0 = bg.copy()
+    f0[60:120, 40:100] = obj
+    f1 = bg.copy()
+    f1[60:120, 46:106] = obj                      # only the object moves, by 6 px
+    m = motion.pair_metrics(f0, f1, dt=0.1)
+    check("motion: a moving object over a static scene has ~0 global motion",
+          m["global_pct_per_s"] < 0.25 * expect)
+    check("motion: the object's own speed shows as active-area residual within 30 %",
+          abs(m["residual_active_pct_per_s"] - expect) / expect < 0.30)
+    check("motion: the active fraction is the object's footprint (a few percent of the frame)",
+          0.01 < m["active_fraction"] < 0.20)
+
+    pan_obj0 = np.roll(f0, 0, axis=1)
+    pan_obj1 = np.roll(f1, 3, axis=1)             # object +6 px, whole scene +3 px
+    m = motion.pair_metrics(pan_obj0, pan_obj1, dt=0.1)
+    g_expect = 3 / W * 100 / 0.1
+    check("motion: pan plus object separates global (pan) from residual (object)",
+          abs(m["global_pct_per_s"] - g_expect) / g_expect < 0.25 and m["residual_active_pct_per_s"] > 0.5 * g_expect)
+
+    # one sampled clip, end to end
+    if HAVE_FFMPEG:
+        tmp = Path(tempfile.mkdtemp(prefix="va-checks-"))
+        try:
+            def pan_frames(px_per_frame: int, n: int = 45):
+                for i in range(n):
+                    yield rgb(np.roll(bg, px_per_frame * i, axis=1))
+            write_clip(tmp / "pan.mp4", pan_frames(2))         # 2 px/frame * 30 = 60 px/s = 18.75 %/s
+            r = motion.measure(tmp / "pan.mp4", fps=30.0, pairs=5, gap_frames=3, duration=1.5)
+            check("motion/clip: a 60 px/s pan at 320 px wide reads 18.75 %/s (median over pairs, 15 %)",
+                  r.get("skipped") is None and r["pairs"] == 5
+                  and abs(r["global_pct_per_s"]["median"] - 18.75) / 18.75 < 0.15)
+            write_clip(tmp / "static.mp4", (rgb(bg) for _ in range(30)))
+            r = motion.measure(tmp / "static.mp4", fps=30.0, pairs=4, gap_frames=3, duration=1.0)
+            check("motion/clip: a static clip reads ~0 global, residual and active area",
+                  r["global_pct_per_s"]["median"] < 0.5 and r["residual_pct_per_s"]["median"] < 0.5
+                  and r["active_fraction"]["median"] < 0.01)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+else:
+    skip("motion value tests", "opencv-python-headless not installed")
+
+# the skip path must work with or without cv2: simulate absence
+_real = motion.available
+motion.available = lambda: False
+try:
+    r = motion.measure(Path("/nonexistent.mp4"), fps=30.0)
+finally:
+    motion.available = _real
+check("motion: without opencv the check is skipped with the stated reason and does not touch the file",
+      r == {"skipped": "opencv-python-headless not installed"})
 
 n_fail = sum(1 for _, c in OK if not c)
 print(f"\n{len(OK) - n_fail}/{len(OK)} passed")
