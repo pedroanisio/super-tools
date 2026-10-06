@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Chatterbox v3 and Resemble's Brazilian-Portuguese finetune.** `--chatterbox-model auto|pt-br|base-v3`
+  (default `auto`: `pt-br` for `--language pt`, `base-v3` otherwise). `pt-br` loads
+  `ResembleAI/Chatterbox-Multilingual-pt-br` (`t3_pt_br.safetensors`, `s3gen_v3.pt`, the 2454-token
+  vocabulary); `base-v3` loads the base repo's v3 files (`t3_mtl23ls_v3.safetensors`, `s3gen_v3.pt`).
+  Both run on the v3 inference code from Resemble's demo Space, fetched at a pinned revision, because the
+  `chatterbox-tts` 0.1.x wheel is a different codebase. Every download is pinned to a commit
+  (`chatterbox_models.py`), and the T3 checkpoint's header is checked against the model before it is loaded.
+- `python chatterbox_worker.py cpu --model pt-br --load-only` loads everything, stamps a synthetic tone with the
+  model's watermarker and prints a JSON report, synthesising no speech.
+
+### Changed
+- **The Perth watermark stays ON.** The old worker replaced the real watermarker with the no-op
+  `DummyWatermarker` at import time because `perth` swallows an ImportError and leaves
+  `PerthImplicitWatermarker = None`. The worker now imports `perth` first, requires the real class, and stops
+  with the underlying reason if it is missing. `--chatterbox-allow-dummy-watermark` (default off) is the
+  explicit opt-out and logs a warning.
+- The worker loads `chatterbox_models.py` by file path, so the isolated venv no longer needs the package's own
+  dependencies. The `READY` line now carries a JSON load report.
+
 ## 0.2.0 — 2026-07-14
 
 Non-verbal sounds are now *shaped* rather than emitted flat. Grounded in the

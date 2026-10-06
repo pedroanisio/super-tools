@@ -33,6 +33,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
 
+from .chatterbox_models import resolve_model
 from .const import SAMPLE_RATE
 from .errors import DependencyError, EngineError, SynthesisError, VoiceError
 
@@ -366,10 +367,13 @@ class F5Engine(Engine):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Chatterbox Multilingual — clone-only, very natural, 23 languages incl. pt.
+# Chatterbox Multilingual v3 — clone-only, very natural, 23 languages incl. pt,
+# plus Resemble's dedicated Brazilian-Portuguese finetune (model "pt-br").
 # It pins its own torch version (often incompatible with the main venv), so
 # it runs in an ISOLATED venv driven by a persistent stdin/stdout worker —
 # the subprocess boundary keeps its dependency tree off this environment.
+# Model selection and checkpoint pins live in chatterbox_models.py; the Perth
+# watermark stays on unless the dummy is allowed explicitly.
 # ─────────────────────────────────────────────────────────────────────────────
 
 CHATTERBOX_PYTHON_ENV = "TTSDIALOGUE_CHATTERBOX_PYTHON"
@@ -415,8 +419,16 @@ class ChatterboxEngine(Engine):
         self,
         device: str = "auto",
         venv_python: str | os.PathLike[str] | None = None,
+        model: str = "auto",
+        language: str = "en",
+        allow_dummy_watermark: bool = False,
     ):
         super().__init__(device)
+        self.model = resolve_model(model, language)
+        # a finetune has fewer languages than the engine class: validate against the model
+        self.languages = set(self.model.languages) if self.model.languages is not None else type(self).languages
+        self.allow_dummy_watermark = allow_dummy_watermark
+        self.load_report: dict[str, object] = {}
         self._py = Path(
             venv_python
             or os.environ.get(CHATTERBOX_PYTHON_ENV)
@@ -438,9 +450,11 @@ class ChatterboxEngine(Engine):
             )
         dev = resolve_device(self.device)
         log.info("engine chatterbox: device %s (isolated venv worker)", dev)
-        log.info("loading Chatterbox multilingual (first run downloads weights) ...")
+        log.info("loading %s (first run downloads weights) ...", self.model.title)
+        if self.allow_dummy_watermark:
+            log.warning("chatterbox: the Perth watermark is explicitly turned OFF")
         self._proc = subprocess.Popen(
-            [str(self._py), str(self._worker), dev],
+            self._worker_command(dev),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -453,9 +467,24 @@ class ChatterboxEngine(Engine):
                 raise EngineError(
                     "chatterbox worker exited during load (see its stderr above)"
                 )
-            if line.strip() == "READY":
+            head, _, rest = line.strip().partition(" ")
+            if head == "READY":
+                if rest:
+                    try:
+                        self.load_report = json.loads(rest)
+                    except ValueError:  # the report is information, never a reason to fail the load
+                        self.load_report = {}
                 break
+            if head == "ERR":
+                self.close()
+                raise EngineError(f"chatterbox worker could not load {self.model.key!r}: {rest}")
         atexit.register(self.close)
+
+    def _worker_command(self, dev: str) -> list[str]:
+        cmd = [str(self._py), str(self._worker), dev, "--model", self.model.key]
+        if self.allow_dummy_watermark:
+            cmd.append("--allow-dummy-watermark")
+        return cmd
 
     def close(self) -> None:
         if self._proc and self._proc.poll() is None:
@@ -529,7 +558,8 @@ def make_engine(name: str, device: str = "auto", **opts: Any) -> Engine:
     """Instantiate a registered engine (cheap — no model load).
 
     Engine-specific ``opts``: F5 — ``f5_arch``, ``f5_ckpt``, ``f5_vocab``,
-    ``ref_language``; Chatterbox — ``chatterbox_python``.
+    ``ref_language``; Chatterbox — ``chatterbox_python``, ``chatterbox_model``,
+    ``language`` (for ``auto``), ``chatterbox_allow_dummy_watermark``.
     """
     factory = _REGISTRY.get(name)
     if factory is None:
@@ -552,7 +582,13 @@ def _make_f5(device: str = "auto", **opts: Any) -> Engine:
 
 
 def _make_chatterbox(device: str = "auto", **opts: Any) -> Engine:
-    return ChatterboxEngine(device=device, venv_python=opts.get("chatterbox_python"))
+    return ChatterboxEngine(
+        device=device,
+        venv_python=opts.get("chatterbox_python"),
+        model=opts.get("chatterbox_model") or "auto",
+        language=opts.get("language") or "en",
+        allow_dummy_watermark=bool(opts.get("chatterbox_allow_dummy_watermark")),
+    )
 
 
 register_engine("xtts", _make_xtts)

@@ -190,3 +190,20 @@ class TestParser:
         ]
         args = parser.parse_args(argv)
         assert args.engine == "xtts" and args.retries == 3
+
+
+class TestChatterboxFlags:
+    def test_defaults(self):
+        a = build_parser().parse_args(["x.txt"])
+        assert (a.chatterbox_model, a.chatterbox_allow_dummy_watermark) == ("auto", False)
+
+    def test_flags_reach_the_options(self):
+        from ttsdialogue.cli import _build_options
+
+        a = build_parser().parse_args(["x.txt", "--chatterbox-model", "pt-br", "--chatterbox-allow-dummy-watermark"])
+        o = _build_options(a)
+        assert (o.chatterbox_model, o.chatterbox_allow_dummy_watermark) == ("pt-br", True)
+
+    def test_unknown_model_is_a_usage_error(self):
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["x.txt", "--chatterbox-model", "v2"])

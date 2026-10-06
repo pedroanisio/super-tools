@@ -59,7 +59,7 @@ encoding* and reported; missing the target is a warning, not a silence.
 |---|---|---|---|
 | `xtts` | 50+ built-in speakers **or** cloning | 17 | the default; needs no reference audio |
 | `f5` | clone-only (reference per speaker) | checkpoint-dependent | custom checkpoints via `--f5-ckpt` |
-| `chatterbox` | clone-only | 23 (incl. pt) | pins its own torch → **separate venv**, see `LIBRARY.md` |
+| `chatterbox` | clone-only | 23 (incl. pt) | pins its own torch → **separate venv**, see `LIBRARY.md`. `--chatterbox-model auto` uses Resemble's pt-BR finetune for `--language pt` and the v3 base model otherwise; the Perth watermark stays on (`--chatterbox-allow-dummy-watermark` is the explicit opt-out) |
 
 A voice is either a built-in speaker name (`host=Andrew Chipper`) or a path to
 reference audio to clone (`host=refs/host.wav`).

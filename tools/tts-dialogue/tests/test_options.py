@@ -24,6 +24,7 @@ class TestRenderOptionsValidate:
             {"same_gap": -0.1},
             {"micro_gap": -0.1},
             {"sound_gap": -0.1},
+            {"chatterbox_model": "v2"},
         ],
     )
     def test_invalid_values(self, kwargs: dict):
@@ -40,3 +41,13 @@ class TestOutputPath:
     def test_unsupported(self, name: str):
         with pytest.raises(OptionsError, match="unsupported output format"):
             validate_output_path(Path(name))
+
+
+class TestChatterboxOptions:
+    def test_defaults_keep_the_watermark_on(self):
+        o = RenderOptions()
+        assert (o.chatterbox_model, o.chatterbox_allow_dummy_watermark) == ("auto", False)
+
+    @pytest.mark.parametrize("m", ["auto", "pt-br", "base-v3"])
+    def test_valid_models(self, m: str):
+        RenderOptions(chatterbox_model=m).validate()

@@ -101,6 +101,20 @@ def build_parser() -> argparse.ArgumentParser:
         "(default: ./.venv-chatterbox/bin/python or "
         "$TTSDIALOGUE_CHATTERBOX_PYTHON).",
     )
+    p.add_argument(
+        "--chatterbox-model",
+        choices=("auto", "pt-br", "base-v3"),
+        default="auto",
+        help="Chatterbox: 'pt-br' is Resemble's Brazilian-Portuguese finetune "
+        "(Portuguese only), 'base-v3' the 23-language v3 model; 'auto' (default) "
+        "uses pt-br for --language pt and base-v3 otherwise.",
+    )
+    p.add_argument(
+        "--chatterbox-allow-dummy-watermark",
+        action="store_true",
+        help="Chatterbox: run WITHOUT the Perth watermark. Default off: the "
+        "watermark stays on, and a missing watermarker is an error.",
+    )
 
     # Voices
     p.add_argument(
@@ -431,6 +445,8 @@ def _build_options(args: argparse.Namespace) -> RenderOptions:
         f5_vocab=args.f5_vocab,
         ref_language=args.ref_language,
         chatterbox_python=args.chatterbox_python,
+        chatterbox_model=args.chatterbox_model,
+        chatterbox_allow_dummy_watermark=args.chatterbox_allow_dummy_watermark,
     )
 
 

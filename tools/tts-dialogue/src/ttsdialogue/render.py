@@ -779,6 +779,9 @@ def render(
         f5_vocab=str(opts.f5_vocab) if opts.f5_vocab else None,
         ref_language=opts.ref_language,
         chatterbox_python=opts.chatterbox_python,
+        chatterbox_model=opts.chatterbox_model,
+        chatterbox_allow_dummy_watermark=opts.chatterbox_allow_dummy_watermark,
+        language=opts.language,
     )
     try:
         _validate_language(eng, opts.language)

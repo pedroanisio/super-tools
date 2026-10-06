@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .chatterbox_models import MODEL_CHOICES as CHATTERBOX_MODEL_CHOICES
 from .audio import DEFAULT_LOUDNESS, ENCODERS, LOUDNESS_PRESETS, MASTER_MODES
 from .errors import OptionsError
 from .styles import StyleSpec
@@ -141,11 +142,19 @@ class RenderOptions:
     f5_vocab: Path | None = None
     ref_language: str | None = None  # F5 reference-transcription hint
     chatterbox_python: Path | None = None  # isolated venv interpreter
+    #: "auto" (Brazilian finetune for pt, base v3 otherwise), "pt-br" or "base-v3"
+    chatterbox_model: str = "auto"
+    #: explicit opt-out of the Perth watermark; the default keeps it ON
+    chatterbox_allow_dummy_watermark: bool = False
 
     def validate(self) -> None:
         """Raise :class:`OptionsError` on invalid values (cheap, no I/O)."""
         if self.device not in DEVICES:
             raise OptionsError(f"device must be one of {DEVICES}, got {self.device!r}")
+        if self.chatterbox_model not in CHATTERBOX_MODEL_CHOICES:
+            raise OptionsError(
+                f"chatterbox_model must be one of {CHATTERBOX_MODEL_CHOICES}, got {self.chatterbox_model!r}"
+            )
         if self.nonverbal not in NONVERBAL_POLICIES:
             raise OptionsError(
                 f"nonverbal must be one of {NONVERBAL_POLICIES}, got {self.nonverbal!r}"
