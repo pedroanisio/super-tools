@@ -115,6 +115,18 @@ def local_findings(a: dict) -> list[dict]:
         if end - fz["start"] >= 3:
             out.append(_f("technical_quality", "info", f"Picture is frozen for {end - fz['start']:.1f}s from {clock(fz['start'])} (a hold, or a render stall).",
                           fz, "medium", t=[fz["start"]]))
+    pts = a.get("pts") or {}
+    if pts and not pts.get("skipped"):
+        bad = pts["duplicate_timestamps"] + pts["decreasing_timestamps"] + pts["irregular_intervals"]
+        if bad:
+            first = (pts["events"] or [{"t": 0.0}])[0]["t"]
+            out.append(_f("technical_quality", "minor",
+                          f"Frame timestamps are irregular: {pts['duplicate_timestamps']} duplicate, "
+                          f"{pts['decreasing_timestamps']} decreasing, {pts['irregular_intervals']} irregular interval(s), "
+                          f"first at {clock(first)}; this means dropped, repeated or re-timed frames.",
+                          {"pts": {k: pts[k] for k in ("duplicate_timestamps", "decreasing_timestamps",
+                                                       "irregular_intervals", "median_interval_s")}},
+                          "medium", t=[first]))
     q = a.get("quality") or {}
     for key, label in (("block_spikes", "blockiness"), ("blur_spikes", "blur")):
         if q.get(key):

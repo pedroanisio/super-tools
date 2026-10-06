@@ -35,7 +35,8 @@ except ImportError:
 
 sys.path.insert(0, str(HERE))
 
-from va import grid, motion, timing  # noqa: E402
+import main as M  # noqa: E402
+from va import grid, media, motion, report, rubric, timing  # noqa: E402
 
 OK: list[tuple[str, bool]] = []
 
@@ -298,6 +299,53 @@ if HAVE_FFMPEG:
         check("grid/clip: a smooth clip reads about 1", 0.75 < r["median"] < 1.3)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+# ══ 4. Integration: CLI, JSON, report ════════════════════════════════
+ns = M.parse_args(["x.mp4"])
+check("cli: the three checks are opt-in (default run unchanged)", ns.pts is False and ns.motion is False and ns.grid is None)
+ns = M.parse_args(["x.mp4", "--pts", "--motion", "--grid", "4"])
+check("cli: --pts --motion --grid P parse", ns.pts and ns.motion and ns.grid == 4)
+
+a_skip = {"motion": {"skipped": "opencv-python-headless not installed"}}
+lines = report.checks_section(a_skip)
+check("report: a skipped motion check says exactly why",
+      any("motion: skipped (opencv-python-headless not installed)" in l for l in lines))
+check("report: nothing is added when no optional check was requested", report.checks_section({}) == [])
+pts_res = timing.analyse_times(gk, nominal_fps=30, keyframes=keys)
+rep = "\n".join(report.checks_section({"pts": pts_res}))
+check("report: PTS section lists counts, notes separately and the join caveat",
+      "Frames" in rep and "Notes (not defects)" in rep and "timestamp irregularity at a keyframe" in rep)
+rep = "\n".join(report.checks_section({"grid": {"p": 4, "samples": 3, "min": 1.2, "median": 1.9, "max": 2.4,
+                                                  "ratio_2p": {"min": 1.0, "median": 1.4, "max": 1.6}}}))
+check("report: grid section states P, min/median/max and that it does not detect codec blocking",
+      "P = 4" in rep and "1.9" in rep and "codec blocking" in rep)
+
+if HAVE_FFMPEG:
+    tmp = Path(tempfile.mkdtemp(prefix="va-checks-"))
+    try:
+        write_clip(tmp / "art.mp4", (rgb(blocky(4, seed=s % 3)) for s in range(60)))
+        out = tmp / "o"
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = M.main([str(tmp / "art.mp4"), "-o", str(out), "--llm", "off", "--no-asr", "--no-ocr", "--no-pdf",
+                         "--pts", "--motion", "--grid", "4", "--grid-samples", "3", "--motion-pairs", "3"])
+        a = json.loads((out / "analysis.json").read_text(encoding="utf-8"))
+        rep = (out / "report.md").read_text(encoding="utf-8")
+        check("e2e: exit 0 and the three sections are in analysis.json",
+              rc == 0 and a["pts"]["frames"] == 60 and a["grid"]["p"] == 4
+              and ("skipped" in a["motion"]) == (not HAVE_CV2))
+        check("e2e: the human report carries the optional-check sections",
+              "## Optional checks" in rep and "Pixel-grid alignment" in rep and "PTS" in rep
+              and ("motion: skipped (opencv-python-headless not installed)" in rep if not HAVE_CV2 else "Global motion" in rep))
+        with contextlib.redirect_stdout(io.StringIO()):
+            M.main([str(tmp / "art.mp4"), "-o", str(tmp / "o2"), "--llm", "off", "--no-asr", "--no-ocr", "--no-pdf"])
+        a2 = json.loads((tmp / "o2" / "analysis.json").read_text(encoding="utf-8"))
+        rep2 = (tmp / "o2" / "report.md").read_text(encoding="utf-8")
+        check("e2e: without the flags there are no new sections at all",
+              not any(k in a2 for k in ("pts", "motion", "grid")) and "## Optional checks" not in rep2)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+else:
+    skip("e2e optional-check tests", "ffmpeg/ffprobe not on PATH")
 
 n_fail = sum(1 for _, c in OK if not c)
 print(f"\n{len(OK) - n_fail}/{len(OK)} passed")

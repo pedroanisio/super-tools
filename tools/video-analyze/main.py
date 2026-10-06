@@ -26,6 +26,13 @@
 #       - annotated frames, a contact sheet and a timeline plot;
 #       - rule-based findings and scores for the measurable criteria only.
 #
+#     Optional checks, off by default (each adds a section to the report and
+#     analysis.json; a skipped check says why):
+#       --pts     per-frame timestamps from ffprobe (a full decode);
+#       --motion  dense optical-flow motion on sampled frame pairs (needs
+#                 opencv-python-headless, see requirements-motion.txt);
+#       --grid P  gradient ratio on/off the P-pixel grid, for pixel art.
+#
 #     Model stage — runs when the API key variable is set (see ENVIRONMENT).
 #     Claude accepts text and still images, not audio or video, so the model
 #     is sent: downscaled JPEG stills of the sampled frames, the transcript
@@ -71,6 +78,16 @@
 #     --reuse                 reuse the local measurements already in the output directory
 #     --dry-run-llm           show what would be sent and the cost ceiling; send nothing
 #     --no-pdf                do not render report.pdf
+#     --pts                   add PTS diagnostics: frame count, nominal/median interval,
+#                             duplicate, decreasing and irregular timestamps, longest gaps;
+#                             events at a keyframe go to notes (possible joins), not defects
+#     --motion                add global/residual motion (percent of width per second) and the
+#                             active-area fraction; needs opencv-python-headless, else skipped
+#     --motion-pairs N        frame pairs sampled for --motion (default 12)
+#     --motion-gap S          seconds between the two frames of a pair (default 0.1)
+#     --grid P                add the pixel-grid alignment ratio for logical pixel size P
+#                             (pixel art; P=4 means 4x4 screen pixels per art pixel); off by default
+#     --grid-samples N        frames sampled for --grid (default 12)
 #     --json                  print analysis.json to stdout instead of the report path
 #     -h, --help              show this manpage
 # EXIT STATUS
@@ -84,6 +101,7 @@
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
 #     Needs ffmpeg and ffprobe on PATH; tesseract for OCR; the tool venv
 #     (tools/video-analyze/.venv) for numpy, Pillow, faster-whisper, anthropic.
+#     --motion also needs opencv-python-headless (requirements-motion.txt).
 # FILES
 #     report.md, report.pdf, analysis.json, shots.csv, frames/, annotated/, contact_sheet.jpg,
 #     timeline.png, rubric.json, and (model stage) usage.json, transmission.json.
@@ -93,9 +111,11 @@
 #     video-analyze film.mp4 --screenplay film.scene.xml --ocr-lang por+eng
 #     video-analyze film.mp4 --llm off -o review/
 #     video-analyze film.mp4 --dry-run-llm --max-frames 24
+#     video-analyze film.mp4 --llm off --pts --motion --grid 4
 # KEYWORDS
 #     video analysis review critique screenplay narrative shots scenes pacing
 #     editing loudness lufs ocr captions rubric score storyboard claude anthropic
+#     pts timestamps optical-flow motion pixel-art grid
 # SEE ALSO
 #     transcribe - media-dl - make-video - st-man
 # MANPAGE <<<
@@ -117,7 +137,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np  # noqa: E402
 
-from va import audio, frames as framelib, llm, media, pdf, report, rubric, speech, text as textlib  # noqa: E402
+from va import (audio, frames as framelib, grid, llm, media, motion, pdf, report, rubric,  # noqa: E402
+                speech, text as textlib, timing)
 
 TOOL = "video-analyze"
 
@@ -164,6 +185,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--reuse", action="store_true")
     p.add_argument("--dry-run-llm", action="store_true")
     p.add_argument("--no-pdf", action="store_true")
+    p.add_argument("--pts", action="store_true")
+    p.add_argument("--motion", action="store_true")
+    p.add_argument("--motion-pairs", type=int, default=12)
+    p.add_argument("--motion-gap", type=float, default=0.1)
+    p.add_argument("--grid", type=int, default=None, metavar="P")
+    p.add_argument("--grid-samples", type=int, default=12)
     p.add_argument("--json", action="store_true")
     return p.parse_args(argv)
 
@@ -262,6 +289,20 @@ def analyse(ns: argparse.Namespace, out: Path) -> dict:
     vs = media.visual_series(video, v["width"], v["height"])
     a["visual"] = visual_stats(vs)
 
+    if ns.pts:
+        LOG.info("reading per-frame timestamps…")
+        a["pts"] = timing.pts_diagnostics(video, v.get("nominal_fps") or v.get("fps"))
+    if ns.motion:
+        LOG.info("measuring global and residual motion…")
+        fps = v.get("fps") or v.get("nominal_fps") or 0
+        a["motion"] = motion.measure(video, fps, ns.motion_pairs, max(1, round(ns.motion_gap * fps)) if fps else None,
+                                     duration, v["width"], v["height"])
+        if a["motion"].get("skipped"):
+            LOG.warning("motion: skipped (%s)", a["motion"]["skipped"])
+    if ns.grid:
+        LOG.info("measuring pixel-grid alignment at P=%d…", ns.grid)
+        a["grid"] = grid.measure(video, v["width"], v["height"], duration, ns.grid, ns.grid_samples)
+
     pcm = audio.decode_mono(video) if probe["audio"] else None
     transcript = None
     if ns.transcript:
@@ -349,6 +390,15 @@ def analyse(ns: argparse.Namespace, out: Path) -> dict:
             f"Representative stills: {len(frames)} of {total:,} frames "
             f"({len(frames) / max(total, 1):.2%}) — one per shot, plus one per "
             f"{ns.sample_every:g}s inside long shots" + (f", capped at {ns.max_local_frames}" if len(plan) >= ns.max_local_frames else "") + ".",
+            *( [f"PTS diagnostics: the timestamps of all {a['pts']['frames']:,} decoded video frames."]
+               if a.get("pts") and not a["pts"].get("skipped") else []),
+            *( [f"Motion: {a['motion']['pairs']} frame pairs ({a['motion']['pair_gap_s']}s apart) at "
+                f"{a['motion']['analysis_width_px']} px width."]
+               if a.get("motion") and not a["motion"].get("skipped") else
+               [f"Motion: skipped ({a['motion']['skipped']})."] if a.get("motion") else []),
+            *( [f"Pixel-grid ratio at P={a['grid']['p']}: {a['grid']['samples']} frames at native size."]
+               if a.get("grid") and not a["grid"].get("skipped") else
+               [f"Pixel-grid ratio: skipped ({a['grid']['skipped']})."] if a.get("grid") else []),
             (f"On-screen text (OCR, {ns.ocr_lang}): the same {len(frames)} stills; text that appears "
              "only between them is missed." if do_ocr else "On-screen text: OCR was not run."),
         ],
@@ -496,6 +546,9 @@ def main(argv: list[str] | None = None) -> int:
         media.require("ffmpeg", "ffprobe")
     except media.ToolMissing as e:
         LOG.error("%s", e)
+        return 2
+    if ns.grid is not None and ns.grid < 2:
+        LOG.error("--grid P must be at least 2")
         return 2
     if ns.llm == "on" and not os.environ.get(ns.api_key_env, "").strip() and not ns.dry_run_llm:
         LOG.error("--llm on needs the API key in the environment variable %s", ns.api_key_env)

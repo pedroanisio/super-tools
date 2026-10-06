@@ -27,6 +27,77 @@ def _times(ts) -> str:
     return ", ".join(clock(t) for t in (ts or [])[:6])
 
 
+def checks_section(a: dict) -> list[str]:
+    """The optional checks (--pts, --motion, --grid) that were requested; nothing when none was."""
+    if not any(k in a for k in ("pts", "motion", "grid")):
+        return []
+    L = ["", "## Optional checks", ""]
+    if "pts" in a:
+        p = a["pts"]
+        L += ["### PTS diagnostics", ""]
+        if p.get("skipped"):
+            L += [f"pts: skipped ({p['skipped']})"]
+        else:
+            L += _kv([
+                ("Frames", f"{p['frames']:,}"),
+                ("Nominal / median interval", f"{p['nominal_interval_s']} s / {p['median_interval_s']} s"
+                 if p.get("nominal_interval_s") else f"— / {p['median_interval_s']} s"),
+                ("Duplicate timestamps", p["duplicate_timestamps"]),
+                ("Decreasing timestamps", p["decreasing_timestamps"]),
+                (f"Irregular intervals (more than {p['tolerance']:.0%} from the median)",
+                 f"{p['irregular_intervals']} ({p['irregular_share']:.1%})"),
+                ("Variable frame timing", "yes" if p["variable_frame_timing"] else "no"),
+                ("Longest gaps", "; ".join(f"{g['interval_s']}s at {clock(g['t'])}"
+                                           + (" (keyframe)" if g["at_keyframe"] else "")
+                                           for g in p["longest_gaps"][:5])),
+            ])
+            if p["events"]:
+                L += ["", "Defect events (not at a keyframe):", ""]
+                L += [f"- {clock(e['t'])} — {e['kind']}, interval {e['interval_s']} s" for e in p["events"][:10]]
+            if p["notes"]:
+                L += ["", "Notes (not defects):", ""]
+                L += [f"- {clock(n['t'])} — {n['kind']} ({n['event']}, interval {n['interval_s']} s); "
+                      f"confidence {n['confidence']}; {n['recognised_by']}" for n in p["notes"][:10]]
+            L += ["", p["join_detection"]]
+    if "motion" in a:
+        m = a["motion"]
+        L += ["", "### Motion", ""]
+        if m.get("skipped"):
+            L += [f"motion: skipped ({m['skipped']})"]
+        else:
+            def mm(k: str, unit: str = "") -> str:
+                v = m[k]
+                return f"{v['median']}{unit} ({v['min']}–{v['max']})"
+            L += _kv([
+                ("Pairs sampled", f"{m['pairs']} ({m['pair_gap_s']} s apart, {m['analysis_width_px']} px wide)"),
+                ("Global motion, median (min–max), % of width per second", mm("global_pct_per_s")),
+                ("Residual motion over the frame, % of width per second", mm("residual_pct_per_s")),
+                (f"Active area (residual above {m['active_threshold_pct_per_s']} %/s)",
+                 f"{m['active_fraction']['median']:.1%} ({m['active_fraction']['min']:.1%}–{m['active_fraction']['max']:.1%})"),
+                ("Residual speed inside the active area, % of width per second", mm("residual_active_pct_per_s")),
+            ])
+            L += ["", "Global motion is the median optical-flow vector (camera or whole-scene translation); "
+                      "residual is what remains after subtracting it. Flat-coloured shapes have no texture to "
+                      "track and are under-counted; this is sampled, not every frame."]
+    if "grid" in a:
+        g = a["grid"]
+        L += ["", "### Pixel-grid alignment", ""]
+        if g.get("skipped"):
+            L += [f"grid: skipped ({g['skipped']})"]
+        else:
+            rows = [("Logical pixel size", f"P = {g['p']}"), ("Frames sampled", g["samples"]),
+                    (f"Ratio at P = {g['p']}, median (min–max)", f"{g['median']} ({g['min']}–{g['max']})")]
+            if g.get("ratio_2p"):
+                r2 = g["ratio_2p"]
+                rows.append((f"Ratio at 2P = {2 * g['p']}, median (min–max)", f"{r2['median']} ({r2['min']}–{r2['max']})"))
+            L += _kv(rows)
+            L += ["", "Ratio = mean gradient on the boundaries between logical pixels / mean gradient elsewhere. "
+                      "About 1 means edges have no preferred grid position (smooth footage); well above 1 means "
+                      "edges sit on the P grid. It does not detect codec blocking, and the grid origin is assumed "
+                      "to be the top-left pixel."]
+    return L
+
+
 def render(a: dict) -> str:
     probe, v, au = a["probe"], a["probe"]["video"], a["probe"].get("audio")
     model = a.get("llm") or {}
@@ -209,6 +280,7 @@ def render(a: dict) -> str:
             ("Dominant hues", ", ".join(f"{h['hue']} {h['share']:.0%}" for h in vis["dominant_hues"])),
             ("Palette", ", ".join(f"`{c['hex']}` {c['share']:.0%}" for c in vis["palette"])),
         ])
+    L += checks_section(a)
     lv = a.get("audio") or {}
     if lv:
         voice = lv.get("voice") or {}
