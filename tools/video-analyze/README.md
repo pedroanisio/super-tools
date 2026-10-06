@@ -31,6 +31,7 @@ downloading its model on first use).
 | Transcript, pace, pauses, recognition confidence | faster-whisper, or `--transcript` | whole audio |
 | On-screen text size, safe area, contrast, reading load | tesseract on stills | sampled stills |
 | Screenplay wording found in speech / on screen | word-pair matching | text only |
+| Frame timestamps, motion, pixel-grid alignment | ffprobe, OpenCV, numpy (opt-in: `--pts`, `--motion`, `--grid P`) | see below |
 
 **Model** — optional. Claude accepts text and still images (JPEG, PNG, GIF,
 WebP), not audio or video, so it cannot watch or listen. It is sent downscaled
@@ -79,6 +80,116 @@ every still (timestamp, size, SHA-256) and the character counts of each text.
 - Server-side refusal fallback is requested by default (`--no-fallback` to turn
   it off); if the API rejects the parameter the request is retried without it.
 
+## Optional checks: PTS, motion, pixel grid
+
+Three checks that are **off by default**, so a plain run costs what it did
+before. Each adds an "Optional checks" section to `report.md` and a `pts`,
+`motion` or `grid` key to `analysis.json`. A check that cannot run says why in
+both (for example `motion: skipped (opencv-python-headless not installed)`).
+
+```sh
+video-analyze film.mp4 --llm off --pts --motion                 # timing and motion
+video-analyze film.mp4 --llm off --grid 4                       # pixel art on a 4 px logical grid
+video-analyze film.mp4 --llm off --pts --motion --grid 3 --grid-samples 20
+```
+
+| Flag | What it measures | Cost | Needs |
+| --- | --- | --- | --- |
+| `--pts` | Per-frame timestamps: frame count, nominal and median interval, duplicate, decreasing and irregular timestamps, longest gaps | one ffprobe decode of the whole video | ffprobe |
+| `--motion` | Global (camera) and residual (object) motion in % of frame width per second, active-area fraction | 12 short decodes + optical flow at 320 px (`--motion-pairs N`, `--motion-gap S`) | `opencv-python-headless` (optional) |
+| `--grid P` | Pixel-grid alignment ratio for pixel art with logical pixel size P (min / median / max over `--grid-samples N` frames, default 12), plus the same at 2P | 12 single-frame decodes at native size | numpy |
+
+Install the optional dependency with
+`VIRTUAL_ENV=tools/video-analyze/.venv uv pip install -r tools/video-analyze/requirements-motion.txt`.
+Without it everything else works and `--motion` is skipped with that message.
+
+### PTS diagnostics (`--pts`)
+
+Reads `pts_time` of every decoded frame (falling back to the best-effort and
+packet times). An interval is **irregular** when it differs from the median by
+more than 20 %; **variable frame timing** is reported when at least 5 % of the
+intervals are irregular. A dropped frame shows as one interval of twice the
+median; a repeated frame as a duplicate timestamp. A minor local finding is
+raised when any defect is counted.
+
+Segment or concat joins are **not defects**. This tool cannot recognise them
+reliably: the x264 header that would identify a join is not exposed by ffprobe,
+and no other signal that separates a join from a real drop was implemented. So the
+only thing it does is separate events by one fact, whether the frame after the
+event is a keyframe. Such events go to a separate **notes** list as
+"timestamp irregularity at a keyframe", with confidence low and the sentence
+saying how they were recognised (they land on a keyframe, nothing else checked);
+they are not counted as defects and are never called joins. The consequence: a
+real dropped frame that happens to sit on a keyframe is listed as a note, not a
+defect.
+
+Does not mean: that the picture is smooth or stutter-free (a repeated *image*
+with a regular timestamp is not seen; `freezedetect` covers part of that), or
+that audio and video are in sync.
+
+### Motion (`--motion`)
+
+On N evenly spaced frame pairs (default 12, 0.1 s apart so that content shown
+"on twos" or with repeated frames still moves between the two), grey, scaled to
+320 px wide, OpenCV Farneback dense flow. **Global** = the median flow vector
+(camera or whole-scene translation); **residual** = flow minus global. Values
+are percent of frame width per second. **Active area** = share of pixels whose
+residual exceeds 3 % of width per second (about 1 px between the two frames at
+320 px); the residual speed inside it is reported as well. Min / median / max
+over the pairs.
+
+Accuracy, from the synthetic tests in `test_checks.py`: a textured pan of
+18.75 % per second is recovered within 15 %; a textured object over a still
+background is recovered within 30 % and leaves global motion near 0. Limits:
+Farneback needs texture, so the inside of a flat-coloured shape has no flow and
+only its edges are measured (under-counted); motion of more than a few percent
+of the width per gap is under-estimated; zoom, rotation and parallax appear as
+residual; the pairs are a sample, not every frame; compression noise sets a floor
+of a few hundredths of a percent per second. Not a quality score: low motion is
+neither good nor bad. A numpy-only fallback (block matching) was not added: it
+would be a second, less accurate implementation of the same number, and a
+skipped check that says so is more honest.
+
+### Pixel-grid alignment ratio (`--grid P`)
+
+For pixel art drawn on a P x P screen-pixel grid and upscaled by nearest
+neighbour, intensity changes occur only between logical pixels, i.e. across the
+columns and rows at multiples of P. On the grey frame at native size:
+
+    ratio = mean |gradient| across multiples of P  /  mean |gradient| elsewhere
+
+(horizontal and vertical pooled; grid origin = top-left pixel). Smooth footage
+gives about 1; lossless on-grid art gives a very large value (capped at 999
+when nothing is off-grid); H.264 noise pulls real films down to low single
+digits. The report gives P, min / median / max over the sampled frames, and the
+ratio at 2P for comparison.
+
+Does not mean: it does **not** detect codec blocking (macroblock edges sit on a
+regular grid too and raise the ratio at P = 8 or 16); a high ratio at P shows
+edges cluster on that grid, not that P is the true logical pixel (on lossless
+4 px art, P = 8 still reads about 7); and a low ratio can come from a crop,
+scale or sub-pixel animation, not only from a flaw.
+
+### Measured on
+
+Run on the render VM style1 (not locally), 1080x1920, 30 fps H.264, with the
+three checks called directly (default settings: 12 motion pairs 0.1 s apart,
+12 grid frames, 20 % PTS tolerance):
+
+| Film | PTS | Motion (median, min-max) | Grid ratio |
+| --- | --- | --- | --- |
+| F-35 pixel-art film, `FINAL.mp4`, 145.6 s, 4,368 frames | 0 duplicate, 0 decreasing, 0 irregular intervals; median 0.033333 s; constant frame rate; no notes | global 0.0 % of width/s (0.0-0.0); residual 0.036 (0.02-0.171); active area 0.0 % (0.0-0.7 %) | P=4: 2.239 (2.028-3.483); 2P=8: 1.877 (1.439-3.364) |
+| Brazil 2026 results film, `FINAL-E.mp4`, 89.1 s, 2,672 frames | 0 / 0 / 0; median 0.033333 s; constant; no notes | global 0.0 (0.0-0.0); residual 0.001 (0.001-2.48); active area 0.0 % (0.0-6.3 %) | P=3: 1.022 (0.918-1.113); 2P=6: 0.966 (0.905-1.066) |
+
+Reading: both films have clean, constant timing. Both are nearly static in the
+sampled pairs, with a few pairs containing a moving element (the 6.3 % active
+area and 2.48 residual maximum in the Brazil film). The F-35 film is
+grid-aligned at P=4 (ratio about 2.2 after H.264, about 1.9 at 2P); the Brazil
+film is not (about 1). The F-35 2P median of 1.877 agrees with an independent
+check of about 1.86 at P=8 (a sanity check, not a target); the Brazil P=3
+median of 1.02 is close to the independent value of about 1.07 and shows no
+grid. Sampling differs, so exact agreement is not expected.
+
 ## Reading the report
 
 `report.md` is also rendered to `report.pdf` (A4, images embedded) through WeasyPrint;
@@ -96,6 +207,6 @@ every still (timestamp, size, SHA-256) and the character counts of each text.
   screenplay, or inference.
 - **Drop-off hypotheses** are not retention data.
 
-Known limits: OCR misses stylised or light-on-busy text; gradual transitions
+Known limits: the optional checks above have their own limits; OCR misses stylised or light-on-busy text; gradual transitions
 are flagged but do not split shots; pitch statistics include music when there
 is no transcript; blockiness and blur values are relative, not absolute.
