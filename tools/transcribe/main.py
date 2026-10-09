@@ -151,8 +151,12 @@ def transcribe(src: Path, model: WhisperModel, language: str | None,
                vad: bool, word_timestamps: bool = False,
                initial_prompt: str | None = None):
     """Run Whisper; returns (list[Segment], info). Streams progress to stderr."""
+    # Decode here so transcription gets the same fallbacks as diarization. Passing
+    # a path lets faster-whisper call PyAV directly, which can fail when the installed
+    # PyAV no longer accepts its metadata_errors keyword.
+    audio = load_audio(src, SAMPLE_RATE)
     raw_segments, info = model.transcribe(
-        str(src),
+        audio,
         language=language,
         vad_filter=vad,
         beam_size=5,
@@ -179,7 +183,7 @@ def transcribe(src: Path, model: WhisperModel, language: str | None,
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Audio loading (for diarization only)
+# Audio loading (for transcription and diarization)
 # ─────────────────────────────────────────────────────────────────────────────
 
 def load_audio(src: Path, sr: int = SAMPLE_RATE):
