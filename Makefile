@@ -111,6 +111,15 @@ test: venv
 	    echo "  FAIL $$t"; printf '%s\n' "$$out"; exit 1
 	  fi
 	done
+	echo "==> test: node suites (tools/*/test/*.test.ts)"
+	for d in $$(find tools -maxdepth 2 -type d -name test | sort); do
+	  ls "$$d"/*.test.ts >/dev/null 2>&1 || continue
+	  if out=$$( node --test --disable-warning=ExperimentalWarning "$$d"/*.test.ts 2>&1 ); then
+	    echo "  PASS $$d ($$(printf '%s\n' "$$out" | grep -oE '^ℹ pass [0-9]+' | grep -oE '[0-9]+') passed)"
+	  else
+	    echo "  FAIL $$d"; printf '%s\n' "$$out" | grep -E '^✖|Error' | head -40; exit 1
+	  fi
+	done
 	echo "==> test: rust crates (tools/*/Cargo.toml)"
 	if command -v cargo >/dev/null 2>&1; then
 	  for m in tools/*/Cargo.toml; do
