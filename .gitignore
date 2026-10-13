@@ -47,3 +47,4 @@ scratchpad/
 input_env_envelope*
 _slices/
 :memory:.ses
+.repo/
