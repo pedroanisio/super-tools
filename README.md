@@ -292,8 +292,11 @@ It runs three phases and fails on the first problem:
   block + side-effect-free `--help`), the executable bit + shebang on each `bin/`
   entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`, and
   `var/` purity (nothing committed under `var/`).
-- **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass, and
-  `sh -n` over every launcher.
+- **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass,
+  `sh -n` over every launcher, `cargo clippy` for each Rust crate, and `tsc` for each
+  `tools/*/tsconfig.json` project (Node runs TypeScript by stripping its types without
+  checking them; this step is the check). The step needs each project's pinned
+  `tsc`: `make ts-deps` installs them (`npm ci --ignore-scripts --prefix tools/<name>`).
 - **test** — the repo `tests/` unittest suite plus each tool's self-test script.
 
 Single phases: `make conform` / `make lint` / `make test`. Heavier per-tool `pytest`

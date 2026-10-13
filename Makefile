@@ -7,10 +7,12 @@
 #   make check        conform + lint + test            (default; the gate)
 #   make conform      super-tools concept conformance
 #   make lint         ruff error classes + py compile + shell syntax + rust clippy
+#                     + typescript (tsc per tools/*/tsconfig.json)
 #   make test         repo unittest suite + per-tool self-tests + rust cargo test
 #   make test-tools   heavier per-tool pytest suites (needs their dev deps)
 #   make check-all    check + test-tools
 #   make deps-test    install pytest into .venv (for test-tools)
+#   make ts-deps      npm ci --ignore-scripts each tools/*/tsconfig.json project (its tsc, for lint)
 #   make help         this list
 #
 # The _ingest_bin/ landing zone is intentionally EXEMPT — it holds raw drops that
@@ -23,7 +25,7 @@ SHELL := bash
 .DEFAULT_GOAL := check
 PY := $(CURDIR)/.venv/bin/python
 
-.PHONY: check check-all conform lint test test-tools deps-test venv help
+.PHONY: check check-all conform lint test test-tools deps-test ts-deps venv help
 
 ## check: run the full gate
 check: conform lint test
@@ -65,7 +67,7 @@ conform: venv
 	[ -z "$$tracked" ] || { echo "  committed under var/: $$tracked"; exit 1; }
 	echo "✓ conform"
 
-## lint: ruff error classes + python byte-compile + shell syntax
+## lint: ruff error classes + python byte-compile + shell syntax + rust clippy + typescript
 lint: venv
 	echo "==> lint: ruff error classes (E9 syntax, F63/F7/F82 logic)"
 	if command -v ruff >/dev/null 2>&1; then
@@ -90,6 +92,25 @@ lint: venv
 	  done
 	else
 	  echo "  SKIP: cargo not installed"
+	fi
+	echo "==> lint: typescript (tools/*/tsconfig.json)"
+	if command -v node >/dev/null 2>&1; then
+	  fail=0
+	  for c in tools/*/tsconfig.json; do
+	    [ -f "$$c" ] || continue
+	    td=$$(dirname "$$c")
+	    if [ ! -x "$$td/node_modules/.bin/tsc" ]; then
+	      echo "  FAIL $$td (no tsc: run npm ci --ignore-scripts --prefix $$td, or make ts-deps)"; fail=1; continue
+	    fi
+	    if out=$$( "$$td/node_modules/.bin/tsc" -p "$$td/tsconfig.json" 2>&1 ); then
+	      echo "  OK   $$td"
+	    else
+	      echo "  FAIL $$td (tsc)"; printf '%s\n' "$$out"; fail=1
+	    fi
+	  done
+	  [ $$fail -eq 0 ]
+	else
+	  echo "  SKIP: node not installed"
 	fi
 	echo "✓ lint"
 
@@ -157,12 +178,22 @@ deps-test:
 	echo "==> installing pytest into .venv"
 	VIRTUAL_ENV="$(CURDIR)/.venv" uv pip install pytest
 
+## ts-deps: install the pinned devDependencies (tsc) of every tools/*/tsconfig.json project, for lint
+ts-deps:
+	for c in tools/*/tsconfig.json; do
+	  [ -f "$$c" ] || continue
+	  td=$$(dirname "$$c")
+	  echo "==> npm ci --ignore-scripts --prefix $$td"
+	  npm ci --ignore-scripts --prefix "$$td"
+	done
+
 ## help: list targets
 help:
 	echo "super-tools checks:"
 	echo "  make check       conform + lint + test   (default; the gate)"
 	echo "  make conform     super-tools concept conformance"
-	echo "  make lint        ruff errors + py compile + shell syntax + rust clippy"
+	echo "  make lint        ruff errors + py compile + shell syntax + rust clippy + typescript"
 	echo "  make test        repo unittest suite + per-tool self-tests + rust cargo test"
 	echo "  make test-tools  heavier per-tool pytest suites (make deps-test first)"
 	echo "  make check-all   check + test-tools"
+	echo "  make ts-deps     npm ci each tools/*/tsconfig.json project (the tsc lint runs)"
