@@ -1,7 +1,8 @@
 //! Drift tests for `docs/architecture.md` against the source tree.
 //!
-//! - Every file in `src/commands/` has a row in the dispatch table, and every
-//!   row names a file that exists.
+//! - Every file in `src/commands/` has a row in the table under
+//!   `## Command Dispatch Layer`, and every row names a file that exists.
+//!   Mentions elsewhere in the document do not count.
 //! - Every top-level module in `src/` is named.
 //! - The "Embedded Defaults" list equals the `defaults/` entries that the
 //!   sources actually embed with `include_str!` / `include_bytes!`.
@@ -46,19 +47,86 @@ fn rust_spans(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The lines under the first `## ` heading that starts with `heading`, up to
+/// the next `## ` heading.
+fn h2_section<'a>(text: &'a str, heading: &str) -> Vec<&'a str> {
+    let mut lines = text.lines().skip_while(|l| {
+        !l.strip_prefix("## ")
+            .is_some_and(|h| h.starts_with(heading))
+    });
+    assert!(
+        lines.next().is_some(),
+        "docs/architecture.md has no `## {heading}` section"
+    );
+    lines.take_while(|l| !l.starts_with("## ")).collect()
+}
+
+/// The first cell of every body row of the Markdown tables in `lines`.
+fn first_cells<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    lines
+        .iter()
+        .filter_map(|l| l.trim().strip_prefix('|'))
+        .filter_map(|l| l.split('|').next())
+        .map(str::trim)
+        .filter(|cell| !cell.is_empty() && !cell.starts_with('-'))
+        .skip(1) // the header row
+        .collect()
+}
+
+/// The `commands/` files named by the dispatch table, and the cells that
+/// name anything else.
+fn dispatch_table(text: &str) -> (BTreeSet<String>, Vec<String>) {
+    let mut files = BTreeSet::new();
+    let mut other = Vec::new();
+    for cell in first_cells(&h2_section(text, "Command Dispatch Layer")) {
+        match cell
+            .strip_prefix("`commands/")
+            .and_then(|c| c.strip_suffix('`'))
+        {
+            Some(file) => {
+                files.insert(file.to_string());
+            }
+            None => other.push(cell.to_string()),
+        }
+    }
+    (files, other)
+}
+
 #[test]
 fn dispatch_table_lists_exactly_the_command_modules() {
     let mut real = stems(&src_dir().join("commands"));
     real.remove("mod.rs");
-    let documented: BTreeSet<String> = rust_spans(ARCHITECTURE)
-        .iter()
-        .filter_map(|s| s.strip_prefix("commands/"))
-        .map(str::to_string)
-        .collect();
+    let (documented, other) = dispatch_table(ARCHITECTURE);
+    assert!(
+        other.is_empty(),
+        "dispatch table rows that name no commands/ file: {other:?}"
+    );
     assert_eq!(
         documented, real,
         "docs/architecture.md command table differs from src/commands/"
     );
+}
+
+#[test]
+fn dispatch_table_ignores_mentions_outside_the_table() {
+    let text = "\
+## Entry Point
+
+Routes unknown names to `commands/external.rs`.
+
+## Command Dispatch Layer (`commands/`)
+
+| File | Dispatches to |
+|------|---------------|
+| `commands/init.rs` | init |
+
+## Core Support Modules
+
+See `commands/docs.rs`.
+";
+    let (files, other) = dispatch_table(text);
+    assert_eq!(files, BTreeSet::from(["init.rs".to_string()]));
+    assert!(other.is_empty(), "{other:?}");
 }
 
 #[test]
