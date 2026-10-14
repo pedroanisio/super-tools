@@ -267,6 +267,12 @@ class Invalid(unittest.TestCase):
     def test_duplicate_key_rejected(self):
         self.assertInvalid(json.dumps(valid())[:-1] + ', "summary": "Again."}', "duplicate key 'summary'")
 
+    def test_deeply_nested_array(self):
+        self.assertInvalid("[" * 20000 + "]" * 20000, "the reply is nested too deeply to decode")
+
+    def test_deeply_nested_object(self):
+        self.assertInvalid('{"a": ' * 20000 + "1" + "}" * 20000, "the reply is nested too deeply to decode")
+
     def test_top_level_array(self):
         self.assertInvalid("[]", "expected object, got array")
 

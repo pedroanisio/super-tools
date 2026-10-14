@@ -288,11 +288,18 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict:
 
 
 def decode_json(text: str) -> Any:
-    """Strict JSON decode: duplicate keys, NaN and Infinity are errors."""
+    """Strict JSON decode: duplicate keys, NaN and Infinity are errors.
+
+    Nesting deeper than the decoder's recursion limit is an error too: the
+    decoder raises RecursionError, which is mapped here so that it reaches the
+    caller as SynthesisInvalid like any other defect in the reply.
+    """
     try:
         return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
     except ValueError as exc:  # JSONDecodeError is a ValueError
         raise SynthesisInvalid([f"the reply is not valid JSON: {exc}"]) from None
+    except RecursionError:
+        raise SynthesisInvalid(["the reply is nested too deeply to decode"]) from None
 
 
 def _json_type(value: Any) -> str:

@@ -543,6 +543,22 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
         check("cache: an unreadable entry is not used either",
               len(c23.sent) == 1 and res23["synthesis"]["summary"] == "A test.")
 
+        # A reply nested past the decoder's recursion limit is invalid output, not a crash:
+        # the run finishes with a note and the paid call stays in the ledger.
+        deep = "[" * 20000 + "]" * 20000
+        an29, c29, res29 = model_run("c29", texts=[deep])
+        check("validation: a reply nested too deeply to decode is rejected with a note; its cost stays counted",
+              rejected(res29, c29, "c29", "the reply is nested too deeply to decode")
+              and len(an29.ledger.calls) == 1 and not an29.ledger.calls[0]["cached"]
+              and an29.ledger.spent > 0)
+        model_run("c30")
+        entry30 = next((tmp / "c30").glob("*.json"))
+        entry30.write_text(deep, encoding="utf-8")
+        _, c31, res31 = model_run("c30")
+        check("cache: an entry nested too deeply to decode is not used; the request is made again",
+              len(c31.sent) == 1 and res31["synthesis"]["summary"] == "A test."
+              and any("cache" in n and "nested too deeply" in n for n in res31["notes"]))
+
         a["llm"] = {**res, "usage": an.ledger.to_dict(), "transmission": an.manifest}
         for f in a["frames"]:
             f["path"] = str(Path(f["path"]).relative_to(out))

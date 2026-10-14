@@ -86,8 +86,8 @@ every still (timestamp, size, SHA-256) and the character counts of each text.
 
 The model's reply is untrusted. `va/synthesis.py` parses it into typed
 dataclasses and checks it against what the request carried. It rejects
-malformed JSON, unknown or missing fields, wrong types, and blank or
-control-character text. It also rejects:
+malformed JSON, JSON nested too deeply to decode, unknown or missing fields,
+wrong types, and blank or control-character text. It also rejects:
 
 - scenes that are out of order, overlapping, or past the end of the video;
 - a missing, repeated or out-of-range (0 to 5) score;
