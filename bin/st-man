@@ -7,10 +7,11 @@
 #     st-man --search | --apropos TERM...
 #     st-man --list | --check | --index [FILE]
 # DESCRIPTION
-#     Every tool embeds a manpage as a comment block delimited by
-#         MANPAGE >>>  ...  MANPAGE <<<
-#     in classic man sections (NAME, SYNOPSIS, DESCRIPTION, OPTIONS, EXAMPLES,
-#     EXIT STATUS, ENVIRONMENT, KEYWORDS, SEE ALSO). st-man finds that block — in
+#     Every tool embeds a manpage as a comment block that opens with a line
+#     holding the word MANPAGE followed by three '>' and closes with a line
+#     holding MANPAGE followed by three '<', written in classic man sections
+#     (NAME, SYNOPSIS, DESCRIPTION, OPTIONS, EXAMPLES, EXIT STATUS, ENVIRONMENT,
+#     KEYWORDS, SEE ALSO). st-man finds that block — in
 #     bin/<tool>, or the tool's source under tools/<tool>/ — strips the comment
 #     leader, and renders it. With no TOOL it lists every tool and its summary;
 #     --search is an apropos-style keyword search over each tool's name, summary,
