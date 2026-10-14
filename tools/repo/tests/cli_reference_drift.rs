@@ -8,7 +8,11 @@
 //!   ``### `repo docs plans` ``, ...), and no heading naming a command that
 //!   does not exist;
 //! - mentions each command's own long flags in that command's context;
-//! - mentions no long flag in a context where clap does not accept it.
+//! - mentions no long flag in a context where clap does not accept it;
+//! - writes no `repo ...` invocation in code (a code span or fenced line)
+//!   whose words do not resolve: every word that is not a flag, an option's
+//!   value, or a placeholder (`<NAME>`, `[QUERY]`) names a subcommand, unless
+//!   the command reached so far takes a positional argument there.
 //!
 //! A flag's context is the command of the innermost enclosing command heading,
 //! or, inside a code span or fenced code line, the command an inline
@@ -27,6 +31,11 @@ type CmdPath = Vec<String>;
 
 struct Surface {
     root: Command,
+    /// `root` after `Command::build`, which resolves derive-time settings
+    /// such as `allow_external_subcommands`. Kept apart from `root` because
+    /// building also adds the implicit `help` subcommands and flags, which
+    /// the reference does not document per command.
+    built: Command,
     /// Every visible command path and the long flags it defines itself.
     commands: BTreeMap<CmdPath, BTreeSet<String>>,
     /// Long flags accepted by every command.
@@ -36,6 +45,8 @@ struct Surface {
 impl Surface {
     fn from_clap() -> Self {
         let root = Cli::command();
+        let mut built = root.clone();
+        built.build();
         let mut globals: BTreeSet<String> = ["help", "version"].map(String::from).into();
         for arg in root.get_arguments().filter(|a| a.is_global_set()) {
             if let Some(long) = arg.get_long() {
@@ -46,6 +57,7 @@ impl Surface {
         collect(&root, Vec::new(), &mut commands);
         Self {
             root,
+            built,
             commands,
             globals,
         }
@@ -69,6 +81,60 @@ impl Surface {
     fn accepts(&self, path: &CmdPath, flag: &str) -> bool {
         self.globals.contains(flag) || self.commands.get(path).is_some_and(|f| f.contains(flag))
     }
+
+    fn command(&self, path: &[String]) -> Option<&Command> {
+        let mut cmd = &self.built;
+        for name in path {
+            cmd = cmd.find_subcommand(name)?;
+        }
+        Some(cmd)
+    }
+
+    /// Whether the command at `path` accepts a word that is not one of its
+    /// subcommands: it has a positional argument, or it captures arbitrary
+    /// words as an external subcommand (`repo prompt <NAME>`). The root's
+    /// external subcommand is not counted: it names a plugin discovered at
+    /// run time, which the reference can only write as a placeholder
+    /// (`repo <name>`), never as a concrete word.
+    fn takes_free_word(&self, path: &[String]) -> bool {
+        self.command(path).is_some_and(|cmd| {
+            cmd.get_positionals().next().is_some()
+                || (!path.is_empty() && cmd.is_allow_external_subcommands_set())
+        })
+    }
+
+    /// Whether `token` (`--status`, `--status=x`, `-n`) is an option of the
+    /// command at `path`, or a global one, that consumes the next word.
+    fn flag_takes_value(&self, path: &[String], token: &str) -> bool {
+        if token.contains('=') {
+            return false;
+        }
+        let matches = |arg: &clap::Arg| {
+            if let Some(long) = token.strip_prefix("--") {
+                return arg.get_long() == Some(long);
+            }
+            let short: Vec<char> = token.trim_start_matches('-').chars().collect();
+            short.len() == 1 && arg.get_short() == Some(short[0])
+        };
+        let own = self
+            .command(path)
+            .into_iter()
+            .flat_map(Command::get_arguments);
+        let globals = self.root.get_arguments().filter(|a| a.is_global_set());
+        own.chain(globals)
+            .find(|arg| matches(arg))
+            .is_some_and(|arg| arg.get_action().takes_values())
+    }
+}
+
+/// Where a code segment's `repo` invocation stands while its words are read.
+struct Invocation {
+    path: CmdPath,
+    /// The next word is the value of the preceding option.
+    value_pending: bool,
+    /// A positional, placeholder, or external word was reached: later words
+    /// are arguments, not subcommands.
+    arguments: bool,
 }
 
 fn collect(cmd: &Command, path: CmdPath, out: &mut BTreeMap<CmdPath, BTreeSet<String>>) {
@@ -163,19 +229,43 @@ fn scan(surface: &Surface, text: &str) -> Scan {
         } else {
             line.split('`').collect()
         };
-        for segment in segments {
-            let mut invocation: Option<CmdPath> = None;
+        for (index, segment) in segments.into_iter().enumerate() {
+            let is_code = in_fence || index % 2 == 1;
+            let mut invocation: Option<Invocation> = None;
             for raw in segment.split_whitespace() {
                 let token = raw.trim_matches(|c: char| ",.;:()[]\"'".contains(c));
                 if token == "repo" {
-                    invocation = Some(Vec::new());
+                    invocation = Some(Invocation {
+                        path: Vec::new(),
+                        value_pending: false,
+                        arguments: false,
+                    });
                     continue;
                 }
                 if !token.starts_with('-') {
-                    if let Some(child) = invocation.as_ref().and_then(|p| surface.child(p, token)) {
-                        invocation = Some(child);
+                    let Some(inv) = invocation.as_mut() else {
+                        continue;
+                    };
+                    if inv.value_pending {
+                        inv.value_pending = false;
+                    } else if inv.arguments || token.is_empty() {
+                    } else if raw.starts_with(['<', '[', '{', '$']) {
+                        inv.arguments = true;
+                    } else if let Some(child) = surface.child(&inv.path, token) {
+                        inv.path = child;
+                    } else if surface.takes_free_word(&inv.path) {
+                        inv.arguments = true;
+                    } else if is_code {
+                        out.errors.push(format!(
+                            "line {line_no}: `{token}` is not a subcommand of `{}`, which takes no positional argument",
+                            show(&inv.path)
+                        ));
+                        inv.arguments = true;
                     }
                     continue;
+                }
+                if let Some(inv) = invocation.as_mut() {
+                    inv.value_pending = surface.flag_takes_value(&inv.path, token);
                 }
                 let Some(flag) = token.strip_prefix("--") else {
                     continue;
@@ -186,7 +276,7 @@ fn scan(surface: &Surface, text: &str) -> Scan {
                 }
                 let contexts = invocation
                     .as_ref()
-                    .map_or_else(|| section.clone(), |p| vec![p.clone()]);
+                    .map_or_else(|| section.clone(), |inv| vec![inv.path.clone()]);
                 for ctx in contexts {
                     if surface.accepts(&ctx, flag) {
                         out.mentioned.insert((ctx, flag.to_string()));
@@ -308,4 +398,46 @@ fn shell_comments_in_fences_are_not_headings() {
     let surface = Surface::from_clap();
     let scan = scan(&surface, "```bash\n# `repo frobnicate`\n```\n");
     assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+}
+
+#[test]
+fn drift_flags_an_invocation_of_a_nonexistent_subcommand() {
+    let surface = Surface::from_clap();
+    let problems = drift(
+        &surface,
+        "Run `repo frobnicate` first.\n\n```bash\nrepo plugins frobnicate\n```\n",
+    );
+    for expected in [
+        "line 1: `frobnicate` is not a subcommand of `repo`",
+        "line 4: `frobnicate` is not a subcommand of `repo plugins`",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.starts_with(expected)),
+            "{expected:?} not in {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn invocations_accept_positionals_option_values_and_placeholders() {
+    let surface = Surface::from_clap();
+    let text = "\
+```bash
+repo docs plans plan-phase-0
+repo docs designs --status accepted --json
+repo ulid -n 3
+repo prompt format-plan
+repo plugins info docs
+repo completions zsh
+repo <name> [args...]
+repo docs [COMMAND]
+```
+
+The repo root is where `repo` runs; run `repo docs` there.
+";
+    assert!(
+        scan(&surface, text).errors.is_empty(),
+        "{:?}",
+        scan(&surface, text).errors
+    );
 }
