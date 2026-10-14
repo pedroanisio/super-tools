@@ -8,6 +8,8 @@ disclaimer:
   date: "2026-10-11"
 ---
 
+> **Superseded.** This is the pre-build design proposal for govern. The implemented tool differs in commands, state files and prompts; see [tools/govern/SKILL.md](../tools/govern/SKILL.md) and `st-man govern`.
+
 # govern: design for review
 
 **Built on 2026-10-11:** the conversation-first version.
