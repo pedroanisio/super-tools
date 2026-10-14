@@ -1,0 +1,192 @@
+---
+disclaimer:
+  notice: >-
+    No information within this document should be taken for granted.
+    Any statement or premise not backed by a real logical definition
+    or verifiable reference may be invalid, erroneous, or a hallucination.
+  generated_by: "Claude Opus 5.5 via Claude Code"
+  date: "2026-10-14"
+---
+
+# govern: features that would make it better
+
+This proposal is measured against [govern's PURPOSE.md](../tools/govern/PURPOSE.md). Every feature below names the principle it serves and the gap that shows it is needed today. The [design doc](govern-design.md) explains what govern already is. This document covers only what is missing.
+
+**A decision is needed:** which features to build, and in what order. Section 4 gives a recommended order. Nothing here has been built.
+
+---
+
+## 1. The research report, reviewed against PURPOSE.md
+
+The report surveyed 15 open-source projects for two ideas: generic job slicing on cloud machines, and resource governance for agents. It cost $1.90. I re-checked part of it. These parts hold:
+
+- **Licences.** SkyPilot, Kueue and HTCondor (Apache-2.0) and cloud-nuke (MIT) are confirmed from GitHub's own licence field. For LiteLLM, Nomad and Slurm, GitHub reports "other". The report's readings (MIT core, BSL, GPL) are the agent's, and I have not verified them. Until someone does, treat those three as ideas only and copy no code.
+- **Sources.** 6 of the 15 repositories and 3 of the quoted passages were re-checked, and they matched. The rest is the agent's word. In particular, LiteLLM's "soft budget alerts" were not verified.
+- **The gap it describes is real.** Queued agents get fixed toolsets, and some grants don't work. The researcher was granted `gh repo view` but could not run it, and it fell back to the GitHub web API.
+
+These parts need correcting:
+
+1. **The Kueue idea was mapped the wrong way round.** In Kueue, quotas belong to the *consumers* (a ClusterQueue per team), measured against *kinds of machine* (resource flavours). The report put quotas on the machines. For govern, the consumer is a lane or a role. The quota is "this lane may use up to N machine-hours on the farm", not "the farm allows N".
+2. **"Grants fail silently" is overstated.** The agent noticed the refused command and said so in its reply. What is true is that *govern* did not notice. Nothing tests a grant before a task runs, and nothing reads a refusal afterwards.
+3. **The framing was PALS-specific.** It wrote "our video farm" and "the channel" where PURPOSE.md says govern is general. The ideas transfer once that framing is removed.
+4. **Some ideas cross the non-goals.** PURPOSE.md says govern does not schedule clusters and governs *existing* machines and services. That rules out SkyPilot-style cross-cloud failover and autoscaling, a DAG engine (HTCondor DAGMan) and Kueue's cohort borrowing. They are in the "not building" list (section 5).
+
+The ideas that fit PURPOSE.md are:
+- reserving the cost of a step before it runs, and asking only when that would exceed an allowance (LiteLLM);
+- quotas per consumer (Kueue, mapped correctly);
+- reaping only what govern itself started, with a dry run by default (cloud-nuke);
+- machine time and money in the same ledger as tokens.
+
+---
+
+## 2. Where govern falls short of its own PURPOSE today
+
+| Principle | What the code does now |
+|---|---|
+| A person's own words are the only approval | `govern approve` accepts any `--quote` of 2 or more characters (`govern.ts`, `cmdApprove`). Nothing checks that the person said it. |
+| Model output is untrusted until checked | `govern ask` steps have schemas and checks. A queue reply only has its JSON shape checked (`lib/queue.ts`, `parseReply`), so a reply can be well formed and wrong. |
+| Agents get what their role needs, and no more | Runners have fixed tool lists: read, write or Codex sandbox. No role can be granted web, gh, VMs or the farm visibly. Queued sessions probably inherit the user's and the project's settings and MCP servers, because no `--setting-sources` or `--strict-mcp-config` is passed. This is untested. |
+| Cost is always visible | `govern usage` reports tokens and model dollars. Machine time and cloud money are kept outside govern, in a separate farm ledger. |
+| General, not tied to one domain | Defaults point at PALS paths (`lib/project.ts`, `lib/queue.ts`, `lib/tune.ts`, `lib/usage.ts`). The Codex checks test for a channel name (`lib/codex.ts`). The agent manual is titled "Working on a video with govern". |
+
+---
+
+## 3. Proposed features
+
+Sizes: XS, S, M, L, XL. Each feature is built test-first, and its tests run on a lab VM.
+
+### 3.1 Approvals checked against the person's own words — S
+
+**Principle:** a person's own words are the only approval.
+
+When `govern approve` runs inside an agent session, govern already knows which session is calling (`lib/sessions.ts`). It would then:
+
+- read that session's transcript;
+- accept the quote only if it appears in a message the person typed, not in tool output, a file or pasted content;
+- record the session and message with the approval.
+
+A quote that is not found fails, and the error says where govern looked. From a plain terminal, with no session, the person approves for themselves, and that is recorded as such.
+
+**Limit.** This raises the bar from "any string" to "words that appear in the person's turn". It is not tamper-proof against an agent that edits transcript files. The design should say so and not claim more.
+
+### 3.2 A decision owner per gate — S
+
+**Principles:** a person's own words are the only approval; general.
+
+Today every gate means "the owner". A process would name who decides each gate: for example, the editor approves a script and the publisher approves publication. The approval records whose words they were. This lets govern serve a small team, not just one person, and it makes 3.1 check the right person.
+
+### 3.3 Capability profiles and sealed sessions — M
+
+**Principle:** agents get what their role needs, and no more.
+
+- **A registry of capabilities.** Each tool or service is described once: how it is called, the Claude permission patterns and Codex equivalent, its side-effect class (read, write, spend, publish, push), the resource it touches, its cost basis, and the secret *names* it needs (never values).
+- **Named profiles.** A profile, such as "researcher", "builder" or "ops-read", lists capabilities. It replaces the fixed `--access` levels. A task names its profile, and the profile is printed in the task record.
+- **Sealed sessions.** Queued agents start with `--setting-sources` and `--strict-mcp-config` set, so they get exactly the profile and nothing inherited. Codex gets the matching sandbox and `-c` settings.
+- **Guarded classes.** Capabilities in the spend, publish or push classes need the matching gate approval on the lane before a profile that includes them can run. Workspace rules, such as "no heavy jobs on this host" or "only one person pushes to this repository", become guards on the resource or the capability. The agent's memory is not where they live.
+- `govern caps` lists profiles and what each grants.
+
+The researcher runner becomes the first profile.
+
+### 3.4 A grant self-test — S
+
+**Principle:** model output is untrusted until checked (here, the setup it runs in).
+
+`govern caps --check <profile>` starts a sealed session with the profile and tries one harmless call per capability, such as `gh repo view` on a known public repository or a read on a known file. It reports which grants work. The dispatcher runs this once per profile change, and refuses a task whose profile has a failing grant, rather than letting the agent discover it halfway through.
+
+### 3.5 Content checks on queue replies — S to M
+
+**Principle:** model output is untrusted until checked.
+
+A task kind can declare a check, the same way a stage declares an exit check: a command run as a job against the reply. Examples:
+
+- a research reply's URLs must resolve;
+- a review reply's file and line references must exist;
+- a patch reply must apply and its tests must pass.
+
+A reply whose check fails is marked unverified in the queue and in `govern desk`. Its content is kept, but nothing presents it as checked. Kinds with no check are shown as "shape only", so the gap stays visible instead of hidden.
+
+### 3.6 A resource registry with locks — M
+
+**Principles:** cost is always visible; govern governs existing machines and services.
+
+A workspace file lists its machines and services. For each it gives:
+
+- **name and kind**, such as a lab VM, a cloud account or a CI runner;
+- **sharing**: shared, or dedicated and to whom;
+- **price basis**: per second, per month or free;
+- **an allowance**, in plain words plus a limit govern can check;
+- **commands to start, stop and list instances**, written as shell commands.
+
+Writing them as shell commands is how this covers Proxmox, DigitalOcean, Google Cloud, AWS and Azure without a provider library in govern: each entry calls that provider's own CLI. A provider is supported as soon as someone writes its entry.
+
+When `govern run` names a shared resource, govern takes a lock and queues behind the current holder instead of colliding. A benchmark names a dedicated resource, so its numbers are valid.
+
+### 3.7 Machine time and money in the ledger — S to M
+
+**Principle:** cost is always visible.
+
+Every job records where it ran and for how long. The registry's price basis turns that into money. `govern usage` and `govern desk` then show token cost and machine cost side by side, per lane and per pass. This replaces keeping a separate farm ledger by hand.
+
+### 3.8 Allowances with reservation — M
+
+**Principles:** cost is always visible; publishing, spending or pushing needs a gate.
+
+Allowances belong to consumers, which are lanes or profiles (the Kueue idea, mapped correctly). They are measured in model dollars, machine-hours or money. Before a queued task or a machine job starts:
+
+1. govern reserves its estimate against the allowance (the LiteLLM idea);
+2. it releases the unused part when the work ends;
+3. if a reservation would exceed the allowance, govern stops and asks the decision owner (3.2) for the overrun, in their own words (3.1).
+
+Within the allowance, nobody is asked. This is the "up to $N per pass without asking" rule, enforced instead of remembered.
+
+### 3.9 Reaping what govern started — S to M
+
+**Principle:** cost is always visible. A forgotten machine is an invisible cost.
+
+govern tags every instance it starts through a registry command, and records the tag in the ledger. `govern reap` lists tagged instances that are still running with no live job. It only lists them unless `--yes` is given, and it never touches anything govern did not start (the cloud-nuke shape). The dispatcher can run the listing on a timer and report it on the desk.
+
+### 3.10 Generalisation — M
+
+**Principle:** general, not tied to one domain.
+
+- Read every default path (projects, queue, workflow, tuning log, baseline report) from `govern.config.json`. No default should name a project.
+- Split the agent manual: a general `SKILL.md` for govern itself, plus one manual per process, which a process names and the brief links to.
+- Move prompts and their checks into the process or workspace that owns them. The video prompts and the channel-name checks in `lib/codex.ts` go with the video process.
+- Test this by running a second, non-video process end to end, with no change to govern's code.
+
+### 3.11 Recipe jobs — L
+
+**Principle:** a new kind of work is a new process description, not new code. This feature is the closest one to the "not a cluster scheduler" line.
+
+A process could declare a sliced job as five commands: prepare, split, run one piece, join and verify. It would also name the resource (3.6) and a machine count. govern would then:
+
+- start the machines through the registry;
+- feed pieces to them with the existing claim-by-rename queue pattern;
+- run the join and verify steps;
+- reap the machines (3.9);
+- record the cost (3.7).
+
+It does not pick clouds, move work between providers or keep machines warm. If that becomes necessary, the right answer is an existing scheduler, not growing govern into one.
+
+---
+
+## 4. Recommended order
+
+1. **3.1 and 3.2, approvals.** These are small, and they close the hole in the one rule PURPOSE.md says is never traded away.
+2. **3.3 and 3.4, profiles and the self-test.** These close the gap that started this work.
+3. **3.5, reply checks.**
+4. **3.10, generalisation.** Do it before more features add more PALS-specific defaults.
+5. **3.6 and 3.7, the registry and machine cost.**
+6. **3.8, allowances.** This needs 3.6 and 3.7.
+7. **3.9, reaping.** This needs 3.6.
+8. **3.11, recipe jobs.** This needs 3.6 to 3.9.
+
+---
+
+## 5. Not building
+
+- **Cross-cloud failover, autoscaling or "cheapest cloud" placement (SkyPilot).** PURPOSE.md excludes scheduling clusters. The registry lets a person choose a place. govern does not choose for them.
+- **A DAG engine (HTCondor DAGMan, Argo).** Process stages are already ordered, and the ordering is checked by gates. A general dependency graph would add a second ordering model.
+- **Cohorts and quota borrowing between lanes (Kueue).** This is useful for many teams sharing a cluster, but it is too much machinery for "few hard rules". A lane that needs more asks, under 3.8.
+- **Provider libraries for each cloud.** Shell commands in the registry use each provider's own CLI. govern stays free of provider dependencies.
+- **Copying code from LiteLLM, Nomad or Slurm.** Their licences have not been verified (section 1). Their ideas can be borrowed, but not their code.
