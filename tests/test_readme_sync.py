@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "readme_sync.py"
@@ -87,9 +88,18 @@ class TopLevelEntriesTests(unittest.TestCase):
         self.assertEqual(rs.top_level_entries(root), ["Makefile", "bin/", "lib/"])
 
     def test_not_a_git_checkout_is_a_typed_error(self):
+        # The ceiling stops git's upward search at the temp dir's parent, so
+        # the result does not depend on whether TMPDIR sits inside a checkout.
         with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(rs.ReadmeSyncError):
-                rs.top_level_entries(Path(tmp))
+            ceiling = {"GIT_CEILING_DIRECTORIES": str(Path(tmp).resolve().parent)}
+            with mock.patch.dict(os.environ, ceiling):
+                with self.assertRaisesRegex(rs.ReadmeSyncError, "cannot list tracked files"):
+                    rs.top_level_entries(Path(tmp))
+
+    def test_a_subdirectory_of_a_checkout_is_a_typed_error(self):
+        root = make_repo(self, {"sub/a.txt": "x", "Makefile": "x"})
+        with self.assertRaisesRegex(rs.ReadmeSyncError, "not the top of a git checkout"):
+            rs.top_level_entries(root / "sub")
 
 
 class RenderTreeTests(unittest.TestCase):

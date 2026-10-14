@@ -73,10 +73,10 @@ def end_marker(name: str) -> str:
     return f"<!-- END GENERATED: {name} -->"
 
 
-def _git_ls_files(root: Path) -> list[str]:
+def _git(root: Path, *args: str) -> bytes:
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
+            ["git", "-C", str(root), *args],
             check=True,
             capture_output=True,
         )
@@ -85,7 +85,20 @@ def _git_ls_files(root: Path) -> list[str]:
         raise ReadmeSyncError(
             f"cannot list tracked files under {root}: {detail.decode(errors='replace').strip() or exc}"
         ) from exc
-    return [p for p in proc.stdout.decode("utf-8", errors="surrogateescape").split("\0") if p]
+    return proc.stdout
+
+
+def _git_ls_files(root: Path) -> list[str]:
+    """Tracked paths of the checkout whose top directory is `root`.
+
+    A `root` inside some other checkout (not its top) is an error: `git ls-files`
+    would list that checkout's files relative to `root` and render a wrong tree.
+    """
+    top = _git(root, "rev-parse", "--show-toplevel").decode("utf-8", errors="surrogateescape").strip()
+    if Path(top).resolve() != root.resolve():
+        raise ReadmeSyncError(f"{root} is not the top of a git checkout (the checkout around it is {top})")
+    out = _git(root, "ls-files", "-z")
+    return [p for p in out.decode("utf-8", errors="surrogateescape").split("\0") if p]
 
 
 def top_level_entries(root: Path) -> list[str]:
