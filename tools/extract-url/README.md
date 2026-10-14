@@ -94,8 +94,10 @@ stderr log level. The launcher does not set `ST_LOG_LEVEL`.
 
 ## Exit status
 
-`0` when text was extracted; `2` when no source yielded text, or on bad usage;
-`130` when interrupted.
+`0` when text was extracted; `1` when a dependency from `requirements.txt`
+cannot be imported (reported after argument parsing, so bad usage is still `2`)
+or on an unexpected error such as an unwritable output path; `2` when no source
+yielded text, or on bad usage; `130` when interrupted.
 
 ## Notes
 

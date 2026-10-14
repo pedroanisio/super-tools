@@ -54,7 +54,10 @@ from __future__ import annotations
 #     set the default output directory. ST_LOG_LEVEL (debug|info|warn|error,
 #     default info) sets the stderr log level; the launcher does not set it.
 # EXIT STATUS
-#     0  extracted      2  nothing could be extracted, or bad usage
+#     0    extracted
+#     1    a dependency from requirements.txt is missing, or an unexpected
+#          error (e.g. the output file cannot be written)
+#     2    nothing could be extracted, or bad usage
 #     130  interrupted
 # KEYWORDS
 #     extract article text readable content scrape url web fetch trafilatura
@@ -73,9 +76,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-import requests
-import trafilatura
-from bs4 import BeautifulSoup
+# Third-party dependencies (requirements.txt). A missing one is reported by
+# main() after argument parsing, so a usage error still exits 2 without them.
+try:
+    import requests
+    import trafilatura
+    from bs4 import BeautifulSoup
+    import lxml  # noqa: F401  (the parser BeautifulSoup is given below)
+except ImportError as _exc:
+    _MISSING_DEPENDENCY: ImportError | None = _exc
+else:
+    _MISSING_DEPENDENCY = None
 
 # Ephemeral output lives under var/ (git-ignored); ST_VAR/ST_RUN_ID are set by the
 # launcher (with fallbacks here for direct `python3 main.py` runs). Each run is
@@ -449,6 +460,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    if _MISSING_DEPENDENCY is not None:
+        log.error("missing dependency: %s (pip install -r %s)",
+                  _MISSING_DEPENDENCY, Path(__file__).with_name("requirements.txt"))
+        return 1
     log.info("extracting %s", args.url)
 
     try:
