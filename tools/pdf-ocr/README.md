@@ -73,9 +73,10 @@ line-level for both engines (tesseract word rows are grouped into lines).
 
 ```
 tools/pdf-ocr/
-  main.rs      CLI, pdftoppm rendering, JSON bundle
-  engine.rs    the two OCR backends behind one interface (tesseract TSV, oar-ocr)
-bin/pdf-ocr    launcher (builds on first run) + MANPAGE
+  Cargo.toml       crate manifest (binary `pdf-ocr`)
+  src/main.rs      CLI, pdftoppm rendering, JSON bundle
+  src/engine.rs    the two OCR backends behind one interface (tesseract TSV, oar-ocr)
+bin/pdf-ocr        launcher (builds target/release/pdf-ocr on first run) + MANPAGE
 ```
 
 Runtime deps: `pdftoppm` (poppler-utils) always; `tesseract` for the tesseract
