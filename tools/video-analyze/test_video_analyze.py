@@ -441,8 +441,8 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
                                                 for n in res6["notes"]))
 
         # Model output is validated before it is used or cached; one request, no retry.
-        def model_run(tag, texts=None, transcript=None, screenplay=None):
-            client = FakeClient(texts=texts)
+        def model_run(tag, texts=None, transcript=None, screenplay=None, image_input=True):
+            client = FakeClient(texts=texts, image_input=image_input)
             analyst = llm.Analyst(llm.Config(cache_dir=tmp / tag), client=client)
             analyst.verify_model()
             return analyst, client, analyst.run(a, transcript, screenplay)
@@ -506,6 +506,28 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
         check("form: the departure note is bounded; every departure is still in the result",
               len(res26["form_departures"]) == 15
               and any("in 15 places" in n and "and 7 more" in n for n in res26["notes"]))
+
+        # frames_sent counts the stills actually sent, not the ones selected.
+        first_bytes = llm.prepare_image(Path(a["frames"][0]["path"]), llm.Config().frame_max_edge)["bytes"]
+        saved_payload = llm.MAX_IMAGE_PAYLOAD
+        llm.MAX_IMAGE_PAYLOAD = first_bytes          # the first still fits, the second does not
+        try:
+            _, c_part, res_part = model_run("c27")
+        finally:
+            llm.MAX_IMAGE_PAYLOAD = saved_payload
+        part = c_part.sent[0]["messages"][0]["content"]
+        check("frames: a still dropped for size is not counted as sent, in the result or the prompt",
+              len(a["frames"]) == 2 and res_part["frames_sent"] == 1
+              and sum(b["type"] == "image" for b in part) == 1
+              and "The stills above show 1 moment of a " in part[-1]["text"]
+              and any("not sent" in n and a["frames"][1]["id"] in n for n in res_part["notes"]))
+        check("frames: the reply is checked against the stills actually sent",
+              rejected(res_part, c_part, "c27", f"{a['frames'][1]['id']} was not sent"))
+        _, c_none, res_none = model_run("c28", texts=[json.dumps(dict(SYNTH, frame_notes=[], findings=[]))],
+                                        image_input=False)
+        check("frames: with no stills the prompt says none were included",
+              res_none["frames_sent"] == 0
+              and "No stills are included" in c_none.sent[0]["messages"][0]["content"][-1]["text"])
 
         # A cache entry is model output too: one that no longer validates is ignored and replaced.
         model_run("c21")

@@ -466,7 +466,11 @@ class Analyst:
         return blocks, sent
 
     def build(self, analysis: dict, transcript_text: str | None, screenplay_text: str | None) -> dict:
-        """Assemble the single request: the selected stills plus all text. Sends nothing."""
+        """Assemble the single request: the selected stills that fit, plus all text. Sends nothing.
+
+        `frames` is the number of stills in the request, which can be fewer
+        than were selected when the size limits drop some.
+        """
         shots = {s["id"]: s for s in analysis["shots"]}
         frames, dropped = [], 0
         if self.cfg.send_frames and self.caps.get("image_input"):
@@ -486,18 +490,23 @@ class Analyst:
         if screenplay_text:
             parts.append("SCREENPLAY / STORYBOARD (as supplied)\n" + screenplay_text)
             self.manifest["text_chars"]["screenplay"] = len(screenplay_text)
+        blocks, sent = self._frame_blocks(frames, shots)
+        length = clock(analysis["probe"].get("duration_s") or 0)
+        if sent:
+            stills = (f"The stills above show {len(sent)} moment{'' if len(sent) == 1 else 's'} "
+                      f"of a {length} video.")
+        else:
+            stills = f"No stills are included; the video runs {length}."
         parts.append(
             "Analyse this video against every rubric dimension. Build the scene breakdown from the "
             "shots, the stills and the transcript; give each scene its time range, its purpose and its "
             "beats. If a screenplay is included, compare it with what was rendered and list omissions, "
             "inconsistencies and execution gaps; otherwise set screenplay_comparison.available to false "
-            f"and leave its lists empty. The stills above show {len(frames)} moments of a "
-            f"{clock(analysis['probe'].get('duration_s') or 0)} video.")
+            "and leave its lists empty. " + stills)
         self.manifest["text_chars"]["measurements"] = len(parts[1])
-        blocks, sent = self._frame_blocks(frames, shots)
         content = blocks + [{"type": "text", "text": "\n\n".join(parts)}]
         tokens, ceiling = self.estimate(content, SYSTEM, MAX_OUTPUT_TOKENS)
-        return {"content": content, "frames": len(frames), "near_duplicates_skipped": dropped,
+        return {"content": content, "frames": len(sent), "near_duplicates_skipped": dropped,
                 "input_tokens_estimate": tokens, "cost_ceiling_usd": round(ceiling, 2),
                 "context": SynthesisContext(
                     duration_s=analysis["probe"].get("duration_s") or None,
