@@ -380,6 +380,12 @@ class F5Engine(Engine):
 CHATTERBOX_PYTHON_ENV = "TTSDIALOGUE_CHATTERBOX_PYTHON"
 
 
+# The pinned v3 stack ships next to the tool's pyproject.toml.
+CHATTERBOX_REQUIREMENTS = (
+    Path(__file__).resolve().parents[2] / "chatterbox-v3-requirements.txt"
+)
+
+
 def _default_chatterbox_python() -> Path:
     venv = Path.cwd() / ".venv-chatterbox"
     if os.name == "nt":  # pragma: no cover — windows layout
@@ -443,15 +449,20 @@ class ChatterboxEngine(Engine):
 
     def load(self) -> None:
         if not self._py.exists():
+            # Absolute paths: the lookup is under the cwd, the requirements file
+            # next to the tool, so the remedy works from any directory.
+            bin_dir = self._py.parent
+            if bin_dir.name not in ("bin", "Scripts"):
+                bin_dir = _default_chatterbox_python().parent
+            venv = bin_dir.parent
             raise DependencyError(
                 "Chatterbox isolated venv not found at "
                 f"{self._py}\n"
-                "Create it (Python 3.11) with the pinned v3 stack in "
-                "chatterbox-v3-requirements.txt, next to the tool's pyproject.toml:\n"
-                "  uv venv .venv-chatterbox --python 3.11\n"
-                "  uv pip install --python .venv-chatterbox/bin/python "
+                "Create it (Python 3.11) with the pinned v3 stack:\n"
+                f"  uv venv {venv} --python 3.11\n"
+                f"  uv pip install --python {venv / 'bin' / 'python'} "
                 "--extra-index-url https://download.pytorch.org/whl/cpu "
-                "--index-strategy unsafe-best-match -r chatterbox-v3-requirements.txt\n"
+                f"--index-strategy unsafe-best-match -r {CHATTERBOX_REQUIREMENTS}\n"
                 f"or point at an existing one via --chatterbox-python / "
                 f"${CHATTERBOX_PYTHON_ENV}."
             )

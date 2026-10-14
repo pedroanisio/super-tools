@@ -28,6 +28,10 @@
   dependencies. The `READY` line now carries a JSON load report.
 
 ### Fixed
+- **The missing-Chatterbox-venv error now gives a remedy that works from any directory.** The default
+  interpreter is `./.venv-chatterbox/bin/python` under the cwd, but the commands it printed were relative and
+  `-r chatterbox-v3-requirements.txt` resolved only inside `tools/tts-dialogue`. They now name the venv the
+  lookup uses and the tool's requirements file by absolute path.
 - **`deps.py` no longer reports a faster-whisper that cannot transcribe as `ok`.** With PyAV 19, `import
   faster_whisper` succeeds but every decode fails (`av.open()` lost `metadata_errors`), and the default `auto`
   scorer picks ASR whenever faster-whisper is importable. The check now decodes a 0.1 s sample in the tool

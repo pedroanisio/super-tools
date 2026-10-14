@@ -114,6 +114,25 @@ class TestChatterboxPythonResolution:
         assert "pip install --python .venv-chatterbox/bin/python chatterbox-tts" not in msg
         assert "--python 3.12" not in msg
 
+    def test_missing_interpreter_remedy_works_from_any_cwd(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        # The default lookup is under the cwd, but the requirements file lives next
+        # to the tool: the remedy names both absolutely, so following it from the
+        # invoking directory creates the venv the lookup will then find.
+        from ttsdialogue import engines
+        from ttsdialogue.errors import DependencyError
+
+        monkeypatch.delenv(CHATTERBOX_PYTHON_ENV, raising=False)
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(DependencyError) as exc:
+            ChatterboxEngine().load()
+        msg = str(exc.value)
+        venv = tmp_path / ".venv-chatterbox"
+        reqs = Path(engines.__file__).resolve().parents[2] / "chatterbox-v3-requirements.txt"
+        assert reqs.is_file()
+        assert f"uv venv {venv} --python 3.11" in msg
+        assert f"--python {venv / 'bin' / 'python'} " in msg
+        assert f"-r {reqs}" in msg
+
 
 class TestEngineBase:
     def test_context_manager_closes(self):
