@@ -243,3 +243,124 @@ fn every_manifest_path_in_the_docs_exists() {
         missing.join("\n  ")
     );
 }
+
+/// Sections of `text`: the lines from one heading (outside code fences) up to
+/// the next, as `(first line number, body)`.
+fn sections(text: &str) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = vec![(1, String::new())];
+    let mut in_fence = false;
+    for (index, line) in text.lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+        } else if !in_fence && line.starts_with('#') {
+            out.push((index + 1, String::new()));
+        }
+        if let Some((_, body)) = out.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    out
+}
+
+/// External plugin sources in the order `discover_plugins` consults them
+/// (src/plugin/mod.rs).
+const DISCOVERY_ORDER: [&str; 4] = [".repo/plugins", "extra_paths", "$REPO_PLUGIN_PATH", "$PATH"];
+
+/// `text` without in-page links (`[label](#anchor)`): a pointer to the
+/// discovery section is not itself a description of discovery.
+fn without_anchor_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('[') {
+        let tail = &rest[start..];
+        // The label's first `]` must open an anchor target: `[label](#...)`.
+        let span = tail
+            .find(']')
+            .filter(|close| tail[*close..].starts_with("](#") && !tail[..*close].contains('\n'))
+            .and_then(|close| tail[close..].find(')').map(|end| close + end + 1));
+        if let Some(len) = span {
+            out.push_str(&rest[..start]);
+            rest = &tail[len..];
+        } else {
+            out.push_str(&rest[..=start]);
+            rest = &rest[start + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Why a section that describes plugin discovery misstates its sources, if it does.
+fn discovery_problem(section: &str) -> Option<String> {
+    let positions: Vec<Option<usize>> = DISCOVERY_ORDER.iter().map(|s| section.find(s)).collect();
+    let prose = without_anchor_links(section).to_lowercase();
+    if !prose.contains("discover") || positions.iter().all(Option::is_none) {
+        return None;
+    }
+    let missing: Vec<&str> = DISCOVERY_ORDER
+        .iter()
+        .zip(&positions)
+        .filter(|(_, p)| p.is_none())
+        .map(|(s, _)| *s)
+        .collect();
+    if !missing.is_empty() {
+        return Some(format!("omits {missing:?}"));
+    }
+    let found: Vec<usize> = positions.into_iter().flatten().collect();
+    if found.windows(2).any(|w| w[0] > w[1]) {
+        return Some(format!(
+            "does not list them in the order {DISCOVERY_ORDER:?}"
+        ));
+    }
+    None
+}
+
+#[test]
+fn every_plugin_discovery_description_names_all_sources_in_order() {
+    let root = crate_dir();
+    let mut files = Vec::new();
+    doc_files(&root, &mut files);
+    files.sort();
+
+    let mut problems = Vec::new();
+    for file in files.iter().filter(|f| !f.ends_with("CHANGELOG.md")) {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        for (line, body) in sections(&text) {
+            if let Some(problem) = discovery_problem(&body) {
+                let shown = file.strip_prefix(&root).unwrap_or(file).display();
+                problems.push(format!("tools/repo/{shown}:{line} {problem}"));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "plugin discovery described against src/plugin/mod.rs:\n  {}",
+        problems.join("\n  ")
+    );
+}
+
+#[test]
+fn discovery_problem_checks_presence_and_order() {
+    let all = "discovered from `.repo/plugins/`, `extra_paths`, `$REPO_PLUGIN_PATH`, then `$PATH`";
+    assert_eq!(discovery_problem(all), None);
+    assert_eq!(discovery_problem("no sources are discovered here"), None);
+    assert_eq!(discovery_problem("`.repo/plugins/` holds files"), None);
+    assert!(
+        discovery_problem("discovered from `.repo/plugins/<name>/plugin.toml`")
+            .is_some_and(|p| p.starts_with("omits"))
+    );
+    let swapped =
+        "discovered in `.repo/plugins/`, `extra_paths`, and on `$PATH`/`$REPO_PLUGIN_PATH`";
+    assert!(discovery_problem(swapped).is_some_and(|p| p.contains("order")));
+    let pointer = "`extra_paths` is described under [Discovery sources](#discovery-sources).";
+    assert_eq!(discovery_problem(pointer), None);
+}
+
+#[test]
+fn without_anchor_links_keeps_other_links_and_brackets() {
+    assert_eq!(
+        without_anchor_links("see [A](#a) and [B](./b.md#c), [x] [C](#c)."),
+        "see  and [B](./b.md#c), [x] ."
+    );
+}

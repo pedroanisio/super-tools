@@ -8,30 +8,33 @@ Create the common `.repo/` files and directories used by the CLI.
 
 ## Steps
 
-### 1. Initialize health configuration
+### 1. Initialize the repository
 
 ```bash
-repo health init
+repo init
 ```
 
-This creates `.repo/health.toml` if it does not already exist.
+This runs the three init steps below in one command, then writes `CLAUDE.md`
+and `DISCLAIMER.md` at the repository root if they are missing. It creates:
 
-### 2. Initialize skills metadata and built-in assets
-
-```bash
-repo skills init
-```
-
-This creates:
-
+- `.repo/health.toml`
 - `.repo/skills.toml`
 - `.repo/skills/`
 - `.repo/references/`
 - `.repo/schemas/`
+- `.repo/prompts/`
+- `.repo/storage/`
 
 Existing files are not overwritten.
 
-### 3. Deploy built-in skills to agent directories
+To initialize one area at a time instead, run the steps individually:
+
+- `repo health init` creates `.repo/health.toml`.
+- `repo skills init` creates `.repo/skills.toml`, `.repo/skills/`,
+  `.repo/references/`, and `.repo/schemas/`.
+- `repo prompt init` writes the built-in prompt snippets into `.repo/prompts/`.
+
+### 2. Deploy built-in skills to agent directories
 
 ```bash
 repo skills deploy
@@ -42,15 +45,7 @@ for every detected AI agent (Claude Code, Codex, etc.) so they are immediately
 available without an external registry. Safe to re-run; use `--force` to update
 after upgrading the `repo` binary.
 
-### 4. Initialize prompt snippets
-
-```bash
-repo prompt init
-```
-
-This writes built-in prompt snippets into `.repo/prompts/` without replacing files that are already present.
-
-### 5. Review the generated files
+### 3. Review the generated files
 
 At minimum, inspect:
 
@@ -62,6 +57,6 @@ Adjust them to match the actual repository standards and workflow.
 
 ## Notes
 
-- `.repo/storage/` is created automatically when the CLI runs.
-- `_docs/` is not initialized by a dedicated command yet; create it manually if you want to organize plans, designs, ADRs, and references there.
-- External plugins are discovered in `.repo/plugins/`, in `[plugins] extra_paths`, and as `repo-*` executables on `$PATH`/`$REPO_PLUGIN_PATH`; `repo <name>` runs the resolved executable and propagates its exit code.
+- `.repo/storage/` is created by every command except `completions` and `help`. Plans live there, and `repo docs plans` lists them.
+- `repo docs` reads designs, ADRs, and references from `_docs/designs/`, `_docs/adrs/`, and `_docs/references/`. No command creates `_docs/`; create those directories yourself if you want to use them.
+- External plugins are discovered in this order: `.repo/plugins/`, then `[plugins] extra_paths`, then `$REPO_PLUGIN_PATH`, then `repo-*` executables on `$PATH`. The first source that provides a name wins. `repo <name>` runs the resolved executable and propagates its exit code.
