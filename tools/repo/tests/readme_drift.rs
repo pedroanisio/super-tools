@@ -160,9 +160,10 @@ fn declared_fields<T: serde::de::DeserializeOwned>() -> BTreeSet<&'static str> {
 /// `RepoConfig` does not use `#[serde(deny_unknown_fields)]`, and adding it
 /// would change what users see: `RepoConfig::load_from` treats any parse
 /// error as "no config" and returns the defaults, so one misspelled key in a
-/// user's `.repo/config.toml` would silently discard every other setting in
-/// it (`extra_paths`, `disabled`, `name`). The test therefore compares key
-/// sets itself instead of relying on the parser to reject unknown keys.
+/// user's `.repo/config.toml` would discard every other setting in it
+/// (`extra_paths`, `disabled`, `name`), leaving only a stderr warning. The
+/// test therefore compares key sets itself instead of relying on the parser
+/// to reject unknown keys.
 fn undeclared_config_keys(example: &str) -> Vec<String> {
     let sections: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::from([
         ("repo", declared_fields::<RepoSection>()),
