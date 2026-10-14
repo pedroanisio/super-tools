@@ -62,7 +62,7 @@ path is printed on stdout (diagnostics go to stderr). Artifacts:
 | file | contents |
 | --- | --- |
 | `graph.<ext>` | the serialized RDF graph (`.ttl`/`.nt`/`.jsonld`/`.rdf`), with a provenance header comment for Turtle/N-Triples |
-| `triples.json` | every triple flattened to `{s, p, o, o_is_literal}` |
+| `triples.json` | every extracted statement in document order, as `{seq, s, s_label, p, p_label, o, o_label, o_is_literal, voice, occurs_at, paragraph}` (`o`, `o_label`, `o_is_literal` are `null` for an objectless agentless passive) |
 | `meta.json` | provenance: source, POS model, envelope ULID, base IRI, options, counts |
 | `summary.md` | digest: counts, top predicates, sample statements |
 
@@ -81,9 +81,8 @@ path is printed on stdout (diagnostics go to stderr). Artifacts:
 
 ## How a triple is formed
 
-Given the sentence *"Brazil beat Japan"*, the POS sequence is
-`Brazil/PROPN beat/VERB Japan/PROPN`. The verb `beat` has the preceding mention `Brazil`
-(subject) and the following mention `Japan` (object), so:
+Given the sentence *"Brazil beat Japan"*, the dependency parse makes `beat` the root verb,
+`Brazil` its `nsubj`, and `Japan` its `dobj`. Both are `GPE` entities, so:
 
 ```turtle
 kb:brazil a schema:Place ; rdfs:label "Brazil" ; prop:beat kb:japan .
@@ -91,9 +90,11 @@ kb:japan  a schema:Place ; rdfs:label "Japan" .
 prop:beat a rdf:Property ; rdfs:label "beat" .
 ```
 
-Because the extraction is positional (no dependency parse is carried in `annotated.json`),
-it favors recall over precision — pair it with SHACL or `txt-to-rdf` when you need a
-cleaner graph.
+The extraction reads the `dep`/`head` fields that `pos-annotate` serializes on every
+token. Only when a paragraph's tokens lack them does it fall back to the positional
+heuristic (subject = nearest preceding mention, object = nearest following), which favors
+recall over precision. Either way the triples are only as good as the parse — pair the
+output with SHACL or `txt-to-rdf` when you need a cleaner graph.
 
 ## Event order
 
