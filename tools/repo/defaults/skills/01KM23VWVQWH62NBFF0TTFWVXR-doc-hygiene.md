@@ -67,7 +67,8 @@ purpose is to communicate information to humans (developers, users, ops).
 whose name begins with `.` (e.g. `.iande/`, `.cache/`, `.venv/`, `.git/`,
 `.doc-quarantine/`) must be excluded. The sole exception is `.github/`, which
 contains legitimate documentation (issue templates, PR templates, funding
-config). See `references/detection-patterns.md` §6 for the exact `find` and
+config). See `references/detection-patterns.md` (project copy:
+`.repo/references/01KM23VWVQWH62NBFF0TTFWVXR-detection-patterns.md`) §6 for the exact `find` and
 `grep` predicates to use.
 
 **File types to detect** (non-exhaustive):
@@ -87,7 +88,8 @@ config). See `references/detection-patterns.md` §6 for the exact `find` and
   as usage reference).
 
 **Discovery commands** — use `find`, `grep`, `rg` (if available), `wc`.
-See `references/detection-patterns.md` for the exact commands.
+See `references/detection-patterns.md` (project copy:
+`.repo/references/01KM23VWVQWH62NBFF0TTFWVXR-detection-patterns.md`) for the exact commands.
 
 Record every discovered file with:
 

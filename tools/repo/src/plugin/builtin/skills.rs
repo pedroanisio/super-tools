@@ -4691,6 +4691,69 @@ Use `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` as a starting
         assert_clean(&problems);
     }
 
+    /// Bare `references/<file>` pointers in `body` whose paragraph does not
+    /// also name the project copy that `skills init` writes for `bundle`.
+    fn unpaired_bare_references(label: &str, body: &str, bundle: &SkillBundle) -> Vec<String> {
+        let mut problems = Vec::new();
+        for paragraph in body.split("\n\n") {
+            for mention in reference_mentions(paragraph) {
+                let RefMention::Bundle(AssetDir::References, name) = &mention else {
+                    continue;
+                };
+                let copy = bundle
+                    .references
+                    .iter()
+                    .find(|f| f.filename == name)
+                    .and_then(|f| BUILTIN_REFERENCES.iter().find(|r| r.content == f.content));
+                match copy {
+                    Some(copy) if paragraph.contains(&format!(".repo/references/{}", copy.filename)) => {}
+                    Some(copy) => problems.push(format!(
+                        "{label}: `{mention}` does not name its project copy \
+                         `.repo/references/{}` in the same paragraph",
+                        copy.filename
+                    )),
+                    None => problems.push(format!(
+                        "{label}: `{mention}` has no project copy under .repo/references/"
+                    )),
+                }
+            }
+        }
+        problems
+    }
+
+    /// `skills deploy` puts a bundle's references beside its skill, where a bare
+    /// `references/<file>` pointer resolves; `skills init` copies the skill flat
+    /// into `.repo/skills/` and the reference to `.repo/references/<ULID>-<file>`,
+    /// where it dangles. A bare pointer therefore names the project copy too.
+    #[test]
+    fn bare_reference_pointers_name_their_project_copy() {
+        let mut problems = Vec::new();
+        for bundle in ALL_SKILL_BUNDLES {
+            for (label, content) in plain_bundle_texts(bundle) {
+                problems.extend(unpaired_bare_references(&label, content, bundle));
+            }
+        }
+        assert_clean(&problems);
+    }
+
+    #[test]
+    fn bare_reference_pointer_without_project_copy_is_rejected() {
+        let bundle = ALL_SKILL_BUNDLES
+            .iter()
+            .find(|b| b.references.iter().any(|f| f.filename == "tsdoc-spec.md"))
+            .expect("a bundle ships tsdoc-spec.md");
+        let body = "Read `references/tsdoc-spec.md`.\n\n\
+                    Or `.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md`.\n";
+        assert_eq!(
+            unpaired_bare_references("s.md", body, bundle),
+            ["s.md: `references/tsdoc-spec.md` does not name its project copy \
+              `.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md` in the same paragraph"]
+        );
+        let paired = "Read `references/tsdoc-spec.md` \
+                      (`.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md`).\n";
+        assert!(unpaired_bare_references("s.md", paired, bundle).is_empty());
+    }
+
     #[test]
     fn plain_tables_are_complete_and_resolve() {
         let mut problems = Vec::new();

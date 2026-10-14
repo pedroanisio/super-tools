@@ -24,7 +24,7 @@ A `PromptDocument` is a two-layer artifact:
 - **Layer 2 (Orchestration)**: coordinates one or more CallSpecs using a named strategy
   (single call, chain, self-consistency, tree-of-thoughts, ReAct, meta-prompt).
 
-See `references/schema-reference.md` for field constraints, validation rules, and examples.
+See `references/schema-reference.md` (project copy: `.repo/references/01KM1YWRFYBBT98WV14WXDKJM4-schema-reference.md`) for field constraints, validation rules, and examples.
 
 ---
 

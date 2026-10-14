@@ -121,7 +121,7 @@ If > 800 lines, propose phases. Each phase should be:
 
 ## Output
 
-Generate valid JSON conforming to `_specs/schemas/mental-model-schema.ts`. Read `references/mental-model-schema.md` for the field reference.
+Generate valid JSON conforming to `_specs/schemas/mental-model-schema.ts`. Read `references/mental-model-schema.md` (project copy: `.repo/references/01KM188YV2CJ26QH6KNH2NWG1Z-mental-model-schema.md`) for the field reference.
 
 Key fields: `schemaVersion: "0.1.0"`, `identity`, `baseline`, `targetState`, `delta`, `entities`, `assumptions`, `openQuestions`, `openDecisions`, `constraints`, `proposedPhases` (optional), `overallConfidence`, `reviewNotes` (optional).
 

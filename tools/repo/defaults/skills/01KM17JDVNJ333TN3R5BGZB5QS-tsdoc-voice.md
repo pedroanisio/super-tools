@@ -17,7 +17,8 @@ metadata:
 # TSDoc Voice Guide — Skill
 
 Apply the project's TSDoc documentation standards consistently across all TypeScript
-files. The full specification lives in `references/tsdoc-spec.md` — read it when you
+files. The full specification lives in `references/tsdoc-spec.md` (project copy:
+`.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md`) — read it when you
 need exact rules or examples for a specific section. This skill distills the
 decision-making workflow and the rules you need in working memory.
 
