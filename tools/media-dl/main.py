@@ -54,7 +54,12 @@ Requires: yt-dlp (in the venv) and ffmpeg on PATH for extraction/merging.
 #     --update-image              rebuild the Docker runtime for the latest yt-dlp
 #     -h, --help                  show this manpage
 # EXIT STATUS
-#     0  all downloads ok      1  ffmpeg missing      non-zero  a download failed
+#     0         all downloads ok
+#     1         in-process run: the yt_dlp module cannot be imported, or ffmpeg
+#               is not on PATH
+#     2         bad usage (argparse: unknown option, missing URL, bad value)
+#     non-zero  otherwise, yt-dlp's (or the container's) code when a download
+#               failed
 # ENVIRONMENT
 #     Default (Docker) mode needs only a working Docker daemon; the image bundles
 #     yt-dlp, ffmpeg and deno. In-process, requires the yt_dlp Python module

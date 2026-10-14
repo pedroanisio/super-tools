@@ -80,5 +80,6 @@ GitHub; `''` disables the fetch.
 ## Exit status
 
 `0` when every download succeeded. `1` when, in-process, `yt_dlp` cannot be
-imported or `ffmpeg` is missing. Otherwise yt-dlp's (or the container's)
-non-zero code when a download failed.
+imported or `ffmpeg` is missing. `2` on bad usage (argparse rejects an unknown
+option, a missing URL or an invalid value). Otherwise yt-dlp's (or the
+container's) non-zero code when a download failed.
