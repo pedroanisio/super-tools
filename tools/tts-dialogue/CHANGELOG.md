@@ -27,6 +27,31 @@
 - The worker loads `chatterbox_models.py` by file path, so the isolated venv no longer needs the package's own
   dependencies. The `READY` line now carries a JSON load report.
 
+## 0.3.0 — 2026-07-14
+
+The version the package carries (`pyproject.toml`). Adopted into super-tools
+as `tools/tts-dialogue`, with fixes found by reading the code against the
+speech-synthesis literature.
+
+### Added
+- Text normalization reads telephone numbers digit by digit, and adds
+  fractions, Roman numerals, abbreviation expansion (EXPN) and verbatim
+  tokens, plus a context gate on years. A cueless `555-1234` still reads as a
+  range.
+- `--loudness streaming|r128`. The default stays −16 LUFS (`streaming`), which
+  is not EBU R 128; `r128` is −23 LUFS. Delivered loudness is measured after
+  encoding and reported.
+- A spectral-noise style axis; `angry` now spends its budget there instead of
+  on +3 dB of gain.
+- `--internal-pauses` (off by default): within-turn prosodic breaks.
+
+### Fixed
+- The CLI help and the options docstring no longer call −16 LUFS "EBU R128".
+- A failed loudness measurement no longer falls back to one-pass `loudnorm`
+  (a frame-wise AGC); the programme ships un-normalized with a warning.
+- A truncated fx-derived cache entry is detected instead of surviving every
+  later render.
+
 ## 0.2.0 — 2026-07-14
 
 Non-verbal sounds are now *shaped* rather than emitted flat. Grounded in the
