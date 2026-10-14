@@ -11,47 +11,49 @@ This guide covers contributions to the `repo` CLI in this repository. It is aime
 
 ## Local Workflow
 
+Commands below run from the super-tools repository root.
+
 ### Build
 
 ```bash
-cargo build --manifest-path crates/repo-cli/Cargo.toml
+cargo build --manifest-path tools/repo/Cargo.toml
 ```
 
 ### Run the CLI
 
 ```bash
-cargo run --manifest-path crates/repo-cli/Cargo.toml -- --help
+cargo run --manifest-path tools/repo/Cargo.toml -- --help
 ```
 
 ### Run a focused command
 
 ```bash
-cargo run --manifest-path crates/repo-cli/Cargo.toml -- docs
-cargo run --manifest-path crates/repo-cli/Cargo.toml -- health
-cargo run --manifest-path crates/repo-cli/Cargo.toml -- skills
+cargo run --manifest-path tools/repo/Cargo.toml -- docs
+cargo run --manifest-path tools/repo/Cargo.toml -- health
+cargo run --manifest-path tools/repo/Cargo.toml -- skills
 ```
 
-### Enable pre-commit hooks
+### Quality gates
+
+The crate is checked by the super-tools root `Makefile`; there are no
+crate-specific git hooks or scripts.
 
 ```bash
-./scripts/setup-git-hooks.sh
+make check    # conform + lint + test, for every tool including this crate
+make lint     # includes cargo clippy --all-targets for tools/repo
+make test     # includes cargo test for tools/repo
 ```
 
-This configures Git to use the repository-managed hooks in `.githooks/`.
+Clippy runs with the crate's own lint table in `Cargo.toml` (`clippy::all`
+denied, `clippy::pedantic` warned).
 
-The repository currently enforces:
+### Coverage
 
-- `pre-commit` for Clippy and test failures
-- `pre-push` for the coverage threshold
-
-### Check coverage
-
-```bash
-cargo llvm-cov --version || cargo install cargo-llvm-cov --locked
-./scripts/check-coverage.sh
-```
-
-The current repository policy is line coverage above 90%, enforced as a minimum of 91%.
+No coverage gate is configured for this crate: no coverage tool runs in
+`make check`, and nothing enforces a threshold. The super-tools `CLAUDE.md`
+sets branch coverage floors of 80% for libraries and 60% for CLIs; meeting
+them for `tools/repo` is currently a manual check with a coverage tool such
+as [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov).
 
 ## Contribution Expectations
 
@@ -70,7 +72,7 @@ The current repository policy is line coverage above 90%, enforced as a minimum 
 
 ### Embedded Defaults
 
-Defaults under `crates/repo-cli/defaults/` are part of the product surface.
+Defaults under `tools/repo/defaults/` are part of the product surface.
 
 When changing them:
 
@@ -84,32 +86,30 @@ When changing them:
 2. Update the implementation.
 3. Build the crate with `cargo build` or `cargo check`.
 4. Run the relevant command help and at least one realistic command path.
-5. Ensure the pre-commit gates pass:
+5. Ensure the quality gates pass:
 
 ```bash
-cargo clippy --manifest-path crates/repo-cli/Cargo.toml --all-targets --all-features -- -D warnings
-cargo test --manifest-path crates/repo-cli/Cargo.toml --all-features
+cargo clippy --manifest-path tools/repo/Cargo.toml --all-targets
+cargo test --manifest-path tools/repo/Cargo.toml
+make check
 ```
 
-6. Ensure the coverage threshold passes:
-
-```bash
-./scripts/check-coverage.sh
-```
-
-7. Update documentation and examples in the same change.
+6. Update documentation and examples in the same change. The test suite
+   checks `docs/cli-reference.md` against the clap command tree, the README's
+   command sections and config examples against the code, every stated asset
+   count against the embedded registries, and every relative doc link.
 
 ## Areas That Need Extra Care
 
-- `crates/repo-cli/src/plugin/builtin/docs.rs`
-- `crates/repo-cli/src/plugin/builtin/health.rs`
-- `crates/repo-cli/src/plugin/builtin/skills.rs`
+- `tools/repo/src/plugin/builtin/docs.rs`
+- `tools/repo/src/plugin/builtin/health.rs`
+- `tools/repo/src/plugin/builtin/skills.rs`
 
 These files currently combine CLI parsing, filesystem access, rendering, and business logic. Changes there should stay disciplined to avoid making them harder to split later.
 
 ## Testing Status
 
-This repository has crate-level automated tests and an enforced coverage threshold.
+The crate has unit tests (in `src/`) and integration tests (in `tests/`), most of which run the built binary. No coverage threshold is enforced (see [Coverage](#coverage)).
 
 Manual command-path validation is still expected for CLI changes because passing unit tests do not fully cover user-facing command behavior.
 

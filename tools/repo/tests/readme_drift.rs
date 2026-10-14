@@ -209,3 +209,37 @@ fn no_document_places_plans_under_docs_plans() {
         "plans are read from .repo/storage/, but these documents say _docs/plans: {stale:?}"
     );
 }
+
+#[test]
+fn every_manifest_path_in_the_docs_exists() {
+    // Commands in the docs run from the super-tools root (`tools/repo/../..`).
+    let root = crate_dir();
+    let workspace = root.join("..").join("..");
+    let mut files = Vec::new();
+    doc_files(&root, &mut files);
+    files.sort();
+
+    let mut missing = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        for (index, line) in text.lines().enumerate() {
+            let mut words = line.split_whitespace();
+            while let Some(word) = words.next() {
+                if word != "--manifest-path" {
+                    continue;
+                }
+                let Some(path) = words.next() else { break };
+                let path = path.trim_matches('`');
+                if !workspace.join(path).is_file() {
+                    let shown = file.strip_prefix(&root).unwrap_or(file).display();
+                    missing.push(format!("tools/repo/{shown}:{} -> {path}", index + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "--manifest-path names a file that does not exist:\n  {}",
+        missing.join("\n  ")
+    );
+}
