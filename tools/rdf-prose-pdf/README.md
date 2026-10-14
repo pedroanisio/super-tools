@@ -20,8 +20,10 @@ journalistic article from the same graph, see the sibling `rdf-article-pdf`.)
 ```sh
 rdf-prose-pdf graph.ttl                       # -> prose.pdf beside the graph
 rdf-prose-pdf graph.ttl -o out.pdf --title "The Machinery of Oceania"
-rdf-prose-pdf                                 # defaults to the referenced run
 ```
+
+The graph argument is required. A missing graph, or a path that is not an existing
+file, is a usage error (exit 2, `graph not found: PATH`).
 
 ## Install
 

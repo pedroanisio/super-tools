@@ -28,8 +28,10 @@ or commentary about how the source was processed.
 rdf-article-pdf graph.ttl                      # -> article.pdf beside the graph
 rdf-article-pdf graph.ttl -o out.pdf --save-json
 rdf-article-pdf graph.ttl --model claude-opus-4-8
-rdf-article-pdf                                # defaults to the referenced run
 ```
+
+The graph argument is required. A missing graph, or a path that is not an existing
+file, is a usage error (exit 2, `graph not found: PATH`).
 
 ## Install
 

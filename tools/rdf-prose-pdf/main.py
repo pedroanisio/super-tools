@@ -13,16 +13,16 @@ rendered as a styled PDF with ReportLab. It also appends an entity glossary and
 a relation index built from the concept/property dictionaries in the graph.
 
 Usage:
-    rdf-prose-pdf [GRAPH.ttl] [-o OUT.pdf] [--title TITLE]
+    rdf-prose-pdf GRAPH.ttl [-o OUT.pdf] [--title TITLE]
 
-Defaults to the run referenced in the task and writes prose.pdf beside it.
+GRAPH is required; the PDF is written to prose.pdf beside it unless -o is given.
 """
 
 # MANPAGE >>>
 # NAME
 #     rdf-prose-pdf — cherry-pick pos-to-rdf statements into extended prose rendered as PDF
 # SYNOPSIS
-#     rdf-prose-pdf [GRAPH.ttl] [-o OUT.pdf] [--title TITLE]
+#     rdf-prose-pdf GRAPH.ttl [-o OUT.pdf] [--title TITLE]
 # DESCRIPTION
 #     Reads the reified RDF statements of a pos-to-rdf graph (rdf:Statement with
 #     rdf:subject / rdf:predicate / rdf:object, each carrying prop:occursAt,
@@ -33,16 +33,17 @@ Defaults to the run referenced in the task and writes prose.pdf beside it.
 #     graph's concept/property dictionaries are appended. Deterministic and
 #     offline — no LLM, no API key.
 #
-#     GRAPH defaults to the pos-to-rdf run referenced in the source; the PDF is
-#     written to prose.pdf beside the graph unless -o is given.
+#     GRAPH is required. The PDF is written to prose.pdf beside the graph
+#     unless -o is given.
 # OPTIONS
-#     GRAPH          source graph.ttl (default: the referenced pos-to-rdf run)
+#     GRAPH          source graph.ttl written by pos-to-rdf (required)
 #     -o, --output   output PDF (default: prose.pdf beside the graph)
 #     --title TITLE  document title (default: "Extended Prose — <run>")
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  PDF written   2  graph not found
+#     0  PDF written
+#     2  usage error: GRAPH missing, or not an existing file ("graph not found")
 # KEYWORDS
 #     rdf turtle pos-to-rdf prose pdf reportlab statement reified glossary
 #     relation-index paragraph deterministic offline cherry-pick
@@ -52,7 +53,6 @@ Defaults to the run referenced in the task and writes prose.pdf beside it.
 
 from __future__ import annotations
 
-import argparse
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -74,14 +74,11 @@ from reportlab.platypus import (
     Spacer,
 )
 
+from cli import build_parser
+
 PROP = Namespace("https://faz.ai/kb/prop/")
 PROV = Namespace("http://www.w3.org/ns/prov#")
 SKOS = Namespace("http://www.w3.org/2004/02/skos/core#")
-
-DEFAULT_GRAPH = Path(
-    "/home/admin/codebases/super-tools/var/out/pos-to-rdf/"
-    "20260630T231225Z-656448/graph.ttl"
-)
 
 
 # --------------------------------------------------------------------------- #
@@ -316,18 +313,9 @@ def render_pdf(
 # --------------------------------------------------------------------------- #
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("graph", nargs="?", type=Path, default=DEFAULT_GRAPH,
-                    help="source graph.ttl (default: the referenced run)")
-    ap.add_argument("-o", "--output", type=Path, default=None,
-                    help="output PDF (default: prose.pdf beside the graph)")
-    ap.add_argument("--title", default=None, help="document title")
-    args = ap.parse_args()
+    args = build_parser(description=__doc__).parse_args()
 
     graph_path: Path = args.graph
-    if not graph_path.is_file():
-        ap.error(f"graph not found: {graph_path}")
     out_path: Path = args.output or graph_path.with_name("prose.pdf")
 
     g = Graph()

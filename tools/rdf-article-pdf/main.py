@@ -16,14 +16,16 @@ The finished PDF contains only the article: no provenance, run ids, model
 names, or any commentary about how the source was processed.
 
 Usage:
-    rdf-article-pdf [GRAPH.ttl] [-o OUT.pdf] [--model NAME] [--save-json]
+    rdf-article-pdf GRAPH.ttl [-o OUT.pdf] [--model NAME] [--save-json]
+
+GRAPH is required; the PDF is written to article.pdf beside it unless -o is given.
 """
 
 # MANPAGE >>>
 # NAME
 #     rdf-article-pdf — compose a publication-grade article from a pos-to-rdf graph and render it to PDF
 # SYNOPSIS
-#     rdf-article-pdf [GRAPH.ttl] [-o OUT.pdf] [--model NAME] [--save-json]
+#     rdf-article-pdf GRAPH.ttl [-o OUT.pdf] [--model NAME] [--save-json]
 # DESCRIPTION
 #     Cherry-picks the salient facts from a pos-to-rdf TTL graph — the reified
 #     rdf:Statement triples ordered by prop:seq, plus the concept and property
@@ -34,12 +36,12 @@ Usage:
 #     finished PDF contains only the article — no provenance, run ids, model names
 #     or processing commentary.
 #
-#     GRAPH defaults to the pos-to-rdf run referenced in the source; the PDF is
-#     written to article.pdf beside the graph unless -o is given. This tool calls
-#     the Anthropic API: it needs ANTHROPIC_API_KEY in the environment or in the
-#     repo-root .env (located via ST_ROOT).
+#     GRAPH is required. The PDF is written to article.pdf beside the graph
+#     unless -o is given. This tool calls the Anthropic API: it needs
+#     ANTHROPIC_API_KEY in the environment or in the repo-root .env (located via
+#     ST_ROOT).
 # OPTIONS
-#     GRAPH          source graph.ttl (default: the referenced pos-to-rdf run)
+#     GRAPH          source graph.ttl written by pos-to-rdf (required)
 #     -o, --output   output PDF (default: article.pdf beside the graph)
 #     --model NAME   Claude model id (default: claude-opus-4-8)
 #     --save-json    also write the article JSON beside the PDF
@@ -47,7 +49,9 @@ Usage:
 #     ANTHROPIC_API_KEY — required (env or repo-root .env). ST_ROOT, ST_VAR,
 #     ST_RUN_ID are set by the launcher.
 # EXIT STATUS
-#     0  PDF written   2  graph not found / no statements in graph
+#     0  PDF written
+#     2  usage error: GRAPH missing, or not an existing file ("graph not found");
+#        or no statements in graph
 # KEYWORDS
 #     rdf turtle pos-to-rdf article journalism pdf reportlab claude anthropic llm
 #     compose timeline pull-quote key-facts publication statement reified
@@ -57,7 +61,6 @@ Usage:
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import sys
@@ -83,16 +86,11 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from cli import build_parser
+
 PROP = Namespace("https://faz.ai/kb/prop/")
 PROV = Namespace("http://www.w3.org/ns/prov#")
 SKOS = Namespace("http://www.w3.org/2004/02/skos/core#")
-
-DEFAULT_GRAPH = Path(
-    "/home/admin/codebases/super-tools/var/out/pos-to-rdf/"
-    "20260630T231225Z-656448/graph.ttl"
-)
-
-MODEL = "claude-opus-4-8"
 
 # --- palette -------------------------------------------------------------- #
 INK = colors.HexColor("#15110d")
@@ -491,18 +489,10 @@ def render(article: dict, out_path: Path) -> None:
 # ════════════════════════════════════════════════════════════════════════ #
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("graph", nargs="?", type=Path, default=DEFAULT_GRAPH)
-    ap.add_argument("-o", "--output", type=Path, default=None)
-    ap.add_argument("--model", default=MODEL)
-    ap.add_argument("--save-json", action="store_true",
-                    help="also write the article JSON beside the PDF")
+    ap = build_parser(description=__doc__)
     args = ap.parse_args()
 
     graph_path: Path = args.graph
-    if not graph_path.is_file():
-        ap.error(f"graph not found: {graph_path}")
     out_path = args.output or graph_path.with_name("article.pdf")
     # Repo root holds the .env with ANTHROPIC_API_KEY. Honor ST_ROOT from the
     # launcher; else walk up from tools/<name>/main.py to the repo root.
