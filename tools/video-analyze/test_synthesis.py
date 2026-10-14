@@ -214,6 +214,26 @@ class FormDepartures(unittest.TestCase):
         d["findings"][0]["evidence"] = "Contrast rises 2.5 times, e.g. in the wide shot."
         self.assertEqual(self.departures(d), [])
 
+    def test_evidence_with_title_before_a_name_is_one_sentence(self):
+        cases = [
+            "Dr. Lee holds the sign at 0:12 in frame F001.",
+            "Mr. Smith and Mrs. Jones enter; Ms. Park follows.",
+            "St. Paul's dome fills the frame, Prof. Hale says.",
+            "The red team plays vs. Blue in the final shot.",
+            "Props, signage, etc. Remain in focus.",
+            "Cool tones, i.e. Teal and slate, dominate.",
+        ]
+        for evidence in cases:
+            with self.subTest(evidence=evidence):
+                d = valid()
+                d["findings"][0]["evidence"] = evidence
+                self.assertEqual(self.departures(d), [])
+
+    def test_evidence_of_two_sentences_after_a_title(self):
+        d = valid()
+        d["findings"][0]["evidence"] = "Dr. Lee holds the sign. The crowd cheers."
+        self.assertEqual(self.departures(d), ["findings[0].evidence: more than one sentence"])
+
     def test_when_without_a_moment(self):
         d = valid()
         d["findings"][2]["when"] = "throughout"

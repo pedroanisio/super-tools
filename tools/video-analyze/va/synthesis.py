@@ -73,6 +73,27 @@ _FRAME = re.compile(r"(?<![A-Za-z0-9])F\d+(?![A-Za-z0-9])")
 _BEAT_REST = re.compile(r"\s+\u2014\s+\S")
 # A sentence end followed by the start of another sentence.
 _SENTENCE_BREAK = re.compile(r"[.!?][\"')\]\u201d\u2019]*\s+[A-Z\"\u201c]")
+# Titles and abbreviations whose period does not end a sentence, even when a
+# capitalised word follows ("Dr. Lee", "vs. Blue"), compared lowercased.
+_NON_TERMINAL_ABBREVIATIONS = frozenset({
+    "dr", "mr", "mrs", "ms", "mx", "prof", "st", "jr", "sr",
+    "vs", "etc", "e.g", "i.e", "cf", "approx",
+})
+_WORD_BEFORE = re.compile(r"[\w.]+$")
+
+
+def _has_sentence_break(text: str) -> bool:
+    """True when text holds more than one sentence.
+
+    A period directly after a title or common abbreviation is not a break.
+    """
+    for m in _SENTENCE_BREAK.finditer(text):
+        if text[m.start()] == ".":
+            word = _WORD_BEFORE.search(text, 0, m.start())
+            if word and word.group().lower() in _NON_TERMINAL_ABBREVIATIONS:
+                continue
+        return True
+    return False
 
 CONFIDENCES = ["high", "medium", "low"]
 BASES = ["direct_frames", "transcript", "local_measurement", "screenplay", "inference"]
@@ -572,7 +593,7 @@ def form_departures(syn: Synthesis, ctx: SynthesisContext) -> list[str]:
 
     for field_name, items in (("findings", syn.findings), ("references", syn.references)):
         for i, item in enumerate(items):
-            if _SENTENCE_BREAK.search(item.evidence):
+            if _has_sentence_break(item.evidence):
                 out.append(f"{field_name}[{i}].evidence: more than one sentence")
     return out
 
