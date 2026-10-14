@@ -29,6 +29,17 @@ defaulted or truncated: a reply that fails is discarded by the caller
     Times may run up to TOLERANCE_S past a bound, because the timestamps the
     model sees are rounded. When the duration is unknown, only the upper
     bounds are skipped.
+  * Form departures. The prompt also asks for economy and a fixed form: at
+    most MAX_SCENES scenes of up to MAX_BEATS beats, each beat written as
+    `mm:ss — what happens`; at most MAX_FINDINGS_PER_DIMENSION findings per
+    dimension; at most MAX_CLOSING entries in each of CLOSING_LISTS; one note
+    of under NOTE_WORDS_UNDER words per still sent; one sentence of evidence;
+    and a timestamp or frame id in every finding's `when`. `form_departures`
+    lists each departure. They do not make the reply false or unusable, and
+    the tokens are already paid for (output size is bounded by the request's
+    max_tokens), so the caller keeps the reply as returned and reports every
+    departure; nothing is dropped or shortened. A beat whose leading
+    timestamp is invalid or outside its scene is still rejected above.
 
 The module needs only the standard library and `.rubric`.
 """
@@ -46,11 +57,22 @@ from .rubric import DIMENSION_IDS, SCALE
 
 TOLERANCE_S = 1.0
 SCORE_RANGE = (0, max(SCALE))       # 0 = cannot be assessed from the material supplied
+# The caps the prompt (llm.SYSTEM) states; a test keeps the two in step.
+MAX_SCENES = 12
+MAX_BEATS = 5                       # per scene
+MAX_FINDINGS_PER_DIMENSION = 5
+MAX_CLOSING = 6                     # per closing list
+CLOSING_LISTS = ("strengths", "weaknesses", "reusable_techniques", "improvements")
+NOTE_WORDS_UNDER = 25               # a frame note has fewer words than this
 # C0 controls other than tab, newline and carriage return, plus DEL.
 _CONTROL = {chr(c) for c in range(0x20) if chr(c) not in "\t\n\r"} | {"\x7f"}
 # mm:ss or hh:mm:ss, optionally with a fraction; not part of a longer number or id.
 _TIMESTAMP = re.compile(r"(?<![\w.:])(\d{1,3}(?::\d{1,2}){1,2}(?:\.\d+)?)(?![\w:])")
 _FRAME = re.compile(r"(?<![A-Za-z0-9])F\d+(?![A-Za-z0-9])")
+# After a leading timestamp, a beat continues " — what happens".
+_BEAT_REST = re.compile(r"\s+\u2014\s+\S")
+# A sentence end followed by the start of another sentence.
+_SENTENCE_BREAK = re.compile(r"[.!?][\"')\]\u201d\u2019]*\s+[A-Z\"\u201c]")
 
 CONFIDENCES = ["high", "medium", "low"]
 BASES = ["direct_frames", "transcript", "local_measurement", "screenplay", "inference"]
@@ -496,6 +518,56 @@ def validate_synthesis(syn: Synthesis, ctx: SynthesisContext) -> list[str]:
             if getattr(cmp_, name):
                 problems.append(f"screenplay_comparison.{name}: must be empty when available is false")
     return problems
+
+
+def form_departures(syn: Synthesis, ctx: SynthesisContext) -> list[str]:
+    """Where a valid reply departs from the caps and form the prompt asks for.
+
+    Each departure is one message; a list over its cap is one message however
+    long it is. The reply is not changed and nothing is raised: the caller
+    keeps the reply and reports these.
+    """
+    out: list[str] = []
+    if len(syn.scenes) > MAX_SCENES:
+        out.append(f"scenes: {len(syn.scenes)} scenes, at most {MAX_SCENES}")
+    for i, sc in enumerate(syn.scenes):
+        if len(sc.beats) > MAX_BEATS:
+            out.append(f"scenes[{i}].beats: {len(sc.beats)} beats, at most {MAX_BEATS}")
+        for j, beat in enumerate(sc.beats):
+            m = _TIMESTAMP.match(beat)
+            if not m:
+                out.append(f"scenes[{i}].beats[{j}]: does not start with a mm:ss timestamp")
+            elif not _BEAT_REST.match(beat, m.end()):
+                out.append(f'scenes[{i}].beats[{j}]: not in the form "mm:ss \u2014 what happens"')
+
+    per_dimension: dict[str, int] = {}
+    for f in syn.findings:
+        per_dimension[f.dimension] = per_dimension.get(f.dimension, 0) + 1
+    for d in DIMENSION_IDS:
+        if per_dimension.get(d, 0) > MAX_FINDINGS_PER_DIMENSION:
+            out.append(f"findings: {per_dimension[d]} for {d}, at most {MAX_FINDINGS_PER_DIMENSION}")
+    for i, f in enumerate(syn.findings):
+        if not _FRAME.search(f.when) and not _TIMESTAMP.search(f.when):
+            out.append(f"findings[{i}].when: cites no timestamp or frame id")
+
+    for name in CLOSING_LISTS:
+        n = len(getattr(syn, name))
+        if n > MAX_CLOSING:
+            out.append(f"{name}: {n} entries, at most {MAX_CLOSING}")
+
+    for i, note in enumerate(syn.frame_notes):
+        words = len(note.note.split())
+        if words >= NOTE_WORDS_UNDER:
+            out.append(f"frame_notes[{i}].note: {words} words, the limit is under {NOTE_WORDS_UNDER}")
+    missing = ctx.frames_sent - {n.frame_id for n in syn.frame_notes}
+    if missing:
+        out.append(f"frame_notes: no note for {', '.join(sorted(missing))}")
+
+    for field_name, items in (("findings", syn.findings), ("references", syn.references)):
+        for i, item in enumerate(items):
+            if _SENTENCE_BREAK.search(item.evidence):
+                out.append(f"{field_name}[{i}].evidence: more than one sentence")
+    return out
 
 
 def parse_synthesis(text: str, ctx: SynthesisContext) -> Synthesis:

@@ -7,9 +7,13 @@ All LLM output must be treated as untrusted and validated explicitly.
 The model's reply, and every cache entry (a stored reply), is parsed and
 validated by `synthesis.parse_synthesis` against what the request carried
 before anything uses it. A reply that fails is discarded, never cached, and
-the run's notes list its problems; its cost stays in the ledger. There is one
-request per run and no retry; the batch wait is bounded by `batch_wait_s` and
-SDK retries by `retries`.
+the run's notes list its problems; its cost stays in the ledger. A valid
+reply that departs from the caps and form the prompt asks for (too many
+scenes, beats, findings or closing entries, long frame notes, beats not in
+`mm:ss — what happens` form; see `synthesis.form_departures`) is kept as
+returned: the result lists every departure in `form_departures`, the notes
+say so, and the log has a warning. There is one request per run and no retry;
+the batch wait is bounded by `batch_wait_s` and SDK retries by `retries`.
 
 Claude accepts text and still images (JPEG, PNG, GIF, WebP) — not audio or
 video. So what leaves this machine is: downscaled JPEG stills, the transcript
@@ -36,7 +40,7 @@ from PIL import Image
 
 from .rubric import DIMENSIONS, SCALE
 from .speech import clock
-from .synthesis import SYNTH_SCHEMA, SynthesisContext, SynthesisInvalid, parse_synthesis
+from .synthesis import SYNTH_SCHEMA, SynthesisContext, SynthesisInvalid, form_departures, parse_synthesis
 
 LOG = logging.getLogger("video-analyze")
 
@@ -229,9 +233,13 @@ class Analyst:
     # ── one request ──
     def _reject(self, what: str, problems: list[str]) -> None:
         """Record why model output was not used: a bounded note, and every problem in the log."""
+        self._record(f"{what} ({len(problems)} problem{'' if len(problems) == 1 else 's'})", problems)
+
+    def _record(self, what: str, problems: list[str]) -> None:
+        """A note naming at most NOTE_PROBLEMS of `problems`; the log gets them all."""
         shown = "; ".join(problems[:NOTE_PROBLEMS])
         more = f"; and {len(problems) - NOTE_PROBLEMS} more" if len(problems) > NOTE_PROBLEMS else ""
-        self.notes.append(f"{what} ({len(problems)} problem{'' if len(problems) == 1 else 's'}): {shown}{more}.")
+        self.notes.append(f"{what}: {shown}{more}.")
         LOG.warning("model: %s: %s", what, "; ".join(problems))
 
     def call(self, name: str, content: list[dict], schema: dict, max_tokens: int,
@@ -507,17 +515,24 @@ class Analyst:
         Everything goes in a single request so each still is paid for once and
         the model judges the stills, transcript and measurements together.
         `synthesis` is the validated reply as plain data, or None with the
-        reason in `notes`.
+        reason in `notes`. `form_departures` lists where a kept reply departs
+        from the caps and form the prompt asks for; nothing is cut to fit.
         """
         plan = self.build(analysis, transcript_text, screenplay_text)
         result: dict = {"model": self.cfg.model, "capabilities": self.caps, "frames_sent": plan["frames"],
                         "near_duplicate_stills_skipped": plan["near_duplicates_skipped"],
-                        "batch": self.cfg.batch, "synthesis": None, "stopped": None}
+                        "batch": self.cfg.batch, "synthesis": None, "form_departures": [], "stopped": None}
         try:
             ctx = plan["context"]
             synth = self.call("analysis", plan["content"], SYNTH_SCHEMA, MAX_OUTPUT_TOKENS,
                               parse=lambda text: parse_synthesis(text, ctx))
-            result["synthesis"] = synth.to_dict() if synth is not None else None
+            if synth is not None:
+                result["synthesis"] = synth.to_dict()
+                result["form_departures"] = departures = form_departures(synth, ctx)
+                if departures:
+                    n = len(departures)
+                    self._record(f"The analysis departs from the requested form in {n} "
+                                 f"place{'' if n == 1 else 's'} and was kept as returned", departures)
         except BudgetExceeded as e:
             result["stopped"] = str(e)
             self.notes.append(f"Nothing was sent: {e}.")

@@ -42,7 +42,7 @@ from types import SimpleNamespace  # noqa: E402
 sys.path.insert(0, str(HERE))
 
 import main as M  # noqa: E402
-from va import llm, media, report, rubric, speech, text as textlib  # noqa: E402
+from va import llm, media, report, rubric, speech, synthesis, text as textlib  # noqa: E402
 
 OK: list[tuple[str, bool]] = []
 
@@ -168,8 +168,21 @@ def closed(schema) -> bool:
 check("schemas: every object is closed with all properties required",
       closed(llm.SYNTH_SCHEMA))
 
+NUMBER_WORDS = {5: "five", 6: "six", 12: "twelve"}
+check("prompt: the caps the prompt states are the caps the code checks",
+      f"at most {NUMBER_WORDS[synthesis.MAX_FINDINGS_PER_DIMENSION]} findings per dimension" in llm.SYSTEM
+      and f"at most {NUMBER_WORDS[synthesis.MAX_SCENES]} scenes with up to "
+          f"{NUMBER_WORDS[synthesis.MAX_BEATS]} beats each" in llm.SYSTEM
+      and "(each beat written as `mm:ss \u2014 what happens`)" in llm.SYSTEM
+      and f"at most {NUMBER_WORDS[synthesis.MAX_CLOSING]} entries in each closing list" in llm.SYSTEM
+      and f"one note of under {synthesis.NOTE_WORDS_UNDER} words per still" in llm.SYSTEM
+      and "Keep each evidence string to one sentence" in llm.SYSTEM
+      and "what works, what does not, techniques worth reusing, and improvements" in llm.SYSTEM
+      and len(synthesis.CLOSING_LISTS) == 4)
+
 SYNTH = {"summary": "A test.", "premise": "Bars and tone.",
-         "frame_notes": [{"frame_id": "F001", "note": "colour bars"}],
+         "frame_notes": [{"frame_id": "F001", "note": "colour bars"},
+                         {"frame_id": "F002", "note": "tone card"}],
          "scenes": [{"start_s": 0.0, "end_s": 3.0, "kind": "content", "title": "Open", "purpose": "Sets up.", "beats": ["00:01 — bars appear"]},
                     {"start_s": 3.0, "end_s": 6.0, "kind": "sponsor_or_ad", "title": "Sponsor read", "purpose": "Ad.", "beats": []}],
          "scores": [{"dimension": d, "score": 0 if d == "sound" else 3, "rationale": "why", "confidence": "low"}
@@ -323,6 +336,8 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
               and caps["audio_input"] is False)
         check("model: the whole analysis is one request", len(fake.sent) == 1 and res["synthesis"]["summary"] == "A test."
               and res["frames_sent"] == len(a["frames"]))
+        check("model: a reply in the requested form has no departures and no departure note",
+              res["form_departures"] == [] and not any("departs" in n for n in res["notes"]))
         first = fake.sent[0]
         imgs = [b for b in first["messages"][0]["content"] if b["type"] == "image"]
         check("model: request uses fallback beta, adaptive thinking, effort and a JSON schema",
@@ -468,6 +483,29 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
         _, c20, res20 = model_run("c20", screenplay="INT. LAB - DAY. Bars appear.")
         check("validation: skipping the comparison when a screenplay was sent is rejected",
               rejected(res20, c20, "c20", "a screenplay was sent"))
+
+        # Caps and form the prompt asks for: a departure is kept as returned and reported, never cut.
+        over = dict(SYNTH, scenes=[dict(SYNTH["scenes"][0], beats=["00:01 \u2014 bars appear"] * 6),
+                                   SYNTH["scenes"][1]],
+                    strengths=["s"] * 7)
+        want = ["scenes[0].beats: 6 beats, at most 5", "strengths: 7 entries, at most 6"]
+        _, c24, res24 = model_run("c24", texts=[json.dumps(over)])
+        check("form: an over-cap reply is kept whole, cached, and its departures listed and noted",
+              res24["synthesis"] is not None and len(res24["synthesis"]["scenes"][0]["beats"]) == 6
+              and len(res24["synthesis"]["strengths"]) == 7 and res24["form_departures"] == want
+              and len(list((tmp / "c24").glob("*.json"))) == 1
+              and any("departs from the requested form in 2 places and was kept as returned" in n
+                      and all(w in n for w in want) for n in res24["notes"]))
+        _, c25, res25 = model_run("c24", texts=[json.dumps(over)])
+        check("form: a cached over-cap reply is reported the same way",
+              c25.sent == [] and res25["form_departures"] == want)
+        flood = dict(SYNTH, strengths=["s"] * 7,
+                     frame_notes=[dict(SYNTH["frame_notes"][0], note="word " * 30), SYNTH["frame_notes"][1]],
+                     scenes=[dict(SYNTH["scenes"][0], beats=["bars"] * 12), SYNTH["scenes"][1]])
+        _, _, res26 = model_run("c26", texts=[json.dumps(flood)])
+        check("form: the departure note is bounded; every departure is still in the result",
+              len(res26["form_departures"]) == 15
+              and any("in 15 places" in n and "and 7 more" in n for n in res26["notes"]))
 
         # A cache entry is model output too: one that no longer validates is ignored and replaced.
         model_run("c21")

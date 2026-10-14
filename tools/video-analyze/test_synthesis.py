@@ -6,7 +6,9 @@ model. A valid analysis parses into the typed `Synthesis`. Malformed JSON,
 incomplete objects, unknown fields, wrong types, out-of-range numbers,
 references to frames or moments that do not exist, and claims about material
 that was never sent each raise `SynthesisInvalid` with a problem naming the
-defect. It needs only the standard library.
+defect. The economy caps and formats the prompt asks for are checked by
+`form_departures`, which reports each departure without rejecting the reply.
+It needs only the standard library.
 
 Run: python3 test_synthesis.py   (prints "N/M passed"; exit status 1 on failure)
 """
@@ -34,7 +36,8 @@ def valid() -> dict:
         "summary": "A short explainer about colour.",
         "premise": "Colour changes how a scene feels.",
         "frame_notes": [{"frame_id": "F001", "note": "Warm palette, centred subject."},
-                        {"frame_id": "F003", "note": "Cool palette, wide shot."}],
+                        {"frame_id": "F003", "note": "Cool palette, wide shot."},
+                        {"frame_id": "F002", "note": "Subject at the window."}],
         "scenes": [
             {"start_s": 0.0, "end_s": 30.0, "kind": "content", "title": "Warm", "purpose": "Sets the mood.",
              "beats": ["00:02 — the subject enters", "00:29 — the light turns"]},
@@ -110,6 +113,130 @@ class Valid(unittest.TestCase):
         d["scenes"][2]["end_s"] = 60.9           # clock rounding at the end of the video
         d["scenes"][1]["beats"] = ["00:29 — wide shot"]   # mm:ss truncates 29.x
         S.parse_synthesis(json.dumps(d), CTX)
+
+
+class FormDepartures(unittest.TestCase):
+    """The prompt's caps and formats: reported by form_departures, never a reason to reject."""
+
+    def departures(self, d: dict, ctx: S.SynthesisContext = CTX) -> list[str]:
+        return S.form_departures(S.parse_synthesis(json.dumps(d), ctx), ctx)
+
+    def assertDeparts(self, d: dict, *needles: str, ctx: S.SynthesisContext = CTX) -> list[str]:
+        got = self.departures(d, ctx)
+        text = "\n".join(got)
+        for n in needles:
+            self.assertIn(n, text)
+        return got
+
+    def test_valid_fixture_has_none(self):
+        self.assertEqual(self.departures(valid()), [])
+
+    def test_scene_cap(self):
+        d = valid()
+        d["scenes"] = [{"start_s": float(i * 4), "end_s": float(i * 4 + 4), "kind": "content",
+                        "title": f"S{i}", "purpose": "P.", "beats": []} for i in range(S.MAX_SCENES)]
+        self.assertEqual(self.departures(d), [])
+        d["scenes"].append({"start_s": 48.0, "end_s": 52.0, "kind": "content", "title": "Extra",
+                            "purpose": "P.", "beats": []})
+        self.assertEqual(self.departures(d), [f"scenes: 13 scenes, at most {S.MAX_SCENES}"])
+
+    def test_beat_cap(self):
+        d = valid()
+        d["scenes"][0]["beats"] = [f"00:{i:02d} — beat {i}" for i in range(1, S.MAX_BEATS + 1)]
+        self.assertEqual(self.departures(d), [])
+        d["scenes"][0]["beats"].append("00:20 — one too many")
+        self.assertEqual(self.departures(d), [f"scenes[0].beats: 6 beats, at most {S.MAX_BEATS}"])
+
+    def test_findings_per_dimension_cap(self):
+        d = valid()
+        one = d["findings"][1]
+        d["findings"] += [dict(one) for _ in range(S.MAX_FINDINGS_PER_DIMENSION - 1)]
+        self.assertEqual(self.departures(d), [])
+        d["findings"].append(dict(one))
+        self.assertEqual(self.departures(d), [
+            f"findings: 6 for narrative, at most {S.MAX_FINDINGS_PER_DIMENSION}"])
+
+    def test_closing_list_caps(self):
+        d = valid()
+        for name in S.CLOSING_LISTS:
+            d[name] = [d[name][0]] * S.MAX_CLOSING
+        d["improvements"] = [dict(d["improvements"][0], priority=i + 1) for i in range(S.MAX_CLOSING)]
+        self.assertEqual(self.departures(d), [])
+        for name in S.CLOSING_LISTS:
+            d[name] = d[name] + [d[name][-1]]
+        got = self.departures(d)
+        self.assertEqual(got, [f"{n}: 7 entries, at most {S.MAX_CLOSING}" for n in S.CLOSING_LISTS])
+
+    def test_closing_lists_are_the_four_the_prompt_names(self):
+        self.assertEqual(S.CLOSING_LISTS, ("strengths", "weaknesses", "reusable_techniques", "improvements"))
+
+    def test_note_word_limit(self):
+        d = valid()
+        d["frame_notes"][0]["note"] = " ".join(["word"] * (S.NOTE_WORDS_UNDER - 1))
+        self.assertEqual(self.departures(d), [])
+        d["frame_notes"][0]["note"] = " ".join(["word"] * S.NOTE_WORDS_UNDER)
+        self.assertEqual(self.departures(d), [
+            f"frame_notes[0].note: 25 words, the limit is under {S.NOTE_WORDS_UNDER}"])
+
+    def test_still_without_a_note(self):
+        d = valid()
+        del d["frame_notes"][2]
+        self.assertEqual(self.departures(d), ["frame_notes: no note for F002"])
+
+    def test_beat_without_leading_timestamp(self):
+        d = valid()
+        d["scenes"][1]["beats"] = ["wide shot at 00:31"]
+        self.assertEqual(self.departures(d), [
+            "scenes[1].beats[0]: does not start with a mm:ss timestamp"])
+
+    def test_beat_with_wrong_separator(self):
+        d = valid()
+        d["scenes"][1]["beats"] = ["00:31 - wide shot", "00:32 wide shot", "00:33 —"]
+        got = self.departures(d)
+        self.assertEqual(len(got), 3)
+        for j in range(3):
+            self.assertIn(f"scenes[1].beats[{j}]: not in the form \"mm:ss \u2014 what happens\"", got[j])
+
+    def test_long_timestamp_beat_is_in_form(self):
+        d = valid()
+        d["scenes"][1]["beats"] = ["00:00:31.5 — wide shot"]
+        self.assertEqual(self.departures(d), [])
+
+    def test_evidence_of_two_sentences(self):
+        d = valid()
+        d["findings"][0]["evidence"] = "Warm stills open it. Cool stills close it."
+        d["references"][0]["evidence"] = "Symmetry! Pastels."
+        self.assertEqual(self.departures(d), ["findings[0].evidence: more than one sentence",
+                                              "references[0].evidence: more than one sentence"])
+
+    def test_evidence_with_abbreviation_and_decimal_is_one_sentence(self):
+        d = valid()
+        d["findings"][0]["evidence"] = "Contrast rises 2.5 times, e.g. in the wide shot."
+        self.assertEqual(self.departures(d), [])
+
+    def test_when_without_a_moment(self):
+        d = valid()
+        d["findings"][2]["when"] = "throughout"
+        self.assertEqual(self.departures(d), [
+            "findings[2].when: cites no timestamp or frame id"])
+
+    def test_over_cap_reply_still_parses(self):
+        d = valid()
+        d["scenes"][0]["beats"] = ["00:01 — x"] * 9
+        self.assertIsInstance(S.parse_synthesis(json.dumps(d), CTX), S.Synthesis)
+
+    def test_adversarial_flood_is_one_message(self):
+        d = valid()
+        d["scenes"] = [{"start_s": i * 0.05, "end_s": i * 0.05 + 0.05, "kind": "content",
+                        "title": "t", "purpose": "p", "beats": []} for i in range(1000)]
+        self.assertEqual(self.departures(d), ["scenes: 1000 scenes, at most 12"])
+
+    def test_departures_do_not_mask_rejections(self):
+        d = valid()
+        d["scenes"][1]["beats"] = ["00:10 — flashback"] * 9
+        with self.assertRaises(S.SynthesisInvalid) as cm:
+            S.parse_synthesis(json.dumps(d), CTX)
+        self.assertIn("scenes[1].beats[0]: 00:10 is outside the scene", "\n".join(cm.exception.problems))
 
 
 class Invalid(unittest.TestCase):
