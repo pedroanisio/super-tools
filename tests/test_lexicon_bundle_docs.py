@@ -96,6 +96,13 @@ class CanonicalSurfaceTests(unittest.TestCase):
         self.assertNotIn("first seen", text)
         self.assertIn("most frequent casing", text)
 
+    def test_readme_does_not_tie_the_ulid_to_the_surface_source(self):
+        # sample_lexicon elects ulid 01A-T (source 01A) and canonical "Brazil"
+        # (source 01B): the two are elected independently.
+        readme = re.sub(r"\s+", " ", (TOOL_DIR / "README.md").read_text(encoding="utf-8"))
+        self.assertNotIn("the same source that supplies the canonical surface", readme)
+        self.assertIn("elected independently", readme)
+
 
 if __name__ == "__main__":
     unittest.main()

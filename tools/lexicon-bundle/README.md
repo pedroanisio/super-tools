@@ -16,8 +16,8 @@ each entry traces back to exactly where it came from.
 
 - **One canonical ID per type.** Each source already minted its own ULID for the word; the
   bundle **elects one** of them as the entry's canonical `ulid` — the one from its earliest
-  occurrence (the same source that supplies the canonical surface) — and reorganizes every
-  reference under it. The other source ULIDs survive in provenance as `source_ulid` aliases,
+  occurrence (elected independently of the canonical surface, which may come from another
+  source) — and reorganizes every reference under it. The other source ULIDs survive in provenance as `source_ulid` aliases,
   so nothing is lost.
 - **One canonical form per type.** The dedup key is the casefolded `token` doc-envelope
   already mints (it casefolds within each document), so case is unified corpus-wide by
