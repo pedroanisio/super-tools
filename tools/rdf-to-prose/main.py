@@ -64,7 +64,7 @@ Usage
 # EXAMPLES
 #     rdf-to-prose graph.ttl -o prose.html
 #     rdf-to-prose graph.ttl --by-subject --no-embed > prose.html
-#     pos-to-rdf annotated.json | rdf-to-prose /dev/stdin -f turtle -o prose.html
+#     pos-to-rdf annotated.json --stdout | rdf-to-prose /dev/stdin -f turtle -o prose.html
 # EXIT STATUS
 #     0  ok      non-zero  parse/IO error
 # ENVIRONMENT
