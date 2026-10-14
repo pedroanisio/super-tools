@@ -1,0 +1,229 @@
+"""Render a validated Article to a PDF with ReportLab (rdf-article-pdf, step 3).
+
+Kept apart from main.py so that ReportLab is loaded only once an article has
+passed validation: main() reaches its invalid-output path, and its tests run,
+without ReportLab installed.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT
+from reportlab.lib.pagesizes import LETTER
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import inch
+from reportlab.platypus import (
+    Flowable,
+    HRFlowable,
+    KeepTogether,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+from article import Article
+
+# --- palette -------------------------------------------------------------- #
+INK = colors.HexColor("#15110d")
+ACCENT = colors.HexColor("#9c2b1b")      # terracotta
+ACCENT_DK = colors.HexColor("#6f1d12")
+PAPER = colors.HexColor("#faf7f0")
+RULE = colors.HexColor("#d8cfbe")
+MUTED = colors.HexColor("#6a6055")
+
+
+class TimelineDiagram(Flowable):
+    """A drawn vertical timeline: a spine with alternating marker/event nodes."""
+
+    def __init__(self, items, width, row_h=46):
+        super().__init__()
+        self.items = items
+        self.width = width
+        self.row_h = row_h
+        self.height = row_h * len(items) + 10
+
+    def wrap(self, availWidth, availHeight):
+        self.width = availWidth
+        return availWidth, self.height
+
+    def draw(self):
+        c = self.canv
+        spine_x = 1.35 * inch
+        top = self.height - 6
+        c.setStrokeColor(RULE)
+        c.setLineWidth(2)
+        c.line(spine_x, 10, spine_x, top)
+
+        for i, item in enumerate(self.items):
+            y = top - i * self.row_h - 6
+            # node dot
+            c.setFillColor(ACCENT)
+            c.setStrokeColor(PAPER)
+            c.setLineWidth(2)
+            c.circle(spine_x, y - 6, 5, stroke=1, fill=1)
+            # marker (left of spine)
+            c.setFillColor(ACCENT_DK)
+            c.setFont("Helvetica-Bold", 10)
+            c.drawRightString(spine_x - 14, y - 9, item.marker)
+            # event (right of spine)
+            c.setFillColor(INK)
+            c.setFont("Helvetica", 10)
+            text = item.event
+            self._wrapped(c, text, spine_x + 14, y - 9,
+                          self.width - spine_x - 18)
+
+    def _wrapped(self, c, text, x, y, max_w):
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        words, line, ly = text.split(), "", y
+        for w in words:
+            trial = (line + " " + w).strip()
+            if stringWidth(trial, "Helvetica", 10) > max_w and line:
+                c.drawString(x, ly, line)
+                ly -= 12
+                line = w
+            else:
+                line = trial
+        if line:
+            c.drawString(x, ly, line)
+
+
+def _styles():
+    ss = getSampleStyleSheet()
+    ss.add(ParagraphStyle("Kicker", parent=ss["Normal"], fontName="Helvetica-Bold",
+                          fontSize=10.5, textColor=ACCENT, leading=13,
+                          spaceAfter=6, alignment=TA_LEFT,
+                          # letter spacing emulated via uppercase in render
+                          ))
+    ss.add(ParagraphStyle("Head", parent=ss["Title"], fontName="Times-Bold",
+                          fontSize=30, leading=33, textColor=INK,
+                          spaceAfter=8, alignment=TA_LEFT))
+    ss.add(ParagraphStyle("Standfirst", parent=ss["Normal"], fontName="Times-Italic",
+                          fontSize=14.5, leading=20, textColor=colors.HexColor("#3a342c"),
+                          spaceAfter=10, alignment=TA_LEFT))
+    ss.add(ParagraphStyle("Byline", parent=ss["Normal"], fontName="Helvetica-Bold",
+                          fontSize=9.5, textColor=INK, leading=13, spaceAfter=1))
+    ss.add(ParagraphStyle("Dateline", parent=ss["Normal"], fontName="Helvetica",
+                          fontSize=9.5, textColor=MUTED, leading=13, spaceAfter=14))
+    ss.add(ParagraphStyle("SectionHead", parent=ss["Heading2"], fontName="Times-Bold",
+                          fontSize=15, leading=19, textColor=ACCENT_DK,
+                          spaceBefore=16, spaceAfter=6))
+    ss.add(ParagraphStyle("Body", parent=ss["BodyText"], fontName="Times-Roman",
+                          fontSize=11.5, leading=16.5, alignment=TA_JUSTIFY,
+                          spaceAfter=9, firstLineIndent=16))
+    ss.add(ParagraphStyle("BodyLead", parent=ss["Body"], firstLineIndent=0))
+    ss.add(ParagraphStyle("CardTitle", parent=ss["Normal"], fontName="Helvetica-Bold",
+                          fontSize=11, textColor=PAPER, leading=14))
+    ss.add(ParagraphStyle("CardLabel", parent=ss["Normal"], fontName="Helvetica-Bold",
+                          fontSize=8.5, textColor=MUTED, leading=11))
+    ss.add(ParagraphStyle("CardValue", parent=ss["Normal"], fontName="Times-Roman",
+                          fontSize=10.5, textColor=INK, leading=13))
+    ss.add(ParagraphStyle("Quote", parent=ss["Normal"], fontName="Times-Italic",
+                          fontSize=17, leading=23, textColor=ACCENT_DK,
+                          alignment=TA_CENTER, spaceBefore=6, spaceAfter=4,
+                          leftIndent=20, rightIndent=20))
+    ss.add(ParagraphStyle("QuoteAttr", parent=ss["Normal"], fontName="Helvetica-Bold",
+                          fontSize=9.5, textColor=MUTED, alignment=TA_CENTER,
+                          spaceAfter=6))
+    ss.add(ParagraphStyle("DiagramTitle", parent=ss["Normal"], fontName="Helvetica-Bold",
+                          fontSize=12, textColor=ACCENT_DK, leading=15, spaceAfter=8))
+    return ss
+
+
+def esc(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def key_facts_card(article: Article, ss, width):
+    body_rows = []
+    for f in article.key_facts:
+        body_rows.append([
+            Paragraph(esc(f.label).upper(), ss["CardLabel"]),
+            Paragraph(esc(f.value), ss["CardValue"]),
+        ])
+    inner = Table(body_rows, colWidths=[width * 0.42, width * 0.58])
+    inner.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("LINEBELOW", (0, 0), (-1, -2), 0.4, RULE),
+    ]))
+    card = Table([[Paragraph("AT A GLANCE", ss["CardTitle"])], [inner]],
+                 colWidths=[width])
+    card.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), ACCENT),
+        ("TOPPADDING", (0, 0), (0, 0), 6),
+        ("BOTTOMPADDING", (0, 0), (0, 0), 6),
+        ("LEFTPADDING", (0, 0), (0, 0), 10),
+        ("BACKGROUND", (0, 1), (0, 1), colors.HexColor("#f0eadd")),
+        ("TOPPADDING", (0, 1), (0, 1), 8),
+        ("BOTTOMPADDING", (0, 1), (0, 1), 8),
+        ("LEFTPADDING", (0, 1), (0, 1), 10),
+        ("RIGHTPADDING", (0, 1), (0, 1), 10),
+        ("BOX", (0, 0), (-1, -1), 0.5, ACCENT),
+    ]))
+    return card
+
+
+def render(article: Article, out_path: Path) -> None:
+    ss = _styles()
+    doc = SimpleDocTemplate(
+        str(out_path), pagesize=LETTER,
+        leftMargin=0.95 * inch, rightMargin=0.95 * inch,
+        topMargin=0.8 * inch, bottomMargin=0.8 * inch,
+        title=article.headline,
+    )
+    content_w = doc.width
+    flow = []
+
+    flow.append(Paragraph(esc(article.kicker).upper(), ss["Kicker"]))
+    flow.append(HRFlowable(width="100%", thickness=2, color=ACCENT,
+                           spaceBefore=0, spaceAfter=8))
+    flow.append(Paragraph(esc(article.headline), ss["Head"]))
+    flow.append(Paragraph(esc(article.standfirst), ss["Standfirst"]))
+    byline = article.byline.strip()
+    byline = byline[3:].lstrip() if byline[:3].lower() == "by " else byline
+    flow.append(Paragraph("By " + esc(byline), ss["Byline"]))
+    flow.append(Paragraph(esc(article.dateline), ss["Dateline"]))
+
+    # Key-facts card floated as a full-width band under the masthead.
+    flow.append(key_facts_card(article, ss, content_w))
+    flow.append(Spacer(1, 14))
+
+    # Body sections.
+    for si, sec in enumerate(article.sections):
+        flow.append(Paragraph(esc(sec.heading), ss["SectionHead"]))
+        paras = [p for p in sec.body.split("\n\n") if p.strip()]
+        for pi, para in enumerate(paras):
+            style = ss["BodyLead"] if (si == 0 and pi == 0) else ss["Body"]
+            flow.append(Paragraph(esc(para.strip()), style))
+
+        # Drop a pull quote in after the first section.
+        if si == 0:
+            pq = article.pull_quote
+            flow.append(Spacer(1, 4))
+            flow.append(HRFlowable(width="40%", thickness=1.5, color=ACCENT))
+            flow.append(Paragraph("“" + esc(pq.text) + "”", ss["Quote"]))
+            flow.append(Paragraph("— " + esc(pq.attribution), ss["QuoteAttr"]))
+            flow.append(HRFlowable(width="40%", thickness=1.5, color=ACCENT))
+            flow.append(Spacer(1, 8))
+
+    # Timeline diagram (validation guarantees 5 to 8 entries).
+    block = [Paragraph("How it unfolded", ss["DiagramTitle"]),
+             HRFlowable(width="100%", thickness=0.7, color=RULE,
+                        spaceAfter=8),
+             TimelineDiagram(article.timeline, content_w)]
+    flow.append(Spacer(1, 10))
+    flow.append(KeepTogether(block))
+
+    def paint_bg(canvas, _doc):
+        canvas.saveState()
+        canvas.setFillColor(PAPER)
+        canvas.rect(0, 0, LETTER[0], LETTER[1], stroke=0, fill=1)
+        canvas.restoreState()
+
+    doc.build(flow, onFirstPage=paint_bg, onLaterPages=paint_bg)
