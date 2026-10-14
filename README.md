@@ -138,17 +138,27 @@ dependency-free.)
 
 ## Setup
 
-Add `bin/` to your `PATH` once:
+Run once from the root of your clone:
 
 ```sh
-./setup.sh            # appends a guarded block to your shell rc (~/.zshrc)
+./setup.sh            # see below; safe to re-run
 exec $SHELL           # reload, or open a new terminal
 ```
 
-Or do it manually:
+`setup.sh` does two things, each skipped when already done:
+
+- appends a guarded `export PATH=".../bin:$PATH"` line for this clone's `bin/` to
+  `~/.bashrc` when your `$SHELL` is bash, and to `~/.zshrc` for any other shell;
+- creates the repo-root `.venv` the `make` targets run in (`uv venv`, or
+  `python3 -m venv` without uv) and installs
+  [`requirements-dev.txt`](requirements-dev.txt), the test dependencies of
+  `make test`, into it.
+
+Or do it by hand, with your clone's path:
 
 ```sh
-export PATH="$HOME/codebases/super-tools/bin:$PATH"
+export PATH="/path/to/super-tools/bin:$PATH"
+uv venv .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
 ```
 
 ## Adding a tool
@@ -202,11 +212,13 @@ holds space-separated search tags (see "Finding tools" below).
 `st-man` is the repo-wide processor:
 
 ```sh
-st-man                  # whatis-style list of every tool + its summary
-st-man --search webpage # find tools by keyword/tag (apropos over names + KEYWORDS)
-st-man mytool           # render one tool's full manpage (bold headers on a TTY)
-st-man --check          # exit non-zero if any tool lacks a manpage (CI gate)
-st-man --index TOOLS.md # regenerate a Markdown index of all tools
+st-man                   # whatis-style list of every tool + its summary
+st-man --list            # the same list
+st-man --search webpage  # find tools by keyword/tag (apropos over names + KEYWORDS)
+st-man --apropos webpage # the same search
+st-man mytool            # render one tool's full manpage (bold headers on a TTY)
+st-man --check           # exit non-zero if a tool lacks a manpage or --help (make conform runs it)
+st-man --index TOOLS.md  # write a Markdown index of all tools
 ```
 
 It looks for the block in `bin/<tool>` first, then the tool's source under
@@ -344,7 +356,8 @@ API guarantees:
 
 ## Checks
 
-One command gates the whole repo — run it before a commit and in CI:
+One command gates the whole repo — run it before every commit (the repo has no CI
+configuration, so nothing runs it for you):
 
 ```sh
 make check        # conform + lint + test (bare `make` does the same)
@@ -354,14 +367,18 @@ It runs three phases and fails on the first problem:
 
 - **conform** — every tool is strict to the concepts above: `st-man --check` (MANPAGE
   block + side-effect-free `--help`), the executable bit + shebang on each `bin/`
-  entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`, and
-  `var/` purity (nothing committed under `var/`).
+  entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`,
+  `var/` purity (nothing committed under `var/`), and this README's generated
+  blocks being current (`make docs` regenerates them).
 - **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass,
   `sh -n` over every launcher, `cargo clippy` for each Rust crate, and `tsc` for each
   `tools/*/tsconfig.json` project (Node runs TypeScript by stripping its types without
   checking them; this step is the check). The step needs each project's pinned
   `tsc`: `make ts-deps` installs them (`npm ci --ignore-scripts --prefix tools/<name>`).
-- **test** — the repo `tests/` unittest suite plus each tool's self-test script.
+- **test** — the repo `tests/` unittest suite (its imports come from
+  `requirements-dev.txt`), each tool's Python self-test script
+  (`tools/*/test_*.py`), the Node suites (`node --test` over
+  `tools/*/test/*.test.ts`), and `cargo test` for each Rust crate.
 
 Single phases: `make conform` / `make lint` / `make test`. Heavier per-tool `pytest`
 suites run via `make test-tools` (`make deps-test` installs pytest first); `make
