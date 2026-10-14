@@ -109,6 +109,8 @@ A task kind can declare a check, the same way a stage declares an exit check: a 
 
 A reply whose check fails is marked unverified in the queue and in `govern desk`. Its content is kept, but nothing presents it as checked. Kinds with no check are shown as "shape only", so the gap stays visible instead of hidden.
 
+*As built:* a check is declared on the profile (`check` in its capabilities file), in the queue's `config.json` (`checks`, by reply kind) or built in (REVIEW file:line references). It runs inside the dispatcher before the reply is filed, with its own log under `queue/replychecks/`, not through `jobs.start`, which is bound to a lane and would leave the mark off the queue record. A check that cannot run (missing binary, timeout, kill) is unverified.
+
 ### 3.6 A resource registry with locks — M
 
 **Principles:** cost is always visible; govern governs existing machines and services.
