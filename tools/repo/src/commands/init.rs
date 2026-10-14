@@ -107,7 +107,7 @@ pub fn run(json: bool) -> i32 {
 mod tests {
     use super::BUILTIN_DOCS;
     use crate::plugin::builtin::asset_lint::{RefMention, assert_clean, check_asset};
-    use crate::plugin::builtin::skills::ships_repo_reference;
+    use crate::plugin::builtin::skills::ships_repo_asset;
 
     /// Every document `repo init` writes is non-empty, complete,
     /// newline-terminated, and only points at shipped references.
@@ -117,8 +117,8 @@ mod tests {
         for (name, content) in BUILTIN_DOCS {
             let label = format!("docs/{name}");
             problems.extend(check_asset(&label, content, &|m| match m {
-                RefMention::Repo(name) => ships_repo_reference(name),
-                RefMention::Bundle(_) => false,
+                RefMention::Repo(dir, name) => ships_repo_asset(*dir, name),
+                RefMention::Bundle(..) => false,
             }));
         }
         assert_clean(&problems);

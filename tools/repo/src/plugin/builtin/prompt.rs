@@ -526,8 +526,10 @@ mod tests {
         for prompt in DEFAULTS {
             let label = format!("prompts/{}", prompt.filename);
             problems.extend(check_asset(&label, prompt.content, &|m| match m {
-                RefMention::Repo(name) => crate::plugin::builtin::skills::ships_repo_reference(name),
-                RefMention::Bundle(_) => false,
+                RefMention::Repo(dir, name) => {
+                    crate::plugin::builtin::skills::ships_repo_asset(*dir, name)
+                }
+                RefMention::Bundle(..) => false,
             }));
         }
         assert_clean(&problems);

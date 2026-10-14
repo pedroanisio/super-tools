@@ -4452,42 +4452,50 @@ mod tests {
         }
     }}
 
-/// Whether `repo skills init` writes `name` into `.repo/references/`.
+/// Whether `repo skills init` writes `name` into `.repo/<dir>/`.
 ///
-/// Lets other modules' asset tests resolve `.repo/references/...` mentions
-/// against the table that actually ships them.
+/// Lets other modules' asset tests resolve `.repo/<dir>/...` mentions against
+/// the table that actually ships them. Init writes references to
+/// `.repo/references/` and nothing to `.repo/examples/` or `.repo/templates/`
+/// (a skill's examples go to `.repo/skills/examples/`).
 #[cfg(test)]
-pub(crate) fn ships_repo_reference(name: &str) -> bool {
-    BUILTIN_REFERENCES.iter().any(|asset| asset.filename == name)
+pub(crate) fn ships_repo_asset(dir: crate::plugin::builtin::asset_lint::AssetDir, name: &str) -> bool {
+    use crate::plugin::builtin::asset_lint::AssetDir;
+    match dir {
+        AssetDir::References => BUILTIN_REFERENCES.iter().any(|asset| asset.filename == name),
+        AssetDir::Examples | AssetDir::Templates => false,
+    }
 }
 
 /// Every embedded default asset, enumerated from the embedding tables above,
 /// is non-empty, complete, newline-terminated, and only points at
-/// `references/...` files that are shipped alongside it.
+/// `references/`, `examples/` and `templates/` files that are shipped or
+/// installed alongside it.
 #[cfg(test)]
 mod embedded_asset_integrity {
     use super::*;
     use crate::plugin::builtin::asset_lint::{
-        RefMention, assert_clean, check_asset, reference_mentions,
+        AssetDir, RefMention, assert_clean, check_asset, reference_mentions,
     };
     use std::io::Read as _;
 
-    /// References a packaged `.skill` archive points at but does not contain.
+    /// Files a packaged `.skill` archive points at but does not contain.
     ///
     /// These archives were packaged without the listed files, and no source
     /// for them exists in this repository, so they cannot be restored here.
     /// The list only shrinks: an entry that starts resolving fails the test
-    /// until it is removed, and any unresolved reference not listed fails it.
-    const KNOWN_UNSHIPPED_ZIP_REFERENCES: &[(&str, &str)] = &[
-        ("bsl.skill", "bsl_spec_v0.1.md"),
-        ("conceptual-codebase-analysis.skill", "architecture-map-svg.md"),
-        ("conceptual-codebase-analysis.skill", "ir-schema.md"),
-        ("conceptual-codebase-analysis.skill", "output-schema.ts"),
-        ("conceptual-codebase-analysis.skill", "validation.md"),
-        ("conceptual-codebase-analysis.skill", "worked-example.md"),
-        ("engineering-svg.skill", "conventions.md"),
-        ("formal-completeness-checker.skill", "completeness-methods.md"),
-        ("formal-completeness-checker.skill", "formalization-guide.md"),
+    /// until it is removed, and any unresolved pointer not listed fails it.
+    /// Entries are `(archive, <dir>/<file>)`.
+    const KNOWN_UNSHIPPED_ZIP_ASSETS: &[(&str, &str)] = &[
+        ("bsl.skill", "references/bsl_spec_v0.1.md"),
+        ("conceptual-codebase-analysis.skill", "references/architecture-map-svg.md"),
+        ("conceptual-codebase-analysis.skill", "references/ir-schema.md"),
+        ("conceptual-codebase-analysis.skill", "references/output-schema.ts"),
+        ("conceptual-codebase-analysis.skill", "references/validation.md"),
+        ("conceptual-codebase-analysis.skill", "references/worked-example.md"),
+        ("engineering-svg.skill", "references/conventions.md"),
+        ("formal-completeness-checker.skill", "references/completeness-methods.md"),
+        ("formal-completeness-checker.skill", "references/formalization-guide.md"),
     ];
 
     /// Every text file a plain bundle deploys, as `(label, content)`.
@@ -4511,22 +4519,110 @@ mod embedded_asset_integrity {
         texts
     }
 
-    /// Whether `mention`, found in `content`, resolves in every plain bundle
-    /// that deploys `content`. A bare mention needs at least one such bundle.
-    fn resolves_in_plain_bundles(content: &str, mention: &RefMention) -> bool {
+    /// Every plain bundle that deploys `content`.
+    fn plain_bundles_shipping(content: &str) -> Vec<&'static SkillBundle> {
+        ALL_SKILL_BUNDLES
+            .iter()
+            .filter(|b| plain_bundle_texts(b).iter().any(|(_, c)| *c == content))
+            .collect()
+    }
+
+    /// Whether `mention` resolves for text deployed by every one of
+    /// `bundles`. A bare mention needs at least one bundle.
+    fn resolves_in(bundles: &[&SkillBundle], mention: &RefMention) -> bool {
         match mention {
-            RefMention::Repo(name) => ships_repo_reference(name),
-            RefMention::Bundle(name) => {
-                let shipping: Vec<&SkillBundle> = ALL_SKILL_BUNDLES
-                    .iter()
-                    .filter(|b| plain_bundle_texts(b).iter().any(|(_, c)| *c == content))
-                    .collect();
-                !shipping.is_empty()
-                    && shipping
-                        .iter()
-                        .all(|b| b.references.iter().any(|r| r.filename == name))
+            RefMention::Repo(dir, name) => ships_repo_asset(*dir, name),
+            RefMention::Bundle(dir, name) => {
+                !bundles.is_empty()
+                    && bundles.iter().all(|b| {
+                        let shipped: &[BundledFile] = match dir {
+                            AssetDir::References => b.references,
+                            AssetDir::Examples => b.examples,
+                            AssetDir::Templates => &[],
+                        };
+                        shipped.iter().any(|f| f.filename == name)
+                    })
             }
         }
+    }
+
+    /// Whether `mention`, found in `content`, resolves in every plain bundle
+    /// that deploys `content`.
+    fn resolves_in_plain_bundles(content: &str, mention: &RefMention) -> bool {
+        resolves_in(&plain_bundles_shipping(content), mention)
+    }
+
+    /// The plain bundle that deploys the behavioral-layer skill.
+    fn behavioral_layer_bundle() -> &'static SkillBundle {
+        ALL_SKILL_BUNDLES
+            .iter()
+            .find(|b| {
+                matches!(&b.source, SkillSource::Plain(s)
+                    if s.filename == "01KM1Z6WK23PJQJ5PM9E9B07BC-behavioral-layer.md")
+            })
+            .expect("behavioral-layer is a plain bundle")
+    }
+
+    /// The pointers the behavioral-layer skill carried before aa9ed71, verbatim:
+    /// `skills init` wrote neither the `.repo/references/` examples file nor
+    /// anything under `.repo/templates/`.
+    const PRE_AA9ED71_BEHAVIORAL_LAYER_POINTERS: &str = "\
+2. **Review examples** — `.repo/references/01KM1Z6WK23PJQJ5PM9E9B07BC-examples.md` contains 3 fully worked
+   traits at different complexity levels.
+
+3. **Use the template** — `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` is the blank
+   starting point for every new trait.
+
+Create a `.trait.md` file following the spec in `.repo/references/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-spec.md`.
+Use `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` as a starting point.
+";
+
+    #[test]
+    fn pre_aa9ed71_behavioral_layer_pointers_are_rejected() {
+        let problems = check_asset(
+            "behavioral-layer@aa9ed71^",
+            PRE_AA9ED71_BEHAVIORAL_LAYER_POINTERS,
+            &|m| resolves_in(&[behavioral_layer_bundle()], m),
+        );
+        let dangling = |path: &str| {
+            problems
+                .iter()
+                .filter(|p| p.contains(&format!("`{path}` does not resolve")))
+                .count()
+        };
+        assert_eq!(
+            dangling(".repo/references/01KM1Z6WK23PJQJ5PM9E9B07BC-examples.md"),
+            1,
+            "{problems:#?}"
+        );
+        assert_eq!(
+            dangling(".repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md"),
+            2,
+            "{problems:#?}"
+        );
+        assert_eq!(problems.len(), 3, "{problems:#?}");
+    }
+
+    #[test]
+    fn broken_examples_pointer_in_behavioral_layer_is_rejected() {
+        let SkillSource::Plain(skill) = &behavioral_layer_bundle().source else {
+            unreachable!("behavioral_layer_bundle returns a plain bundle");
+        };
+        assert!(skill.content.contains("`examples/trait-template.md`"));
+        let broken = skill
+            .content
+            .replace("`examples/trait-template.md`", "`examples/trait-templates.md`");
+        let problems = check_asset("behavioral-layer", &broken, &|m| {
+            resolves_in(&[behavioral_layer_bundle()], m)
+        });
+        assert_eq!(
+            problems,
+            vec![
+                "behavioral-layer: `examples/trait-templates.md` does not resolve to a shipped asset"
+                    .to_owned();
+                2
+            ]
+        );
     }
 
     fn check_table(group: &str, assets: &[DefaultAsset], problems: &mut Vec<String>) {
@@ -4635,11 +4731,13 @@ mod embedded_asset_integrity {
                 continue;
             };
             let entries: Vec<String> = archive.file_names().map(str::to_owned).collect();
-            let ships = |name: &str| entries.contains(&format!("{prefix}references/{name}"));
-            let known = |name: &str| {
-                KNOWN_UNSHIPPED_ZIP_REFERENCES
+            let ships = |dir: AssetDir, name: &str| {
+                entries.contains(&format!("{prefix}{}/{name}", dir.as_str()))
+            };
+            let known = |path: &str| {
+                KNOWN_UNSHIPPED_ZIP_ASSETS
                     .iter()
-                    .any(|(z, r)| *z == filename && *r == name)
+                    .any(|(z, p)| *z == filename && *p == path)
             };
             for entry in entries.iter().filter(|e| !e.ends_with('/')) {
                 let label = format!("{filename}/{entry}");
@@ -4653,23 +4751,23 @@ mod embedded_asset_integrity {
                     continue;
                 }
                 for mention in reference_mentions(&body) {
-                    if let RefMention::Bundle(name) = mention {
-                        if !ships(&name) {
-                            unshipped.push((filename, name));
+                    if let RefMention::Bundle(dir, name) = &mention {
+                        if !ships(*dir, name) {
+                            unshipped.push((filename, mention.to_string()));
                         }
                     }
                 }
                 problems.extend(check_asset(&label, &body, &|m| match m {
-                    RefMention::Repo(name) => ships_repo_reference(name),
-                    RefMention::Bundle(name) => ships(name) || known(name),
+                    RefMention::Repo(dir, name) => ships_repo_asset(*dir, name),
+                    RefMention::Bundle(dir, name) => ships(*dir, name) || known(&m.to_string()),
                 }));
             }
         }
-        for (zip_name, reference) in KNOWN_UNSHIPPED_ZIP_REFERENCES {
-            if !unshipped.iter().any(|(z, r)| z == zip_name && r == reference) {
+        for (zip_name, path) in KNOWN_UNSHIPPED_ZIP_ASSETS {
+            if !unshipped.iter().any(|(z, p)| z == zip_name && p == path) {
                 problems.push(format!(
-                    "{zip_name}: `references/{reference}` is listed in \
-                     KNOWN_UNSHIPPED_ZIP_REFERENCES but no longer dangles; \
+                    "{zip_name}: `{path}` is listed in \
+                     KNOWN_UNSHIPPED_ZIP_ASSETS but no longer dangles; \
                      remove it from the list"
                 ));
             }

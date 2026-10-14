@@ -3,30 +3,57 @@
 //! Every file under `defaults/` that an embedding table pulls in with
 //! `include_str!` / `include_bytes!` ships verbatim into downstream
 //! repositories. A 0-byte file, a document cut off mid-section, or a pointer
-//! to a reference that is never shipped is therefore a defect every install
-//! reproduces. Each embedding table runs its own entries through
+//! to a file that is never shipped is therefore a defect every install
+//! reproduces. A pointer is any `references/`, `examples/` or `templates/`
+//! path, bare or under `.repo/`. Each embedding table runs its own entries through
 //! [`check_asset`], so the set of assets checked is derived from the code that
 //! embeds them rather than from a hand-maintained list.
 
-/// A `references/<file>` path mentioned inside an embedded asset.
+/// A shipped-asset directory a skill or document can point into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetDir {
+    /// `references/`: reference documents.
+    References,
+    /// `examples/`: worked examples.
+    Examples,
+    /// `templates/`: blank starting points.
+    Templates,
+}
+
+impl AssetDir {
+    /// Every directory [`asset_mentions`] scans for.
+    pub const ALL: [Self; 3] = [Self::References, Self::Examples, Self::Templates];
+
+    /// The directory name, without a trailing slash.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::References => "references",
+            Self::Examples => "examples",
+            Self::Templates => "templates",
+        }
+    }
+}
+
+/// A `<dir>/<file>` path mentioned inside an embedded asset, where `<dir>` is
+/// one of the [`AssetDir`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefMention {
-    /// `.repo/references/<file>`: the project copy written by `repo skills init`.
-    Repo(String),
-    /// Bare `references/<file>`: relative to the deployed skill directory.
-    Bundle(String),
+    /// `.repo/<dir>/<file>`: a project copy under `.repo/`.
+    Repo(AssetDir, String),
+    /// Bare `<dir>/<file>`: relative to the deployed skill.
+    Bundle(AssetDir, String),
 }
 
 impl std::fmt::Display for RefMention {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Repo(name) => write!(f, ".repo/references/{name}"),
-            Self::Bundle(name) => write!(f, "references/{name}"),
+            Self::Repo(dir, name) => write!(f, "{REPO_PREFIX}{}/{name}", dir.as_str()),
+            Self::Bundle(dir, name) => write!(f, "{}/{name}", dir.as_str()),
         }
     }
 }
 
-const REFERENCES_DIR: &str = "references/";
 const REPO_PREFIX: &str = ".repo/";
 
 fn is_file_name_char(c: char) -> bool {
@@ -37,33 +64,38 @@ fn is_path_char(c: char) -> bool {
     is_file_name_char(c) || matches!(c, '/' | '~' | '$' | '{' | '}')
 }
 
-/// Every `references/<file>` mention in `body`, in order of appearance.
+/// Every `<dir>/<file>` mention in `body` for each [`AssetDir`], in order of
+/// appearance.
 ///
 /// A mention preceded by `.repo/` is a [`RefMention::Repo`]; one preceded by
 /// anything that is not a path character is a [`RefMention::Bundle`]. A
-/// mention that is the tail of some other path (`docs/references/x.md`) points
-/// outside the shipped assets and is not returned. Trailing sentence
-/// punctuation is not part of the file name.
+/// mention that is the tail of some other path (`docs/references/x.md`,
+/// `code-examples/y.md`) points outside the shipped assets and is not
+/// returned. Trailing sentence punctuation is not part of the file name.
 pub fn reference_mentions(body: &str) -> Vec<RefMention> {
-    let mut mentions = Vec::new();
-    for (start, _) in body.match_indices(REFERENCES_DIR) {
-        let tail = &body[start + REFERENCES_DIR.len()..];
-        let name_len = tail
-            .char_indices()
-            .find(|&(_, c)| !is_file_name_char(c))
-            .map_or(tail.len(), |(i, _)| i);
-        let name = tail[..name_len].trim_end_matches('.');
-        if name.is_empty() {
-            continue;
-        }
-        let head = &body[..start];
-        if head.ends_with(REPO_PREFIX) {
-            mentions.push(RefMention::Repo(name.to_owned()));
-        } else if !head.chars().next_back().is_some_and(is_path_char) {
-            mentions.push(RefMention::Bundle(name.to_owned()));
+    let mut found: Vec<(usize, RefMention)> = Vec::new();
+    for dir in AssetDir::ALL {
+        let needle = format!("{}/", dir.as_str());
+        for (start, _) in body.match_indices(&needle) {
+            let tail = &body[start + needle.len()..];
+            let name_len = tail
+                .char_indices()
+                .find(|&(_, c)| !is_file_name_char(c))
+                .map_or(tail.len(), |(i, _)| i);
+            let name = tail[..name_len].trim_end_matches('.');
+            if name.is_empty() {
+                continue;
+            }
+            let head = &body[..start];
+            if head.ends_with(REPO_PREFIX) {
+                found.push((start, RefMention::Repo(dir, name.to_owned())));
+            } else if !head.chars().next_back().is_some_and(is_path_char) {
+                found.push((start, RefMention::Bundle(dir, name.to_owned())));
+            }
         }
     }
-    mentions
+    found.sort_by_key(|&(start, _)| start);
+    found.into_iter().map(|(_, mention)| mention).collect()
 }
 
 /// Shape problems in one text asset: empty, missing the final newline, or
@@ -143,11 +175,11 @@ mod tests {
     use super::*;
 
     fn bundle(name: &str) -> RefMention {
-        RefMention::Bundle(name.to_owned())
+        RefMention::Bundle(AssetDir::References, name.to_owned())
     }
 
     fn repo(name: &str) -> RefMention {
-        RefMention::Repo(name.to_owned())
+        RefMention::Repo(AssetDir::References, name.to_owned())
     }
 
     #[test]
@@ -176,6 +208,42 @@ mod tests {
     #[test]
     fn mention_at_start_of_body_is_bundle() {
         assert_eq!(reference_mentions("references/a.md"), vec![bundle("a.md")]);
+    }
+
+    fn shown(body: &str) -> Vec<String> {
+        reference_mentions(body).iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn mentions_cover_examples_and_templates_in_order() {
+        let body = "Use `templates/t.md`, then `examples/a.md`, `references/r.md`, \
+                    `.repo/templates/01X-c.md` and `.repo/examples/01X-d.md`.\n";
+        assert_eq!(
+            shown(body),
+            [
+                "templates/t.md",
+                "examples/a.md",
+                "references/r.md",
+                ".repo/templates/01X-c.md",
+                ".repo/examples/01X-d.md",
+            ]
+        );
+    }
+
+    #[test]
+    fn mentions_ignore_foreign_examples_and_templates_paths() {
+        let body = "docs/examples/x.md, code-examples/y.md, the templates/ folder\n";
+        assert!(shown(body).is_empty(), "{:?}", shown(body));
+    }
+
+    #[test]
+    fn check_asset_reports_unresolved_template_mention() {
+        let body = "Copy `.repo/templates/01X-t.md`.\n";
+        let problems = check_asset("s.md", body, &|_| false);
+        assert_eq!(
+            problems,
+            ["s.md: `.repo/templates/01X-t.md` does not resolve to a shipped asset"]
+        );
     }
 
     #[test]
