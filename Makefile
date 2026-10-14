@@ -38,7 +38,7 @@ check-all: check test-tools
 venv:
 	test -x "$(PY)" || { echo "missing venv at $(PY) — run ./setup.sh (it creates .venv and installs requirements-dev.txt)"; exit 1; }
 
-## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, and relative Markdown links resolve
+## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, and every CHANGELOG.md is well formed
 conform: venv
 	echo "==> conform: MANPAGE + --help gate (st-man --check)"
 	bin/st-man --check
@@ -72,6 +72,8 @@ conform: venv
 	$(PY) scripts/md_links.py backlinks
 	echo "==> conform: relative links in tracked Markdown resolve (scripts/md_links.py relative)"
 	$(PY) scripts/md_links.py relative
+	echo "==> conform: CHANGELOG.md sections are well formed, newest first, and match the manifest version (scripts/changelog_check.py)"
+	$(PY) scripts/changelog_check.py
 	echo "✓ conform"
 
 ## lint: ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc)
