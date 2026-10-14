@@ -2,10 +2,12 @@
 
 ## Disclaimer
 
-This work is subject to the methodological caveats and commitments described in [@DISCLAIMER.md](../../DISCLAIMER.md).
+This work is subject to the methodological caveats and commitments described in [@DISCLAIMER.md](./DISCLAIMER.md).
 > No statement or premise not backed by a real logical definition or verifiable reference should be taken for granted.
 
 ## Overview
+
+Part of [super-tools](../../README.md).
 
 A general-purpose repository maintenance CLI with a plugin system.
 
@@ -34,14 +36,19 @@ cargo build --release --manifest-path tools/repo/Cargo.toml
 
 ## Commands
 
+See [docs/cli-reference.md](docs/cli-reference.md) for every option and the
+exit status table.
+
 ### `repo`
 
-With no arguments, shows a repository overview.
+With no arguments, shows a repository overview: the repository name (from
+`[repo] name` in `.repo/config.toml`, else the directory name), the document
+inventory, and the plugin count. It creates `.repo/storage/` if missing.
 
-```
+```text
 formal-schema
 
-_docs/ overview
+docs overview
 
   plans          2 doc(s)  2 complete
   designs        1 doc(s)  1 proposal
@@ -52,9 +59,21 @@ _docs/ overview
   config  .repo/config.toml
 ```
 
+### `repo init`
+
+Initialize a repository with every built-in default in one step: runs
+`repo health init`, `repo skills init`, and `repo prompt init`, then writes
+`CLAUDE.md` and `DISCLAIMER.md` at the repository root if they are missing.
+Existing files are never overwritten.
+
+```bash
+repo init
+repo init --json                  # One aggregate object with per-step results
+```
+
 ### `repo docs`
 
-Browse documents organized under `_docs/`.
+Browse plans stored in `.repo/storage/` and the documents under `_docs/`.
 
 ```bash
 repo docs                         # Summary of all document kinds
@@ -70,7 +89,9 @@ repo docs plans --interactive     # Choose a document interactively
 repo docs plans myplan            # Show details for a specific plan by query
 ```
 
-Documents are markdown files with YAML frontmatter:
+Plans are read recursively from `.repo/storage/` (`*.md` and `*.json`);
+designs, ADRs, and references from `_docs/<kind>/*.md`. Markdown documents
+carry YAML frontmatter:
 
 ```yaml
 ---
@@ -146,6 +167,29 @@ Existing files are never overwritten — run `init` again safely after updates.
 - `sync` merges — preserves your `source`, `agents`, `scope` edits, adds
   newly installed skills, removes skills no longer on disk
 
+### `repo prompt`
+
+List, print, and materialize reusable prompt snippets. Seven built-in prompts
+are embedded at compile time; files in `.repo/prompts/` override built-ins of
+the same name.
+
+```bash
+repo prompt                   # List available prompts (same as: repo prompt list)
+repo prompt --tag review      # List prompts with a tag
+repo prompt format-plan       # Print a prompt to stdout
+repo prompt init              # Write the built-in prompts into .repo/prompts/
+```
+
+### `repo ulid`
+
+Generate ULIDs.
+
+```bash
+repo ulid                     # One ULID
+repo ulid -n 3                # Three ULIDs
+repo ulid --json
+```
+
 ### `repo plugins`
 
 List all discovered plugins (built-in and external).
@@ -178,12 +222,12 @@ repo completions bash > repo.bash
     references/               # Reference documents (from repo skills init)
     schemas/                  # Formal schemas (from repo skills init)
     prompts/                  # Prompt snippets (from repo prompt init)
-    plugins/                  # External plugins
-      my-plugin/
+    storage/                  # Plans (created by repo and repo init)
+    plugins/                  # External plugins (create manually)
+      my-check/
         plugin.toml
-        check
+        my-check
   _docs/
-    plans/                    # Plans and proposals
     designs/                  # Architecture and design documents
     adrs/                     # Architecture Decision Records
     references/               # Specs, reviews, comparisons
@@ -200,14 +244,12 @@ name = "my-project"
 [plugins]
 extra_paths = []
 disabled = []
-
-[hooks]
-enabled = true
-timeout = 30
-
-[check]
-fail_on = "error"
 ```
+
+`[repo] name` sets the name shown by the overview. `[plugins]` is described
+under [Discovery sources](#discovery-sources). The loader also accepts
+`[hooks]` (`enabled`, `timeout`, `skip_in_ci`) and `[check]` (`fail_on`)
+tables, but no command acts on them yet.
 
 ### `.repo/health.toml`
 
@@ -260,18 +302,21 @@ from installed skills.
 
 ## Default templates
 
-Templates and built-in assets for `health init`, `skills init`, and
-`prompt init` live in [defaults/](defaults/) and are embedded at compile
-time via `include_str!`. Edit those files to change what gets generated.
+Templates and built-in assets for `repo init`, `health init`, `skills init`,
+`skills deploy`, and `prompt init` live in [defaults/](defaults/) and are
+embedded at compile time (`include_str!`, and `include_bytes!` for `.skill`
+bundles). Edit those files to change what gets generated.
 
 ```text
 defaults/
+  docs/                       # CLAUDE.md and DISCLAIMER.md written by repo init
   health.toml                 # Health check template
   skills.toml                 # Skills config template
   prompts/                    # Built-in prompt snippets
-  skills/                     # Built-in skill definitions
+  skills/                     # Built-in skills: Markdown files and .skill ZIP bundles
   references/                 # Built-in reference documents
   schemas/                    # Built-in formal schemas
+  examples/ scripts/ templates/  # Files bundled with skills by repo skills deploy
 ```
 
 ## Writing a plugin
@@ -284,19 +329,15 @@ name = "my-check"
 version = "0.1.0"
 description = "Validates something useful"
 provides = ["command", "validation"]
-
-[command]
-name = "my-check"
-help = "Run my custom check"
-
-[validation]
-name = "my-check"
-severity = "error"
-
 # Executable to run for `repo my-check ...`, relative to the plugin directory.
 # Defaults (by convention) to an executable named after the plugin.
 command_path = "my-check"
 ```
+
+`name`, `version`, `description`, and `provides` (`command`, `validation`,
+`hook`) are shown by `repo plugins`. The manifest loader also accepts optional
+`[command]`, `[validation]`, and `[hooks]` tables, but nothing acts on them yet:
+the plugin's executable is the only part that runs.
 
 Then drop an executable next to the manifest:
 
@@ -316,7 +357,8 @@ first source to claim a name wins thereafter):
 1. `.repo/plugins/<name>/` — a `plugin.toml` (optionally with `command_path`) or
    a same-named executable in the directory.
 2. Directories listed in `[plugins] extra_paths` in `.repo/config.toml`.
-3. `repo-<name>` executables on `$PATH` and `$REPO_PLUGIN_PATH` (git-style).
+3. `repo-<name>` executables on `$REPO_PLUGIN_PATH`, then on `$PATH`
+   (git-style).
 
 Disable any discovered plugin by name:
 

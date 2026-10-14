@@ -8,7 +8,6 @@ This guide covers contributions to the `repo` CLI in this repository. It is aime
 
 1. Read the project overview in [`README.md`](./README.md).
 2. Review the implementation layout in [`docs/architecture.md`](./docs/architecture.md).
-3. Check the existing crate-level usage notes in [`crates/repo-cli/README.md`](./crates/repo-cli/README.md).
 
 ## Local Workflow
 
