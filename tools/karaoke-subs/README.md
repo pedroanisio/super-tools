@@ -5,6 +5,7 @@ Part of [super-tools](../../README.md).
 Word-level **karaoke ASS** subtitles from audio via faster-whisper — each word
 fills with the highlight color as it's spoken (`\kf`).
 
+<!-- readme-example: skip: needs talk.mp3 and a speech-recognition model -->
 ```sh
 karaoke-subs talk.mp3                      # -> talk.karaoke.ass (+ talk.words.json cache)
 karaoke-subs talk.mp3 -m small -l en

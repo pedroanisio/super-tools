@@ -114,6 +114,7 @@ stale binary). `bin/gdrive-rw -h` or `--help` shows the manpage
 (`st-man gdrive-rw`); the binary itself prints its usage for `-h`, `--help`
 or `help`.
 
+<!-- readme-example: skip: synopsis, not a command -->
 ```sh
 gdrive-rw <command> [options]
 ```

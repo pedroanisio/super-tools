@@ -4,6 +4,7 @@ Part of [super-tools](../../README.md).
 
 Render an MP4 from an audio track + subtitles with an audio-reactive background.
 
+<!-- readme-example: skip: needs talk.mp3 and ffmpeg -->
 ```sh
 make-video talk.mp3                          # uses talk.srt -> talk.mp4 (waveform bg)
 make-video talk.mp3 subs.srt --visual bars   # spectrum/bars/waveform/solid

@@ -12,7 +12,8 @@ It ships **no project-specific knowledge** — you point `--catalog` at your own
 JSON. (This is the merged successor of typecarta's `download-specs.py` and the
 `psd-spec-fetch` transcription tool.)
 
-```
+<!-- readme-example: skip: talks to the network -->
+```sh
 spec-vendor --catalog specs.json --dest vendor/specs          # fetch missing
 spec-vendor --catalog specs.json --dest vendor/specs --check  # verify SHAs
 spec-vendor --catalog specs.json --dest vendor/specs --force  # re-fetch all
@@ -30,7 +31,7 @@ intend to commit.
 
 For each adapter `<key>` in the catalog:
 
-```
+```text
 <dest>/<key>/
   <filename>            pristine bytes, exactly as served — the SHA-256 of record
   derived/<name>.md     optional HTML→Markdown transcription (if "derive": "markdown")
@@ -136,7 +137,7 @@ Rules the loader enforces:
 
 ## Layout
 
-```
+```text
 tools/spec-vendor/
   main.py                CLI, super-tools runtime wiring, orchestration
   catalog.py             catalog schema + loader/validator

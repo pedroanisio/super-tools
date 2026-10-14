@@ -47,7 +47,7 @@ exists after a fresh clone, so tools always have somewhere to write.
 
 Conventional layout (subdirs are created on demand, namespaced by tool):
 
-```
+```text
 var/out/<tool>/      outputs you may want to keep or inspect
 var/cache/<tool>/    recomputable intermediate / process results
 var/tmp/<tool>/      throwaway scratch, safe to wipe anytime
@@ -56,6 +56,7 @@ var/log/<tool>/      run logs
 
 Get a path from any tool instead of hardcoding one:
 
+<!-- readme-example: source=lib/common.sh -->
 ```sh
 # shell (after sourcing lib/common.sh)
 out=$(st_dir out);     echo "result" > "$out/report.txt"
@@ -67,6 +68,7 @@ tmp=$(st_tmpfile .json)                       # unique temp file under var/tmp/<
 
 Relocate the whole tree (e.g. out of the repo) by setting `ST_VAR`:
 
+<!-- readme-example: skip: mytool is a placeholder for a tool name -->
 ```sh
 ST_VAR=$HOME/.cache/super-tools mytool        # per-run
 export ST_VAR=$HOME/.cache/super-tools        # for the session
@@ -89,6 +91,7 @@ All tools share one logging convention (helpers in [`lib/common.sh`](lib/common.
 - **Levels** via `ST_LOG_LEVEL` = `debug | info | warn | error` (default `info`).
 - **Color** auto-enables on a TTY; disable with `NO_COLOR`.
 
+<!-- readme-example: source=lib/common.sh -->
 ```sh
 log_debug "cache miss for $key"
 log_info  "processed $n files"
@@ -96,6 +99,7 @@ log_warn  "retrying ($i/3)"
 log_error "bad config"          # or:  die "bad config"   (logs at error + exits 1)
 ```
 
+<!-- readme-example: skip: mytool is a placeholder for a tool name -->
 ```sh
 ST_LOG_LEVEL=debug mytool        # show everything
 ST_LOG_LEVEL=error mytool        # errors only
@@ -103,6 +107,7 @@ ST_LOG_LEVEL=error mytool        # errors only
 
 Persist logs under `var/log` (opt-in — one file per run, named by run id):
 
+<!-- readme-example: source=lib/common.sh -->
 ```sh
 log_to_var                       # in the tool: enables file logging (sets $ST_LOG_FILE)
 # subsequent log_* lines also append to var/log/mytool/<run-id>.log
@@ -116,6 +121,7 @@ Other languages follow the same convention (stderr, level from `ST_LOG_LEVEL`); 
 Every run stamps its output with a sortable, unique **run id**, so results never
 collide and trace back to the run that produced them.
 
+<!-- readme-example: source=lib/common.sh -->
 ```sh
 out=$(st_out)                    # var/out/mytool/<run-id>/  (created)
 echo "result" > "$out/report.json"
@@ -140,6 +146,7 @@ dependency-free.)
 
 Run once from the root of your clone:
 
+<!-- readme-example: skip: setup.sh installs system and Python dependencies -->
 ```sh
 ./setup.sh            # see below; safe to re-run
 exec $SHELL           # reload, or open a new terminal
@@ -156,6 +163,7 @@ exec $SHELL           # reload, or open a new terminal
 
 Or do it by hand, with your clone's path:
 
+<!-- readme-example: skip: edits the shell profile; /path/to is a placeholder -->
 ```sh
 export PATH="/path/to/super-tools/bin:$PATH"
 uv venv .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
@@ -165,6 +173,7 @@ uv venv .venv && uv pip install --python .venv/bin/python -r requirements-dev.tx
 
 Scaffold one with the included tool:
 
+<!-- readme-example: skip: st-new writes new tools into the checkout -->
 ```sh
 st-new myhello                 # shell tool -> bin/myhello
 st-new fetchdata --type python # python tool -> tools/fetchdata/ + bin/fetchdata
@@ -298,6 +307,7 @@ API for code that wants to discover and run tools without shelling out manually.
 The first layer is intentionally subprocess-backed: it uses the same `bin/<tool>`
 launchers humans use, so tool independence and side-effect boundaries stay intact.
 
+<!-- readme-example: skip: runs snapshot and extract-url, which talk to the network -->
 ```python
 from super_tools import discover_tools, get_tool, run_tool
 
@@ -359,6 +369,7 @@ API guarantees:
 One command gates the whole repo — run it before every commit (the repo has no CI
 configuration, so nothing runs it for you):
 
+<!-- readme-example: skip: is the make check that runs this test -->
 ```sh
 make check        # conform + lint + test (bare `make` does the same)
 ```
@@ -388,6 +399,21 @@ It runs three phases and fails on the first problem:
   (`tools/*/test_*.py`), the Node suites (`node --test` over
   `tools/*/test/*.test.ts`), and `cargo test` for each Rust crate.
 
+The suite includes `tests/test_readme_examples.py`, which runs every `sh`, `bash`
+and `python` block in every tracked `README.md` and fails on a non-zero exit, so a
+README example that stops working fails the gate. Every code fence names its
+language (`text` for output, trees and prose). A block that cannot run in the gate
+carries a marker on the line directly above its fence, with the reason:
+
+```text
+<!-- readme-example: skip: talks to the network -->
+<!-- readme-example: cwd=repo source=lib/common.sh requires=rdflib -->
+```
+
+`cwd=repo` runs the block from the repository root instead of an empty directory,
+`source=` loads a repo shell file first, and `requires=` skips the block when a
+Python module is missing. The full syntax is in the test's docstring.
+
 Single phases: `make conform` / `make lint` / `make test`. Heavier per-tool `pytest`
 suites run via `make test-tools` (`make deps-test` installs pytest first); `make
 check-all` is the gate plus those. `make help` lists everything. The `_ingest_bin/`
@@ -405,7 +431,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
 | `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
 | `make test-node` | the node suites (tools/*/test/*.test.ts); a failing suite prints node's failing-tests report |
-| `make test-tools` | heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |
+| `make test-tools` | the README examples, then the heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |
 | `make deps-test` | install pytest into .venv (for test-tools) |
 | `make ts-deps` | npm ci --ignore-scripts each tools/*/tsconfig.json project (installs the tsc that lint runs) |
 | `make android` | test and build the govern remote Android app (debug APK); needs a JDK 17+ and an Android SDK (ANDROID_HOME) |

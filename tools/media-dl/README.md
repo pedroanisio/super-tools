@@ -4,6 +4,7 @@ Part of [super-tools](../../README.md).
 
 Download audio/video from YouTube and 1800+ other sites via **yt-dlp**.
 
+<!-- readme-example: skip: talks to the network -->
 ```sh
 media-dl "https://youtu.be/ID"                 # -> bestaudio extracted to MP3
 media-dl URL --video --max-height 720          # keep mp4, cap height

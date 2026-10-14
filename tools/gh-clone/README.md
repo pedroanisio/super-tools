@@ -33,6 +33,7 @@ Without `-o`, clones go under the git-ignored `var/out/gh-clone/<run-id>/`.
 
 Stdlib Python plus the `git` binary.
 
+<!-- readme-example: skip: needs repos.txt and repos.json and talks to the network -->
 ```sh
 gh-clone repos.txt -o ~/src
 gh-clone repos.json --depth 1 --workers 8

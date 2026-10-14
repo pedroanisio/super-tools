@@ -23,6 +23,7 @@ Sibling to [`snapshot`](../snapshot/) — `snapshot` takes a *picture* of a page
 
 ## Install
 
+<!-- readme-example: skip: installs packages and a browser -->
 ```bash
 pip install -r requirements.txt   # playwright
 playwright install chromium
@@ -33,6 +34,7 @@ Linux host you may also need: `playwright install-deps chromium`.
 
 ## Usage
 
+<!-- readme-example: skip: talks to the network -->
 ```bash
 page-archive https://example.com                 # -> index.html + assets/ + manifest.json
 page-archive https://example.com --single-file   # -> page.html (self-contained) + manifest.json

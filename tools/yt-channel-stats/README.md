@@ -4,6 +4,7 @@ Part of [super-tools](../../README.md).
 
 Public stats for any YouTube channel via **yt-dlp** — no API key, nothing downloaded.
 
+<!-- readme-example: skip: talks to the network -->
 ```sh
 yt-channel-stats @JulianGoldieSEO                    # videos + shorts + live
 yt-channel-stats @a @b @c --tabs videos -n 200       # quick side-by-side

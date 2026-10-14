@@ -22,6 +22,7 @@ Two fixture shapes are detected automatically:
 
 ## Usage
 
+<!-- readme-example: skip: needs annotated.json from a pos-annotate run -->
 ```sh
 claim-chain annotated.json                     # chain view (default)
 claim-chain annotated.json --text              # prose with inline [Cxxxx] IDs

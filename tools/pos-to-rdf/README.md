@@ -38,6 +38,7 @@ upstream). It is far more accurate than the old linear pass but still fully expl
 
 ## Pipeline
 
+<!-- readme-example: skip: needs report.txt and the NLP models -->
 ```sh
 doc-envelope report.txt > envelope.json          # 1. address the paragraphs
 pos-annotate envelope.json --stdout > annotated.json   # 2. POS / NER / noun phrases
@@ -49,6 +50,7 @@ doc-envelope report.txt | pos-annotate - --stdout | pos-to-rdf -
 
 ## Usage
 
+<!-- readme-example: skip: needs annotated.json from a pos-annotate run -->
 ```sh
 pos-to-rdf annotated.json                         # Turtle under var/out/pos-to-rdf/<run-id>/
 pos-to-rdf annotated.json --stdout                # serialized graph to stdout
@@ -130,6 +132,7 @@ Only `rdflib` is needed. The launcher prefers a tool-local venv at `tools/pos-to
 then falls back to `tools/txt-to-rdf/.venv` (which also ships `rdflib`), then system
 `python3`:
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/pos-to-rdf
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt

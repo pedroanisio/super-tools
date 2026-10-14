@@ -19,6 +19,7 @@ journalistic article from the same graph, see the sibling `rdf-article-pdf`.)
 
 ## Usage
 
+<!-- readme-example: skip: needs graph.ttl -->
 ```sh
 rdf-prose-pdf graph.ttl                       # -> prose.pdf beside the graph
 rdf-prose-pdf graph.ttl -o out.pdf --title "The Machinery of Oceania"
@@ -29,6 +30,7 @@ file, is a usage error (exit 2, `graph not found: PATH`).
 
 ## Install
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/rdf-prose-pdf && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```

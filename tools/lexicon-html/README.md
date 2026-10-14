@@ -26,6 +26,7 @@ The page holds:
 
 Stdlib Python only; the launcher runs plain `python3`.
 
+<!-- readme-example: skip: needs notes.md, out.json and d.txt -->
 ```sh
 doc-envelope --lexicon notes.md | lexicon-html > view.html
 lexicon-html out.json -o view.html --title "AF447 report" --top 40

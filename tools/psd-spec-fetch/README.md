@@ -26,6 +26,7 @@ snapshot of it; `--no-fallback` turns that off. Output is refused (exit 3)
 unless the page contains the expected spec markers; `--allow-unverified` emits
 it anyway.
 
+<!-- readme-example: skip: talks to the network -->
 ```sh
 psd-spec-fetch                        # -> var/out/psd-spec-fetch/<run-id>/psd_spec.md
 psd-spec-fetch -o psd-spec.md --json  # + provenance.json beside it

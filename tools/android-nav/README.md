@@ -31,6 +31,7 @@ Android app**.
 `android-nav` needs **no Python packages** — it is pure stdlib. What it needs is
 the Android **platform-tools** (`adb`) and a reachable device:
 
+<!-- readme-example: skip: installs adb with sudo and needs an Android device -->
 ```bash
 # adb (platform-tools)
 sudo apt install android-tools-adb          # Debian/Ubuntu
@@ -43,6 +44,7 @@ adb devices                                  # must list exactly one "device"
 
 To install/run an APK against an **emulator** with no physical device:
 
+<!-- readme-example: skip: needs the Android SDK emulator -->
 ```bash
 # with Android Studio's SDK installed
 emulator -list-avds
@@ -52,6 +54,7 @@ adb wait-for-device
 
 ## Usage
 
+<!-- readme-example: skip: needs an Android device or emulator and an APK -->
 ```bash
 # install an APK, explore it, write the report under var/out/android-nav/<run-id>/
 android-nav --apk app.apk
@@ -81,7 +84,7 @@ repo's git-ignored, run-stamped `var/out/android-nav/<run-id>/` (relocatable via
 
 ## Output
 
-```
+```text
 var/out/android-nav/<run-id>/
   index.html        # offline report: screen gallery + transition table
   graph.json        # navigation graph: states[] + transitions[] (+ per-screen actions)

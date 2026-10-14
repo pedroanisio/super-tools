@@ -21,6 +21,7 @@ extending your workflow with plugins, in any codebase.
 builds a release binary on first run and puts `repo` on your `PATH`. Run it from
 inside any repository you want to manage:
 
+<!-- readme-example: skip: bin/repo compiles the Rust crate on first use; the CLI is tested by the cargo suites in tools/repo/tests -->
 ```bash
 repo --help
 repo docs
@@ -29,6 +30,7 @@ repo health
 
 To build the binary directly (e.g. to use it outside super-tools):
 
+<!-- readme-example: skip: a release build of the Rust crate; the CLI is tested by the cargo suites in tools/repo/tests -->
 ```bash
 cargo build --release --manifest-path tools/repo/Cargo.toml
 ./tools/repo/target/release/repo --help
@@ -68,6 +70,7 @@ Initialize a repository with every built-in default in one step: runs
 `CLAUDE.md` and `DISCLAIMER.md` at the repository root if they are missing.
 Existing files are never overwritten.
 
+<!-- readme-example: skip: repo init writes .repo/ into the checkout -->
 ```bash
 repo init
 repo init --json                  # One aggregate object with per-step results
@@ -77,6 +80,7 @@ repo init --json                  # One aggregate object with per-step results
 
 Browse plans stored in `.repo/storage/` and the documents under `_docs/`.
 
+<!-- readme-example: skip: bin/repo compiles the Rust crate on first use; the CLI is tested by the cargo suites in tools/repo/tests -->
 ```bash
 repo docs                         # Summary of all document kinds
 repo docs plans                   # List plans (with phase progress tracking)
@@ -111,6 +115,7 @@ automatic progress tracking.
 
 Check the development environment against `.repo/health.toml`.
 
+<!-- readme-example: skip: repo health fix runs fix commands and --check-updates talks to the network -->
 ```bash
 repo health                   # Validate tools, versions, config, custom checks
 repo health --verbose         # Also show tools that are not installed
@@ -142,6 +147,7 @@ performs a best-effort scan.
 Manage required agent skills (the [skills](https://www.npmjs.com/package/skills)
 ecosystem).
 
+<!-- readme-example: skip: repo skills install and deploy write outside the checkout and talk to the network -->
 ```bash
 repo skills                   # Check installed vs. declared in .repo/skills.toml
 repo skills init              # Create .repo/skills.toml + copy built-in skills, references, schemas
@@ -175,6 +181,7 @@ List, print, and materialize reusable prompt snippets. Seven built-in prompts
 are embedded at compile time; files in `.repo/prompts/` override built-ins of
 the same name.
 
+<!-- readme-example: skip: repo prompt init writes .repo/prompts/ into the checkout -->
 ```bash
 repo prompt                   # List available prompts (same as: repo prompt list)
 repo prompt --tag review      # List prompts with a tag
@@ -186,6 +193,7 @@ repo prompt init              # Write the built-in prompts into .repo/prompts/
 
 Generate ULIDs.
 
+<!-- readme-example: skip: bin/repo compiles the Rust crate on first use; the CLI is tested by the cargo suites in tools/repo/tests -->
 ```bash
 repo ulid                     # One ULID
 repo ulid -n 3                # Three ULIDs
@@ -196,6 +204,7 @@ repo ulid --json
 
 List all discovered plugins (built-in and external).
 
+<!-- readme-example: skip: bin/repo compiles the Rust crate on first use; the CLI is tested by the cargo suites in tools/repo/tests -->
 ```bash
 repo plugins                  # or: repo plugins list
 repo plugins info docs        # Show details about a specific plugin
@@ -207,6 +216,7 @@ repo plugins --json           # Machine-readable plugin listing
 Generate a shell completion script for `bash`, `zsh`, `fish`, `elvish`, or
 `powershell`.
 
+<!-- readme-example: skip: bin/repo compiles the Rust crate on first use; the CLI is tested by the cargo suites in tools/repo/tests -->
 ```bash
 repo completions zsh          # print a zsh completion script to stdout
 repo completions bash > repo.bash
@@ -343,6 +353,7 @@ the plugin's executable is the only part that runs.
 
 Then drop an executable next to the manifest:
 
+<!-- readme-example: skip: runs a plugin that the reader writes first -->
 ```bash
 .repo/plugins/my-check/my-check   # chmod +x
 ```

@@ -14,6 +14,7 @@ The text counterpart to the other web tools:
 
 ## Usage
 
+<!-- readme-example: skip: talks to the network -->
 ```sh
 extract-url https://example.com/some-article          # -> var/out/extract-url/<run-id>/some-article.txt
 extract-url URL -o article.txt                         # write to a chosen path
@@ -75,6 +76,7 @@ a SHA-256 of the text. Empty fields are left out.
 
 ## Requirements
 
+<!-- readme-example: skip: installs packages -->
 ```sh
 pip install -r requirements.txt          # into the tool-local .venv
 ```

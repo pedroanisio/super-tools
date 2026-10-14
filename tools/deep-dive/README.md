@@ -13,10 +13,12 @@ fingerprint banlist — so a whole series shares no detectable tells.
 
 ## Usage
 
+<!-- readme-example: skip: synopsis, not a command -->
 ```sh
 deep-dive SOURCE...            # PDF (via pdftotext) or any text file, e.g. .txt/.md
 ```
 
+<!-- readme-example: skip: calls an LLM API (network and credentials) -->
 ```sh
 deep-dive spec.pdf --minutes 60 --critique      # a 60-minute deep dive
 deep-dive a.pdf notes.md --room duo --lang pt   # two sources, PT-BR, max realism
@@ -125,6 +127,7 @@ every plan candidate fails to parse, the Anthropic API returns an error, or an
 
 ## Tests
 
+<!-- readme-example: cwd=repo -->
 ```sh
 cd tools/deep-dive
 python3 test_deep_dive.py        # engine: JSON parsing, ledger novelty, lint, dry runs

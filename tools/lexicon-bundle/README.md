@@ -55,6 +55,7 @@ A document with no lexicon is skipped with a warning.
 
 The merge is **associative and idempotent**, so you can bundle bundles freely:
 
+<!-- readme-example: skip: needs annotated run directories as input -->
 ```sh
 lexicon-bundle a/ b/ > /dev/null              # AB
 lexicon-bundle b/ c/ > /dev/null              # BC
@@ -78,6 +79,7 @@ and `positions`.
 
 ## Pipeline
 
+<!-- readme-example: skip: needs input documents and runs the annotation pipeline -->
 ```sh
 # annotate each input (each emits a run dir with annotated.json carrying the lexicon)
 pos-annotate input_env_envelope-01.json      # -> var/out/pos-annotate/<run-a>/

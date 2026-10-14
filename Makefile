@@ -182,8 +182,10 @@ test-node:
 	  fi
 	done
 
-## test-tools: heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps)
+## test-tools: the README examples, then the heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps)
 test-tools: venv
+	echo "==> test-tools: README.md examples (tests/test_readme_examples.py; also part of make test)"
+	$(PY) -m unittest tests.test_readme_examples
 	echo "==> test-tools: per-tool pytest suites (tools/*/tests)"
 	if ! $(PY) -c 'import pytest' >/dev/null 2>&1; then
 	  echo "  SKIP: pytest not in .venv — run 'make deps-test' (plus each tool's requirements-dev)."

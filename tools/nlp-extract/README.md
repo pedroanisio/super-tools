@@ -15,6 +15,7 @@ It is a sibling to [`extract-url`](../extract-url/) (a URL's readable text),
 
 ## Usage
 
+<!-- readme-example: skip: talks to the network -->
 ```sh
 nlp-extract https://example.com/article          # fetch + analyze a URL
 nlp-extract https://example.com --render         # add a headless-Chrome fallback
@@ -71,6 +72,7 @@ The set of POS tags and entity labels depends on the loaded model — `--model` 
 
 The launcher prefers a tool-local venv at `tools/nlp-extract/.venv`:
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/nlp-extract
 uv venv .venv && uv pip install -r requirements.txt

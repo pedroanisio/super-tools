@@ -7,6 +7,7 @@ execution: a timestamped shot (and, with the model stage, scene) breakdown,
 annotated representative frames, measurements, rubric scores, and findings that
 each carry their evidence, basis and confidence.
 
+<!-- readme-example: skip: needs film.mp4, ffmpeg and an LLM API -->
 ```sh
 video-analyze film.mp4                                   # local stage, plus the model stage if the key is set
 video-analyze film.mp4 --screenplay film.scene.xml       # also compare against a screenplay/storyboard
@@ -126,6 +127,7 @@ before. Each adds an "Optional checks" section to `report.md` and a `pts`,
 `motion` or `grid` key to `analysis.json`. A check that cannot run says why in
 both (for example `motion: skipped (opencv-python-headless not installed)`).
 
+<!-- readme-example: skip: needs film.mp4 and ffmpeg -->
 ```sh
 video-analyze film.mp4 --llm off --pts --motion                 # timing and motion
 video-analyze film.mp4 --llm off --grid 4                       # pixel art on a 4 px logical grid

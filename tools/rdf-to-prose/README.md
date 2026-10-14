@@ -12,6 +12,7 @@ a human just reads.
 
 ## Usage
 
+<!-- readme-example: skip: needs graph.ttl -->
 ```sh
 rdf-to-prose graph.ttl -o prose.html
 rdf-to-prose graph.ttl --by-subject --no-embed > prose.html

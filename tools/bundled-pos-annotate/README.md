@@ -49,6 +49,7 @@ required (use `--no-tokens` to drop the token layer and skip the parser).
 
 ## Usage
 
+<!-- readme-example: skip: needs env-*.json envelopes as input -->
 ```sh
 bundled-pos-annotate env-*.json
 bundled-pos-annotate out/*/annotated.json --model en_core_web_sm
@@ -87,6 +88,7 @@ many) — the `sources` manifest carries per-envelope provenance instead.
 The launcher reuses `tools/pos-annotate/.venv` (identical deps, already carrying
 the model), so a separate venv is optional:
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/bundled-pos-annotate && python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt

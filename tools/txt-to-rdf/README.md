@@ -20,6 +20,7 @@ It is the semantic sibling of the kit's other text tools:
 Both dependencies are small and may already be present; the launcher prefers a
 tool-local venv and falls back to system `python3`.
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/txt-to-rdf
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
@@ -30,6 +31,7 @@ the repo's `.env` (the tool reads it from there as a fallback).
 
 ## Usage
 
+<!-- readme-example: skip: calls an LLM API (network and credentials) -->
 ```sh
 # From a pipe (compose with extract-url):
 extract-url https://en.wikipedia.org/wiki/RDF --stdout | txt-to-rdf -
@@ -93,6 +95,7 @@ syntax, presence of every must-have construct, and that an OWL 2 RL reasoner
 produces the intended entailments (incl. `sameAs` from shared keys) and catches a
 disjoint-class and a functional-property contradiction:
 
+<!-- readme-example: cwd=repo requires=rdflib,owlrl -->
 ```sh
 python3 tools/txt-to-rdf/validate_ontology.py    # 27 checks, exits non-zero on any failure
 ```

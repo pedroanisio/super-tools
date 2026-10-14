@@ -5,6 +5,7 @@ Part of [super-tools](../../README.md).
 Raise a video's resolution (e.g. **720p → 4K/8K**) with two backends behind one
 interface.
 
+<!-- readme-example: skip: needs clip.mp4 and ffmpeg -->
 ```sh
 upscale-video clip.mp4                       # 720p→4K, ffmpeg Lanczos, NVENC if present
 upscale-video clip.mp4 --scale 1080          # gentler 720p→1080p
@@ -22,6 +23,7 @@ caps how much is processed — so only the sampled frames get extracted and
 upscaled, and the audio is trimmed to match. Times accept `SS[.ms]`, `MM:SS`, or
 `HH:MM:SS`.
 
+<!-- readme-example: skip: needs movie.mp4 and a GPU -->
 ```sh
 upscale-video movie.mp4 --mode ai --scale 4k --start 90 --duration 5   # 5s @ 1m30s
 ```
@@ -50,6 +52,7 @@ libx264. Aspect ratio, audio, and frame rate are preserved.
 [`deps.py`](deps.py) checks for all of these and installs what's missing. It is
 **idempotent** — every step checks before acting, so re-running is a no-op.
 
+<!-- readme-example: skip: installs packages and downloads models -->
 ```sh
 python3 tools/upscale-video/deps.py              # ensure fast backend; report ai
 python3 tools/upscale-video/deps.py --ai         # + download Real-ESRGAN into vendor/

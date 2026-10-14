@@ -8,7 +8,8 @@ per-page text and line boxes in PDF points (origin bottom-left, the same space
 as `pdf-extract`'s `layout_runs`). Route a document here when `pdf-extract`'s
 `scan_score` is high (no usable text layer).
 
-```
+<!-- readme-example: skip: needs scan.pdf and an OCR engine -->
+```sh
 pdf-ocr scan.pdf                                  # tesseract (default), all pages
 pdf-ocr scan.pdf --pages 1-5 --dpi 300            # first 5 pages at 300 dpi
 pdf-ocr scan.pdf --engine oar-ocr                 # PP-OCRv5 (CPU), native boxes
@@ -35,6 +36,7 @@ The CUDA execution provider needs a CUDA/cuDNN runtime, which a bare host usuall
 lacks — so `bin/pdf-ocr --device cuda` on the host **falls back to CPU**. Run it
 in a CUDA container (which also needs poppler for rendering):
 
+<!-- readme-example: skip: needs docker and a GPU -->
 ```sh
 docker run --rm --gpus all \
   -v "$PWD":/work \
@@ -73,7 +75,7 @@ line-level for both engines (tesseract word rows are grouped into lines).
 
 ## Layout
 
-```
+```text
 tools/pdf-ocr/
   Cargo.toml       crate manifest (binary `pdf-ocr`)
   src/main.rs      CLI, pdftoppm rendering, JSON bundle

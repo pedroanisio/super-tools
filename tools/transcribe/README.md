@@ -4,6 +4,7 @@ Part of [super-tools](../../README.md).
 
 Local audio/video → text/SRT/VTT/JSON via **faster-whisper** (no API key, offline).
 
+<!-- readme-example: skip: needs talk.mp3 and a speech-recognition model -->
 ```sh
 transcribe talk.mp3                       # -> talk.<id>.txt + talk.<id>.srt
 transcribe talk.mp3 -f txt,srt,vtt,json   # pick formats

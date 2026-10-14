@@ -19,6 +19,7 @@ Capture a **complete, high-resolution, full-page** snapshot of any URL.
 
 ## Install
 
+<!-- readme-example: skip: installs packages and a browser -->
 ```bash
 pip install -r requirements.txt   # playwright + pillow
 playwright install chromium
@@ -29,6 +30,7 @@ Linux host you may also need system libraries: `playwright install-deps chromium
 
 ## Usage
 
+<!-- readme-example: skip: talks to the network -->
 ```bash
 snapshot https://example.com                              # -> var/out/snapshot/<run-id>/snapshot.png
 snapshot https://example.com -o shot.png                  # explicit path is honored

@@ -25,6 +25,7 @@ The page holds:
 
 Stdlib Python only; the launcher runs plain `python3`.
 
+<!-- readme-example: skip: needs out.json and annotated.json from pos-annotate -->
 ```sh
 pos-annotate out.json | annotate-html > view.html
 annotate-html annotated.json -o view.html --title "AF447 — POS/NER"

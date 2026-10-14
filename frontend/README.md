@@ -37,7 +37,7 @@ artifact → *Save to vault* to keep it alongside the source.
 
 ## Layout
 
-```
+```text
 frontend/
 ├── app.py            # routes + app factory (create_app)
 ├── db.py             # SQLite persistence layer
@@ -50,6 +50,7 @@ frontend/
 
 From the **repo root** (so the `frontend` package imports resolve):
 
+<!-- readme-example: skip: installs packages and starts a long-running server -->
 ```sh
 pip install -r frontend/requirements.txt
 python -m frontend.app

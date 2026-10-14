@@ -5,6 +5,7 @@ Part of [super-tools](../../README.md).
 Back up your **Google NotebookLM** notebooks to local files — source full text,
 notes, chat history, and (opt-in) generated artifacts.
 
+<!-- readme-example: skip: needs a Google login and talks to the network -->
 ```sh
 notebook-dl --login                       # one-time Google auth (opens a browser)
 notebook-dl --list                        # what do I have?
@@ -55,6 +56,7 @@ NotebookLM auth is a Google **session**, not an API token — so there is no
 copy/paste URL and no code to paste back from a browser. You authenticate once
 and the session is cached under `~/.notebooklm/`, then refreshed automatically.
 
+<!-- readme-example: skip: needs a Google login and a browser -->
 ```sh
 notebook-dl --login              # does the right thing for the machine you're on
 ```
@@ -66,6 +68,7 @@ Chromium is no help either, since Google's sign-in page is exactly what it block
 So `--login` instead **imports the session from a browser on that host** which is
 already signed in to Google. No display, no browser launch:
 
+<!-- readme-example: skip: needs a Google login and a browser -->
 ```sh
 notebook-dl --login                          # auto-detects a signed-in browser
 notebook-dl --login-from firefox             # or name it explicitly
@@ -74,6 +77,7 @@ notebook-dl --login-from chrome --account me@gmail.com   # pick the account
 
 Check what's importable before committing to it (read-only):
 
+<!-- readme-example: skip: needs the tool-local venv and a signed-in browser profile -->
 ```sh
 tools/notebook-dl/.venv/bin/notebooklm auth inspect --browser firefox
 ```
@@ -83,6 +87,7 @@ out: log into Google in a browser on that host and re-run; forward a display
 (`ssh -X`, or `DISPLAY=:1 notebook-dl --login` at the machine's own desktop); or
 log in on your laptop and copy the session file across:
 
+<!-- readme-example: skip: copies credentials to a remote server -->
 ```sh
 scp ~/.notebooklm/profiles/default/storage_state.json \
     server:~/.notebooklm/profiles/default/storage_state.json
@@ -96,6 +101,7 @@ Everything lives in a tool-local, git-ignored `.venv`. [`deps.py`](deps.py)
 checks the host and installs what's missing. It is **idempotent** — every step
 checks before acting, so re-running is a no-op.
 
+<!-- readme-example: skip: creates a venv and installs packages and a browser -->
 ```sh
 python3 tools/notebook-dl/deps.py              # venv + notebooklm-py + chromium
 python3 tools/notebook-dl/deps.py --no-browser # skip chromium (cookie-import auth)
@@ -108,7 +114,7 @@ python3 tools/notebook-dl/deps.py --upgrade    # newest client (when endpoints m
 
 One directory per notebook, plus a manifest for the run:
 
-```
+```text
 <out>/
   manifest.json                  one record per notebook + run stats
   <title-slug>-<id8>/
@@ -145,6 +151,7 @@ data-table→csv).
 A file that already exists and is non-empty is left alone, so a second run only
 fetches what's new — cheap enough to cron against a fixed directory:
 
+<!-- readme-example: skip: needs a Google login and talks to the network -->
 ```sh
 notebook-dl -o ~/vault/notebooklm     # today: full pull
 notebook-dl -o ~/vault/notebooklm     # tomorrow: only the new stuff
@@ -189,6 +196,7 @@ exports `ST_ROOT`, `ST_VAR` and `ST_RUN_ID` and runs
 `ST_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) sets the log
 level; the launcher does not set it.
 
+<!-- readme-example: skip: needs a Google login and talks to the network -->
 ```sh
 ST_LOG_LEVEL=debug notebook-dl        # verbose
 cd "$(notebook-dl)"                   # stdout is the path it wrote

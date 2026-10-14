@@ -22,6 +22,7 @@ them records the source path, SHA-256, pages, character count and mode.
 Pages are separated by a form feed (U+000C). Image-only pages yield no text
 unless `--ocr` is given, which needs the Tesseract engine installed.
 
+<!-- readme-example: skip: needs report.pdf and scan.pdf, and an OCR engine for --ocr -->
 ```sh
 pdf-to-text report.pdf                  # -> var/out/pdf-to-text/<run-id>/report.txt
 pdf-to-text report.pdf --stdout -p 1-5  # pages 1-5 to stdout
@@ -45,6 +46,7 @@ Exit status:
 Install the dependencies listed in [requirements.txt](requirements.txt) into a
 tool-local venv; the launcher prefers it, then the repo `.venv`, then `python3`:
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/pdf-to-text && uv venv .venv && uv pip install -r requirements.txt
 ```

@@ -42,6 +42,7 @@ Cross-file `$ref`s resolve by `$id` (each file's `$id` is
 `https://example.invalid/pdf-extract/<name>.schema.json`), so load all four into
 a resolver registry keyed by `$id` — e.g. with Python `jsonschema` + `referencing`:
 
+<!-- readme-example: skip: reads out.json files written by an earlier pdf-extract run -->
 ```python
 import glob, json
 from jsonschema import Draft7Validator

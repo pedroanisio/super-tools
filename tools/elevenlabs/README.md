@@ -27,6 +27,7 @@ A Python standard-library client and CLI for the ElevenLabs API. It covers:
 
 Every audio file it generates (`tts`, `tts-scenes`, `sfx`, `music`) gets a provenance record next to it. The channel's sound gate (B-RIGHTS-2) can be filled from those records.
 
+<!-- readme-example: skip: calls the ElevenLabs API (network and credentials) -->
 ```sh
 elevenlabs account                                    # plan, characters used and left, reset date
 elevenlabs models --language pt                       # models that speak Portuguese
@@ -176,6 +177,7 @@ The terms were read on 2026-10-06:
 
 ## Tests
 
+<!-- readme-example: cwd=repo -->
 ```sh
 cd tools/elevenlabs && python3 test_elevenlabs_kit.py
 ```

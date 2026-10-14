@@ -34,6 +34,7 @@ paragraph.
 
 ## Usage
 
+<!-- readme-example: skip: needs report.txt and the NLP models -->
 ```sh
 doc-envelope report.txt > out.json        # 1. address the paragraphs
 pos-annotate out.json                     # 2. annotate them (POS + NER + noun phrases)
@@ -85,6 +86,7 @@ layers — passing both avoids loading the slower parser entirely.
 The launcher prefers a tool-local venv at `tools/pos-annotate/.venv`, then falls back to
 `tools/nlp-extract/.venv` (identical deps):
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/pos-annotate
 uv venv .venv && uv pip install -r requirements.txt

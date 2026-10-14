@@ -26,6 +26,7 @@ or commentary about how the source was processed.
 
 ## Usage
 
+<!-- readme-example: skip: calls an LLM API (network and credentials) and needs graph.ttl -->
 ```sh
 rdf-article-pdf graph.ttl                      # -> article.pdf beside the graph
 rdf-article-pdf graph.ttl -o out.pdf --save-json
@@ -53,13 +54,16 @@ says "roughly", so the range is a target rather than a limit. The tool prints
 `rdf-article-pdf: warning: the article has N words …` on stderr and still
 writes the PDF, unshortened.
 
+<!-- readme-example: cwd=repo requires=rdflib -->
 ```sh
-cd tools/rdf-article-pdf && python3 test_article.py   # stdlib only, no network
-cd tools/rdf-article-pdf && python3 test_main.py      # needs rdflib; no ReportLab, no network
+cd tools/rdf-article-pdf
+python3 test_article.py   # stdlib only, no network
+python3 test_main.py      # needs rdflib; no ReportLab, no network
 ```
 
 ## Install
 
+<!-- readme-example: skip: creates a venv and installs packages -->
 ```sh
 cd tools/rdf-article-pdf && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```

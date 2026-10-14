@@ -25,6 +25,7 @@ default, or plain text with `--format text`.
 
 Stdlib Python only; the launcher runs plain `python3`.
 
+<!-- readme-example: skip: needs notes.md and doc.txt -->
 ```sh
 doc-envelope notes.md                        # JSON envelope on stdout
 doc-envelope --format text notes.md          # human-readable addresses

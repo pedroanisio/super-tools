@@ -6,6 +6,7 @@ Render a written dialogue into a **produced, multi-voice audio program** — one
 voice per speaker, expressive delivery, conversational pacing, non-verbal sounds,
 aligned captions, and a mastered, loudness-normalized mixdown.
 
+<!-- readme-example: skip: needs episode.txt and a TTS engine -->
 ```sh
 tts-dialogue episode.txt                                   # -> episode.mp3
 tts-dialogue episode.txt -o show.mp3 --captions show.srt   # + subtitles
@@ -19,7 +20,7 @@ tts-dialogue episode.txt --dsl-help                        # the DSL, in full
 
 A script is speaker-tagged lines; the DSL layers delivery on top of them.
 
-```
+```text
 [host]: Welcome to today's deep dive.
 [guest|excited]: Thrilled to be here. (laugh) Let's get into it.
 [pause: 1.0]
@@ -72,6 +73,7 @@ The library core is **dependency-free** (stdlib + the `ffmpeg` binary). Engines
 are opt-in, and none is installed by default: without one the tool parses, plans
 and reports, but synthesizes nothing.
 
+<!-- readme-example: skip: installs packages and multi-GB TTS models -->
 ```sh
 tools/tts-dialogue/deps.py --check     # report only; exit 0 = ready
 tools/tts-dialogue/deps.py             # ensure core (ffmpeg + the package)
@@ -108,7 +110,7 @@ Worth turning on for long, list-like turns. Leave it off for tight dialogue.
 
 ## Layout
 
-```
+```text
 main.py            the super-tools entry point (MANPAGE + a thin CLI skin)
 deps.py            idempotent dependency check/installer
 src/ttsdialogue/   the library — pip-installable, its own public API
