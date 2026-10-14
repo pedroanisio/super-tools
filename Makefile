@@ -22,7 +22,7 @@ SHELL := bash
 PY := $(CURDIR)/.venv/bin/python
 MAKEFILE_PATH := $(lastword $(MAKEFILE_LIST))
 
-.PHONY: check check-all conform lint test test-tools deps-test ts-deps venv help
+.PHONY: check check-all conform lint test test-tools deps-test ts-deps docs venv help
 
 ## check: the gate (default goal): conform + lint + test
 check: conform lint test
@@ -35,7 +35,7 @@ check-all: check test-tools
 venv:
 	test -x "$(PY)" || { echo "missing venv at $(PY) — run ./setup.sh"; exit 1; }
 
-## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity)
+## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity) and README.md is current
 conform: venv
 	echo "==> conform: MANPAGE + --help gate (st-man --check)"
 	bin/st-man --check
@@ -63,18 +63,20 @@ conform: venv
 	echo "==> conform: var/ purity (nothing committed under var/ except .gitignore)"
 	tracked=$$(git ls-files var/ | grep -v '^var/\.gitignore$$' || true)
 	[ -z "$$tracked" ] || { echo "  committed under var/: $$tracked"; exit 1; }
+	echo "==> conform: README.md generated blocks are current (scripts/readme_sync.py --check)"
+	$(PY) scripts/readme_sync.py --check
 	echo "✓ conform"
 
 ## lint: ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc)
 lint: venv
 	echo "==> lint: ruff error classes (E9 syntax, F63/F7/F82 logic)"
 	if command -v ruff >/dev/null 2>&1; then
-	  ruff check --select E9,F63,F7,F82 tools super_tools tests
+	  ruff check --select E9,F63,F7,F82 tools super_tools tests scripts
 	else
 	  echo "  SKIP: ruff not installed"
 	fi
 	echo "==> lint: python byte-compile (syntax)"
-	$(PY) -m compileall -q tools super_tools tests
+	$(PY) -m compileall -q tools super_tools tests scripts
 	echo "==> lint: shell syntax (bin/)"
 	for f in bin/*; do sh -n "$$f"; done
 	echo "==> lint: rust clippy (tools/*/Cargo.toml — each crate's own lint config)"
@@ -184,6 +186,10 @@ ts-deps:
 	  echo "==> npm ci --ignore-scripts --prefix $$td"
 	  npm ci --ignore-scripts --prefix "$$td"
 	done
+
+## docs: regenerate README.md's generated blocks (tree, tool index, make targets)
+docs: venv
+	$(PY) scripts/readme_sync.py
 
 ## help: list these targets (read from the `## target:` comment above each one)
 help:
