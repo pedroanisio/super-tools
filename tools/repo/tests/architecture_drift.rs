@@ -3,7 +3,9 @@
 //! - Every file in `src/commands/` has a row in the table under
 //!   `## Command Dispatch Layer`, and every row names a file that exists.
 //!   Mentions elsewhere in the document do not count.
-//! - Every top-level module in `src/` is named.
+//! - Every module of the shipped crate is named: the tree is walked from
+//!   `src/lib.rs` and `src/main.rs` through their `mod` declarations, into
+//!   directory modules such as `plugin/` and `commands/`.
 //! - The "Embedded Defaults" list equals the `defaults/` entries that the
 //!   sources actually embed with `include_str!` / `include_bytes!`.
 
@@ -34,16 +36,6 @@ fn stems(dir: &Path) -> BTreeSet<String> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "rs"))
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .collect()
-}
-
-/// Inline code spans in `text` that name a `.rs` file.
-fn rust_spans(text: &str) -> BTreeSet<String> {
-    text.split('`')
-        .skip(1)
-        .step_by(2)
-        .filter(|span| Path::new(span).extension().is_some_and(|e| e == "rs"))
-        .map(str::to_string)
         .collect()
 }
 
@@ -129,20 +121,158 @@ See `commands/docs.rs`.
     assert!(other.is_empty(), "{other:?}");
 }
 
-#[test]
-fn every_top_level_module_is_named() {
-    let spans = rust_spans(ARCHITECTURE);
-    let missing: Vec<String> = stems(&src_dir())
-        .into_iter()
-        .filter(|m| {
-            !spans
-                .iter()
-                .any(|s| s == m || s.ends_with(&format!("src/{m}")))
+/// The modules `text` declares with `mod <name>;` (any visibility), except
+/// those gated behind `#[cfg(test)]`, which are not part of the shipped crate.
+/// Inline modules (`mod tests { ... }`) have no file of their own.
+fn declared_modules(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut test_only = false;
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        if line.starts_with("#[") {
+            test_only |= line == "#[cfg(test)]";
+            continue;
+        }
+        let item = line
+            .strip_prefix("pub ")
+            .or_else(|| line.strip_prefix("pub(crate) "))
+            .unwrap_or(line);
+        if let Some(name) = item.strip_prefix("mod ").and_then(|r| r.strip_suffix(';'))
+            && !test_only
+        {
+            out.push(name.trim().to_string());
+        }
+        test_only = false;
+    }
+    out
+}
+
+/// Every module of the crate below `src/`, walked from the crate roots
+/// (`lib.rs`, `main.rs`) through their `mod` declarations: the path relative
+/// to `src/`, with a trailing `/` for a directory module (`plugin/`) and the
+/// file name otherwise (`plugin/manifest.rs`).
+fn crate_modules() -> BTreeSet<String> {
+    let src = src_dir();
+    let mut out: BTreeSet<String> = ["lib.rs", "main.rs"].map(String::from).into();
+    // (file to read, directory its child modules live in, their relative prefix)
+    let mut queue: Vec<(PathBuf, PathBuf, String)> = ["lib.rs", "main.rs"]
+        .map(|root| (src.join(root), src.clone(), String::new()))
+        .to_vec();
+    while let Some((file, dir, prefix)) = queue.pop() {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for name in declared_modules(&text) {
+            let flat = dir.join(format!("{name}.rs"));
+            let nested = dir.join(&name).join("mod.rs");
+            if flat.is_file() {
+                out.insert(format!("{prefix}{name}.rs"));
+                queue.push((flat, dir.join(&name), format!("{prefix}{name}/")));
+            } else if nested.is_file() {
+                out.insert(format!("{prefix}{name}/"));
+                queue.push((nested, dir.join(&name), format!("{prefix}{name}/")));
+            } else {
+                panic!("{} declares `mod {name}` with no file", file.display());
+            }
+        }
+    }
+    out
+}
+
+/// Whether `span` names `path` (relative to `src/`) on its own or behind a
+/// longer prefix ending in `src/`: `cli.rs`, `tools/repo/src/plugin/builtin/`.
+fn names_path(span: &str, path: &str) -> bool {
+    span == path || span.ends_with(&format!("src/{path}"))
+}
+
+/// The modules `text` does not name. A module is named by a code span holding
+/// its path relative to `src/` (see [`names_path`]), or by its bare file name
+/// inside a `## ` section that names its parent directory module.
+fn unnamed_modules(text: &str, modules: &BTreeSet<String>) -> Vec<String> {
+    let mut sections: Vec<BTreeSet<String>> = vec![BTreeSet::new()];
+    for line in text.lines() {
+        if line.starts_with("## ") {
+            sections.push(BTreeSet::new());
+        }
+        if let Some(spans) = sections.last_mut() {
+            spans.extend(line.split('`').skip(1).step_by(2).map(str::to_string));
+        }
+    }
+    modules
+        .iter()
+        .filter(|module| {
+            // `plugin/builtin/` -> (`plugin/`, `builtin/`); `cli.rs` -> (``, `cli.rs`).
+            let (parent, own) = match module.trim_end_matches('/').rfind('/') {
+                Some(i) => (&module[..=i], &module[i + 1..]),
+                None => ("", module.as_str()),
+            };
+            let anywhere = sections.iter().flatten().any(|s| names_path(s, module));
+            let in_parent = !parent.is_empty()
+                && sections.iter().any(|spans| {
+                    spans.iter().any(|s| names_path(s, parent)) && spans.contains(own)
+                });
+            !(anywhere || in_parent)
         })
-        .collect();
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn every_module_is_named() {
+    let modules = crate_modules();
+    for expected in [
+        "cli.rs",
+        "plugin/",
+        "plugin/manifest.rs",
+        "commands/external.rs",
+    ] {
+        assert!(modules.contains(expected), "{expected} not in {modules:?}");
+    }
+    let missing = unnamed_modules(ARCHITECTURE, &modules);
     assert!(
         missing.is_empty(),
         "docs/architecture.md does not name src/ modules: {missing:?}"
+    );
+}
+
+#[test]
+fn declared_modules_skips_inline_and_test_only_modules() {
+    let text = "\
+pub mod a;
+mod b;
+#[cfg(test)]
+mod helpers;
+pub(crate) mod c;
+#[cfg(test)]
+mod tests {
+}
+";
+    assert_eq!(declared_modules(text), ["a", "b", "c"]);
+}
+
+#[test]
+fn unnamed_modules_scopes_bare_file_names_to_their_parent_section() {
+    let modules: BTreeSet<String> = ["cli.rs", "plugin/", "plugin/manifest.rs", "x/", "x/docs.rs"]
+        .map(String::from)
+        .into();
+    let text = "\
+## Core
+
+### `cli.rs`
+
+### `plugin/`
+
+Manifests: `manifest.rs`.
+
+## Other (`x/`)
+
+See `commands/docs.rs`, `tools/repo/src/x/`.
+";
+    assert_eq!(unnamed_modules(text, &modules), ["x/docs.rs"]);
+    let without_plugin = text.replace("### `plugin/`", "### plugins");
+    assert_eq!(
+        unnamed_modules(&without_plugin, &modules),
+        ["plugin/", "plugin/manifest.rs", "x/docs.rs"]
     );
 }
 
