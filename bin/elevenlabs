@@ -3,7 +3,7 @@
 # NAME
 #     elevenlabs — the ElevenLabs API: speech, sound effects, music, transcription and voices, with provenance
 # SYNOPSIS
-#     elevenlabs account | models [--language L] | voices | library [--language pt --locale pt-BR ...] | voice ID
+#     elevenlabs account | models [--language L] | voices [--search T] | library [--language pt --locale pt-BR ...] | voice ID
 #     elevenlabs tts --voice ID (--text T | --file F) --out OUT.mp3 [--model eleven_v4] [--language pt] [--timestamps]
 #     elevenlabs tts-scenes SCENES.json --voice ID --out-dir DIR
 #     elevenlabs sfx --text T --out OUT.mp3 [--duration S] [--loop]
@@ -13,11 +13,12 @@
 #     A standard-library client for the ElevenLabs API. Every generation writes OUT and OUT.provenance.json
 #     (tool, plan, model, voice and its Library terms, the request without the key, characters, request id,
 #     output sha256, the terms that applied). An identical request whose output still matches its record is not
-#     sent again, because characters are a monthly budget; --force regenerates. Before each generation it checks
-#     the characters left and refuses if the subscription is not active. Endpoints and parameters follow the
+#     sent again, because characters are a monthly budget; --force regenerates. Before each tts call it checks
+#     the characters left and refuses if the subscription is not active or trialing. Endpoints and parameters follow the
 #     official OpenAPI spec (https://api.elevenlabs.io/openapi.json, read 2026-10-06).
 # OPTIONS
-#     --max-chars N   refuse a call longer than N characters (tts 5000, tts-scenes 20000 by default)
+#     --max-chars N   tts: refuse a call longer than N characters (default 5000); tts-scenes: refuse
+#                     when all scenes together exceed N (default 20000)
 #     --timestamps    also write OUT-stem.alignment.json (character start and end times) for caption timing
 #     --dict ID[:VER] apply a pronunciation dictionary (repeatable); --normalization auto|on|off
 # ENVIRONMENT
