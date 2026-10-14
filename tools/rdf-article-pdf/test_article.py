@@ -13,7 +13,9 @@ Run: python3 test_article.py   (prints "N/M passed"; exit status 1 on failure)
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import sys
 import unittest
@@ -25,8 +27,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import article as A  # noqa: E402
 
 
+SENTENCE = "The match turned on small details that only the patient side could exploit."
+
+
+def prose(words: int) -> str:
+    """Body text of exactly `words` words, in paragraphs of up to 70 words."""
+    pool = SENTENCE.split() * (words // len(SENTENCE.split()) + 1)
+    w = pool[:words]
+    return "\n\n".join(" ".join(w[i:i + 70]) for i in range(0, len(w), 70))
+
+
+def with_words(d: dict, words: int) -> dict:
+    """`d` with its section bodies holding `words` words in total."""
+    first = words // 2
+    d["sections"][0]["body"] = prose(first)
+    d["sections"][1]["body"] = prose(words - first)
+    return d
+
+
 def valid() -> dict:
-    return {
+    return with_words({
         "kicker": "Football",
         "headline": "Late winner settles the derby",
         "standfirst": "A stoppage-time header decided a tense afternoon.",
@@ -54,7 +74,7 @@ def valid() -> dict:
         ],
         "pull_quote": {"text": "We never stopped believing.",
                        "attribution": "Home captain"},
-    }
+    }, 800)
 
 
 def block(kind: str, text: str = ""):
@@ -80,9 +100,10 @@ class FakeClient:
 FACTS = {"triples": ["a — b — c"], "entities": ["a"], "predicates": ["b"]}
 
 
-def compose(client) -> A.Article:
+def compose(client, warn=None) -> A.Article:
+    kwargs = {} if warn is None else {"warn": warn}
     return A.compose_article(FACTS, model="test-model", repo_root=Path("."),
-                             client=client)
+                             client=client, **kwargs)
 
 
 class ParseValid(unittest.TestCase):
@@ -114,6 +135,69 @@ class ParseValid(unittest.TestCase):
     def test_schema_matches_dataclasses(self):
         self.assertEqual(A.schema_drift(), [])
 
+    def test_fixture_word_count(self):
+        self.assertEqual(A.article_words(A.parse_article(json.dumps(valid()))), 800)
+
+
+class WordCount(unittest.TestCase):
+    """The brief asks for roughly 700-1000 words: outside it is a warning, under half is rejected."""
+
+    def words(self, n: int) -> A.Article:
+        return A.parse_article(json.dumps(with_words(valid(), n)))
+
+    def test_prompt_states_the_target_the_code_checks(self):
+        lo, hi = A.WORDS_TARGET
+        self.assertIn(f"roughly {lo}\u2013{hi} words across the sections", A.PROMPT)
+        self.assertEqual(A.WORDS_FLOOR, lo // 2)
+
+    def test_inside_target_no_warning(self):
+        for n in A.WORDS_TARGET:
+            self.assertEqual(A.length_warnings(self.words(n)), [], n)
+
+    def test_short_article_kept_with_warning(self):
+        (w,) = A.length_warnings(self.words(500))
+        self.assertIn("500 words", w)
+        self.assertIn("700 to 1000", w)
+
+    def test_long_article_kept_with_warning(self):
+        (w,) = A.length_warnings(self.words(1500))
+        self.assertIn("1500 words", w)
+
+    def test_floor_is_inclusive(self):
+        self.assertEqual(A.article_words(self.words(A.WORDS_FLOOR)), A.WORDS_FLOOR)
+
+    def test_below_floor_rejected(self):
+        with self.assertRaises(A.ArticleInvalid) as cm:
+            self.words(A.WORDS_FLOOR - 1)
+        self.assertIn(f"sections: {A.WORDS_FLOOR - 1} words in the bodies, "
+                      f"at least {A.WORDS_FLOOR}", cm.exception.problems)
+
+    def test_adversarial_one_word_article_rejected(self):
+        d = valid()
+        d["sections"] = [{"heading": "H", "body": "Done."}]
+        with self.assertRaises(A.ArticleInvalid) as cm:
+            A.parse_article(json.dumps(d))
+        self.assertIn("1 words in the bodies", "\n".join(cm.exception.problems))
+
+    def test_compose_passes_warnings_to_warn(self):
+        got: list[str] = []
+        art = compose(FakeClient(json.dumps(with_words(valid(), 1200))), warn=got.append)
+        self.assertIsInstance(art, A.Article)
+        self.assertEqual(len(got), 1)
+        self.assertIn("1200 words", got[0])
+
+    def test_compose_default_warn_writes_stderr(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            compose(FakeClient(json.dumps(with_words(valid(), 600))))
+        self.assertIn("warning: ", err.getvalue())
+        self.assertIn("600 words", err.getvalue())
+
+    def test_compose_in_target_is_silent(self):
+        got: list[str] = []
+        compose(FakeClient(json.dumps(valid())), warn=got.append)
+        self.assertEqual(got, [])
+
 
 class ParseInvalid(unittest.TestCase):
     def assertInvalid(self, payload, *needles):
@@ -125,6 +209,11 @@ class ParseInvalid(unittest.TestCase):
         for n in needles:
             self.assertIn(n, problems)
         return cm.exception
+
+    def test_marker_line_break(self):
+        d = valid()
+        d["timeline"][0]["marker"] = "12'\n13'"
+        self.assertInvalid(d, "timeline[0].marker: line break")
 
     # malformed JSON
     def test_malformed_json(self):

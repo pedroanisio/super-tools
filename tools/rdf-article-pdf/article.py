@@ -17,7 +17,15 @@ fails is never rendered.
   * Semantic validation. Every string is non-blank and free of control
     characters; there is at least one section, 5 to 8 key facts and 5 to 8
     timeline entries, as the brief demands; key-fact labels are distinct; and
-    timeline markers and events fit the fixed geometry of the drawn timeline.
+    timeline markers and events fit the fixed geometry of the drawn timeline,
+    with no line break in a marker (it is drawn as a single string). The
+    section bodies hold at least WORDS_FLOOR words: the brief asks for
+    "roughly" WORDS_TARGET, and no reading of roughly reaches half of it.
+  * Length warnings. An article of WORDS_FLOOR words or more but outside
+    WORDS_TARGET is kept: "roughly" names a target, not a limit, the layout
+    has no length limit, and the request is already paid for. It is not
+    passed silently either: `compose_article` hands each departure to `warn`
+    (stderr by default) and the PDF is still written.
   * Unusable replies. A refusal, a reply cut off at the output-token limit,
     and a reply with no text block or more than one are problems too.
 
@@ -32,7 +40,8 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, get_args, get_origin, get_type_hints
+import sys
+from typing import Any, Callable, get_args, get_origin, get_type_hints
 
 # The brief asks for 5 to 8 key facts and a timeline of 5 to 8 moments.
 KEY_FACTS_RANGE = (5, 8)
@@ -43,6 +52,10 @@ TIMELINE_RANGE = (5, 8)
 # text runs off the page or over the next row.
 MARKER_MAX = 20
 EVENT_MAX = 200
+# The brief asks for "roughly 700-1000 words across the sections" (PROMPT).
+# Outside the target is a warning; under half its lower end is rejected.
+WORDS_TARGET = (700, 1000)
+WORDS_FLOOR = WORDS_TARGET[0] // 2
 # C0 controls other than tab, newline and carriage return, plus DEL.
 _CONTROL = {chr(c) for c in range(0x20) if chr(c) not in "\t\n\r"} | {"\x7f"}
 
@@ -183,8 +196,13 @@ def load_api_key(repo_root: Path) -> None:
                 break
 
 
+def _stderr_warning(message: str) -> None:
+    print(f"rdf-article-pdf: warning: {message}", file=sys.stderr)
+
+
 def compose_article(facts: dict, *, model: str, repo_root: Path,
-                    client: Any = None) -> Article:
+                    client: Any = None,
+                    warn: Callable[[str], None] = _stderr_warning) -> Article:
     """Ask the model for the article once; return it only if it validates.
 
     ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
@@ -192,7 +210,9 @@ def compose_article(facts: dict, *, model: str, repo_root: Path,
     All LLM output must be treated as untrusted and validated explicitly.
 
     Raises ArticleInvalid on a refusal, a truncated reply, a reply without
-    exactly one text block, or text that fails `parse_article`.
+    exactly one text block, or text that fails `parse_article`. A valid
+    article whose length is outside the brief's target is returned, and each
+    `length_warnings` entry is passed to `warn` first.
     """
     if client is None:
         import anthropic
@@ -223,7 +243,10 @@ def compose_article(facts: dict, *, model: str, repo_root: Path,
         raise ArticleInvalid(["the reply has no text block"])
     if len(texts) > 1:
         raise ArticleInvalid([f"the reply has {len(texts)} text blocks, expected 1"])
-    return parse_article(texts[0])
+    article = parse_article(texts[0])
+    for message in length_warnings(article):
+        warn(message)
+    return article
 
 
 # ════════════════════════════════════════════════════════════════════════ #
@@ -327,6 +350,20 @@ def _count(problems: list[str], name: str, n: int, lo: int, hi: int | None) -> N
         problems.append(f"{name}: {n} items, expected {want}")
 
 
+def article_words(art: Article) -> int:
+    """Words in the section bodies, the part the brief's word count covers."""
+    return sum(len(sec.body.split()) for sec in art.sections)
+
+
+def length_warnings(art: Article) -> list[str]:
+    """Departures from the brief's length target that do not make the article unusable."""
+    n, (lo, hi) = article_words(art), WORDS_TARGET
+    if lo <= n <= hi:
+        return []
+    return [f"the article has {n} words in its section bodies; the brief asks for "
+            f"roughly {lo} to {hi}. It is rendered as written."]
+
+
 def validate_article(art: Article) -> list[str]:
     """Constraints the schema cannot express; returns the problems found."""
     problems: list[str] = []
@@ -336,6 +373,9 @@ def validate_article(art: Article) -> list[str]:
         elif _CONTROL & set(s):
             problems.append(f"{path}: control character in text")
     _count(problems, "sections", len(art.sections), 1, None)
+    words = article_words(art)
+    if words < WORDS_FLOOR:
+        problems.append(f"sections: {words} words in the bodies, at least {WORDS_FLOOR}")
     _count(problems, "key_facts", len(art.key_facts), *KEY_FACTS_RANGE)
     _count(problems, "timeline", len(art.timeline), *TIMELINE_RANGE)
     seen: dict[str, int] = {}
@@ -346,6 +386,8 @@ def validate_article(art: Article) -> list[str]:
         else:
             seen[norm] = i
     for i, entry in enumerate(art.timeline):
+        if "\n" in entry.marker or "\r" in entry.marker:
+            problems.append(f"timeline[{i}].marker: line break in a one-line marker")
         if len(entry.marker) > MARKER_MAX:
             problems.append(f"timeline[{i}].marker: {len(entry.marker)} characters, "
                             f"at most {MARKER_MAX} fit the timeline")
