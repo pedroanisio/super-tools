@@ -182,6 +182,11 @@ class FlakyOnce(FakeEngine):
 
 
 class TestQualityGate:
+    """The basic gate, judged by duration. The scorer is pinned: the default
+    'auto' becomes ASR wherever faster-whisper is installed, and these takes are
+    sine waves, which ASR scores alike (WER 1.0), so which take ships would
+    depend on the machine instead of on the gate."""
+
     def test_off_ships_the_bad_take(self, tmp_path: Path):
         eng = FlakyOnce()
         r = render(
@@ -198,7 +203,7 @@ class TestQualityGate:
         r = render(
             parse_dialogue("[a]: a reasonably long line of speech here.\n"),
             tmp_path / "o.wav",
-            opts(qa="basic", seed=4),
+            opts(qa="basic", scorer="duration", seed=4),
             engine=eng,
         )
         assert r.stats.qa_flagged == 1
@@ -213,7 +218,7 @@ class TestQualityGate:
         render(
             parse_dialogue("[a]: a reasonably long line of speech here.\n"),
             tmp_path / "o.wav",
-            opts(qa="basic", seed=4),
+            opts(qa="basic", scorer="duration", seed=4),
             engine=eng,
         )
         seeds = [c["seed"] for c in eng.calls]
@@ -225,7 +230,7 @@ class TestQualityGate:
         r = render(
             parse_dialogue("[a]: a reasonably long line of speech here.\n"),
             tmp_path / "o.wav",
-            opts(qa="basic", seed=4),
+            opts(qa="basic", scorer="duration", seed=4),
             engine=eng,
         )
         # the shipped audio must be the good (long) take, not the 0.05s stub
@@ -236,7 +241,10 @@ class TestQualityGate:
         extra synthesis, so this is the expensive failure mode."""
         eng = FakeEngine()
         r = render(
-            parse_dialogue(SCRIPT), tmp_path / "o.wav", opts(qa="basic", seed=4), engine=eng
+            parse_dialogue(SCRIPT),
+            tmp_path / "o.wav",
+            opts(qa="basic", scorer="duration", seed=4),
+            engine=eng,
         )
         assert r.stats.qa_flagged == 0
         assert r.stats.qa_escalated == 0
@@ -248,7 +256,7 @@ class TestQualityGate:
         r = render(
             parse_dialogue("[a]: (laugh) that was funny indeed my friend.\n"),
             tmp_path / "o.wav",
-            opts(qa="basic", seed=4),
+            opts(qa="basic", scorer="duration", seed=4),
             engine=eng,
         )
         assert r.stats.qa_flagged == 0
@@ -261,7 +269,7 @@ class TestQualityGate:
             render(
                 parse_dialogue("[a]: a reasonably long line of speech here.\n"),
                 p,
-                opts(qa="basic", seed=4),
+                opts(qa="basic", scorer="duration", seed=4),
                 engine=eng,
             )
         assert a.read_bytes() == b.read_bytes()
