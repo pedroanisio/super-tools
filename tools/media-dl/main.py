@@ -24,11 +24,12 @@ Requires: yt-dlp (in the venv) and ffmpeg on PATH for extraction/merging.
 #     (the JS runtime) plus the EJS challenge solver, both bundled in the image.
 #
 #     By default the download runs inside a Docker image that bundles the LATEST
-#     yt-dlp plus ffmpeg and node — so it keeps working even when the local
+#     yt-dlp plus ffmpeg and deno — so it keeps working even when the local
 #     yt-dlp is stale or missing. The image is built automatically on first use;
 #     refresh it (newest yt-dlp) with --update-image. --no-docker forces the
 #     in-process yt-dlp instead. Browser-cookie runs always stay in-process
-#     (the container can't read the host's browser profile).
+#     (the container can't read the host's browser profile), and so does any
+#     run where docker is not on PATH or `docker info` fails.
 # OPTIONS
 #     -o, --output-dir DIR        output directory (default: current dir)
 #     --video                     keep full video (mp4); default extracts MP3
@@ -42,7 +43,8 @@ Requires: yt-dlp (in the venv) and ffmpeg on PATH for extraction/merging.
 #     --sub-format FMT            vtt|srt|ttml (default vtt)
 #     --cookies-from-browser B    load cookies from firefox|chrome|chromium|...
 #     --cookies FILE              Netscape cookies.txt instead of a browser
-#     --js-runtimes LIST          JS runtimes for YouTube ciphers (default node)
+#     --js-runtimes LIST          JS runtimes for YouTube ciphers (default empty:
+#                                 yt-dlp's own default, deno)
 #     --remote-components LIST    remote challenge components (default ejs:github)
 #     --player-client LIST        youtube player_client list, e.g. web,ios (403 fix)
 #     --extractor-args IE:ARGS    raw per-extractor args (repeatable)
@@ -55,8 +57,8 @@ Requires: yt-dlp (in the venv) and ffmpeg on PATH for extraction/merging.
 #     0  all downloads ok      1  ffmpeg missing      non-zero  a download failed
 # ENVIRONMENT
 #     Default (Docker) mode needs only a working Docker daemon; the image bundles
-#     yt-dlp, ffmpeg and deno. With --no-docker, requires yt-dlp + ffmpeg on PATH
-#     (and deno for YouTube). ST_VAR, if set, holds the runtime's yt-dlp
+#     yt-dlp, ffmpeg and deno. In-process, requires the yt_dlp Python module
+#     and ffmpeg on PATH (and deno for YouTube). ST_VAR, if set, holds the runtime's yt-dlp
 #     component cache (var/cache/media-dl).
 # KEYWORDS
 #     download youtube video audio mp3 yt-dlp playlist channel subtitles
@@ -72,7 +74,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Runtime that ships the latest yt-dlp + ffmpeg + node (see Dockerfile alongside).
+# Runtime that ships the latest yt-dlp + ffmpeg + deno (see Dockerfile alongside).
 HERE = Path(__file__).resolve().parent
 IMAGE = "super-tools/media-dl:latest"
 _DEVNULL = subprocess.DEVNULL
@@ -331,7 +333,7 @@ def main() -> int:
         args.subs = True
 
     # Dispatch to the Docker runtime by default: it carries the latest yt-dlp
-    # plus ffmpeg and node, sidestepping a stale/missing local install. Browser
+    # plus ffmpeg and deno, sidestepping a stale/missing local install. Browser
     # cookies need the host's browser profile, so those runs stay in-process.
     use_docker = not (args.no_docker or in_container() or args.cookies_from_browser)
     if use_docker and docker_usable():
