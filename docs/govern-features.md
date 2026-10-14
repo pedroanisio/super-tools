@@ -145,6 +145,8 @@ Allowances belong to consumers, which are lanes or profiles (the Kueue idea, map
 
 Within the allowance, nobody is asked. This is the "up to $N per pass without asking" rule, enforced instead of remembered.
 
+**Design as built.** A period is `total` or `day` (UTC). "Per pass" is not offered: a pass belongs to the PALS workflow and govern has no such unit; a lane that wants a per-pass limit declares a total and raises it per pass. A job's estimate is `--estimate`, else the command's timeout times the resource price, else the 30-minute default; a task's is `--estimate-usd`, else the allowance's `taskEstimate`. A refused task stays open, not failed. The overrun is lifted with `govern allow <name> --extra N --quote "…"`.
+
 ### 3.9 Reaping what govern started — S to M
 
 **Principle:** cost is always visible. A forgotten machine is an invisible cost.
