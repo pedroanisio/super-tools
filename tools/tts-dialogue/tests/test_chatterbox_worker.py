@@ -202,3 +202,44 @@ class TestWatermarkApplied:
     def test_empty_signal(self, worker: Any):
         with pytest.raises(worker.WatermarkError, match="empty"):
             worker.watermark_applied([], [])
+
+
+class TestFetchFilesCacheLayout:
+    """Downloads go to the Hugging Face hub cache; only the per-model link tree lives under the worker's cache."""
+
+    def test_downloads_use_the_hub_cache_and_link_into_the_model_dir(
+        self, worker: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        hub_cache = tmp_path / "hf-hub"
+        calls: list[dict[str, Any]] = []
+
+        def hf_hub_download(**kw: Any) -> str:
+            calls.append(kw)
+            blob = hub_cache / kw["repo_id"] / kw["filename"]
+            blob.parent.mkdir(parents=True, exist_ok=True)
+            blob.write_bytes(b"w")
+            return str(blob)
+
+        def snapshot_download(**kw: Any) -> str:
+            calls.append(kw)
+            return str(hub_cache / "space")
+
+        hub = types.ModuleType("huggingface_hub")
+        hub.hf_hub_download = hf_hub_download  # type: ignore[attr-defined]
+        hub.snapshot_download = snapshot_download  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+
+        spec = M.MODELS["pt-br"]
+        ckpt, code_src = worker.fetch_files(spec, tmp_path / "worker-cache")
+
+        assert calls and all("cache_dir" not in kw for kw in calls)
+        assert ckpt == tmp_path / "worker-cache" / spec.key
+        for f in spec.files():
+            link = ckpt / f.local_name
+            assert link.is_symlink() and link.resolve().is_relative_to(hub_cache)
+        assert code_src == hub_cache / "space" / "chatterbox" / "src"
+
+    def test_library_doc_names_the_hub_cache(self):
+        library = (Path(__file__).resolve().parents[1] / "LIBRARY.md").read_text(encoding="utf-8")
+        assert "Hugging Face hub cache" in library
+        assert "caches downloads under `~/.cache/ttsdialogue/chatterbox`" not in library

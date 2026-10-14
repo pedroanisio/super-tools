@@ -35,7 +35,7 @@ ffmpeg: `sudo apt install ffmpeg` (Debian/Ubuntu) or `brew install ffmpeg` (macO
 The engine runs Chatterbox v3: Resemble's Brazilian-Portuguese finetune
 (`pt-br`) and the 23-language base model (`base-v3`). Both need the v3
 inference code from Resemble's demo Space, which the worker downloads at a
-pinned revision into its cache and imports from there. The `chatterbox-tts`
+pinned revision into the Hugging Face hub cache and imports from there. The `chatterbox-tts`
 wheel on PyPI is a different codebase and cannot load these checkpoints, so do
 not install it. The Space's exact stack is pinned in
 `chatterbox-v3-requirements.txt` (Python 3.11). Install it in a **separate
@@ -55,8 +55,10 @@ tts-dialogue episode.txt -e chatterbox -l pt -v "host=refs/host.wav" \
 ```
 
 On a CUDA host, use the PyTorch `cu128` index instead of the CPU one. The
-worker caches downloads under `~/.cache/ttsdialogue/chatterbox` and passes
-`HF_TOKEN` to Hugging Face when it is set. `--chatterbox-model auto` (the
+worker downloads into the Hugging Face hub cache (under `HF_HOME`, by default
+`~/.cache/huggingface`), links each model's checkpoint files into
+`~/.cache/ttsdialogue/chatterbox/<model>` (copies them where links fail), and
+passes `HF_TOKEN` to Hugging Face when it is set. `--chatterbox-model auto` (the
 default) picks `pt-br` for `--language pt` and `base-v3` otherwise. The Perth
 watermark stays on, and a missing watermarker is an error unless
 `--chatterbox-allow-dummy-watermark` is given.
