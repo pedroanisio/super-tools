@@ -1,5 +1,9 @@
 # Core (CPU works out of the box):
 faster-whisper
+# av<19: faster-whisper (1.2.1) opens audio with av.open(metadata_errors=...),
+# which PyAV 19 removed, and it declares only av>=11. Uncapped, every
+# transcription that hands faster-whisper a file fails with a TypeError.
+av>=11,<19
 numpy
 scipy
 # Optional, better diarization (neural GE2E embeddings; pulls torch):

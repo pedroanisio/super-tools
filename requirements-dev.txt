@@ -8,3 +8,5 @@
 
 rdflib>=7.0     # tests/test_pos_to_rdf_dep.py, tests/test_rdf_to_prose_voice.py (pos-to-rdf, rdf-to-prose)
 structlog       # tools/deep-dive/test_deep_dive.py (deep-dive's per-call logging)
+packaging       # tests/test_faster_whisper_av_cap.py (PEP 508/440 parsing of av/faster-whisper pins)
+tomli; python_version < "3.11"  # tests/test_faster_whisper_av_cap.py (reads pyproject.toml before tomllib)

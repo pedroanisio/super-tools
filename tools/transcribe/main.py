@@ -90,7 +90,7 @@ from pathlib import Path
 try:
     from faster_whisper import WhisperModel
 except ImportError:
-    print("Missing dependency. Install with:\n  pip install faster-whisper", file=sys.stderr)
+    print("Missing dependency. Install with:\n  pip install faster-whisper 'av>=11,<19'", file=sys.stderr)
     sys.exit(1)
 
 MEDIA_EXTS = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aac",
