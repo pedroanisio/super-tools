@@ -21,21 +21,27 @@ Pipeline:
 #     ready-made ASS instead (e.g. word-level output from karaoke-subs). ffmpeg
 #     renders an audio-reactive background (waveform / spectrum / bars, or a solid
 #     color), burns in the subtitles, and muxes the audio. --gpu uses NVENC.
-#     Defaults: SRT is <audio>.srt, output is <audio>.mp4.
+#     Defaults: SRT is AUDIO with its extension replaced by .srt, output the same
+#     with .mp4. On the SRT path the converted ASS is written next to the output
+#     (OUT with .ass) and kept. Progress and the written path go to stderr.
 # OPTIONS
 #     --ass FILE             use this ASS directly (skips SRT->ASS conversion)
-#     -o, --output OUT.mp4   output path (default: <audio>.mp4)
+#     -o, --output OUT.mp4   output path (default: AUDIO with .mp4)
 #     --visual STYLE         solid|waveform|spectrum|bars (default waveform)
 #     --bg-color C           background color (default 0x101820)
 #     --width / --height     frame size (default 1280x720)
-#     --font / --font-size   subtitle font family and size
+#     --font / --font-size   subtitle font family and size (default DejaVu Sans,
+#                            42; SRT path only, like --fade-ms and --karaoke)
 #     --fade-ms MS           per-line fade in/out, 0 disables (default 200)
 #     --karaoke              approximate per-line karaoke fill (SRT path)
-#     --gpu                  encode with NVENC (h264_nvenc)
-#     --crf N / --preset P   x264 quality / encoder preset
+#     --gpu                  encode with NVENC (h264_nvenc, preset p5)
+#     --crf N                quality, lower is better (default 20): x264 -crf,
+#                            or NVENC -cq with --gpu
+#     --preset P             x264 preset (default medium); ignored with --gpu
 #     -h, --help             show this manpage
 # EXIT STATUS
-#     0  wrote video      1  ffmpeg/inputs missing      other  ffmpeg error code
+#     0  wrote video      1  ffmpeg/inputs missing      2  bad usage
+#     other  ffmpeg error code
 # ENVIRONMENT
 #     Requires ffmpeg on PATH (built with libass); --gpu needs an NVENC GPU.
 # KEYWORDS
