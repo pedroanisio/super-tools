@@ -258,4 +258,4 @@ grep -rc '///' --include='*.rs' --exclude-dir='.*' . | awk -F: '{s+=$2}END{print
 - **GitHub-specific**: `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`,
   `.github/FUNDING.yml` — these are docs too. Include them.
 - **License files**: Detect but do not classify as stale/deprecated. License
-  files have a different lifecycle.01KM23VWVQWH62NBFF0TTFWVXR
+  files have a different lifecycle.
