@@ -69,11 +69,15 @@ A quote that is not found fails, and the error says where govern looked. From a 
 
 **Limit.** This raises the bar from "any string" to "words that appear in the person's turn". It is not tamper-proof against an agent that edits transcript files. The design should say so and not claim more.
 
+**As built (`lib/approval.ts`).** A session is found from the registry in the pid chain (its `sessionId`), else `CLAUDECODE` with `CLAUDE_CODE_SESSION_ID`. Codex markers (`CODEX_THREAD_ID`, `CODEX_SESSION_ID`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_SANDBOX`) are checked first and refuse the approval; they were read from the codex binary's strings, not seen in a live Codex shell, so they are unverified. Failures exit 1, like other failed checks. The newest matching typed message is recorded as `source: {kind: "session", sessionId, message, messageAt}`; a terminal approval is `{kind: "terminal", user}`. Not covered: `govern check --accept` still takes any quote; and a quote that matches an old message of the session passes.
+
 ### 3.2 A decision owner per gate — S
 
 **Principles:** a person's own words are the only approval; general.
 
 Today every gate means "the owner". A process would name who decides each gate: for example, the editor approves a script and the publisher approves publication. The approval records whose words they were. This lets govern serve a small team, not just one person, and it makes 3.1 check the right person.
+
+**As built.** A gate may carry `owner` (default "owner"). `govern approve … --by NAME` must equal it, and is required when the gate names someone other than "owner". The approval records `by`. What 3.1 checks is that the words were typed in the session, not which person typed them: the session's person is taken to be the named decision owner, so this does not authenticate a team member.
 
 ### 3.3 Capability profiles and sealed sessions — M
 
