@@ -44,10 +44,10 @@ below task execution: they constrain, bias, or redirect reasoning itself.
    formal structure: sections, fields, validation rules, and composition
    semantics. Read it before writing any trait.
 
-2. **Review examples** — `.repo/references/01KM1Z6WK23PJQJ5PM9E9B07BC-examples.md` contains 3 fully worked
+2. **Review examples** — `examples/trait-example.md` (shipped beside this skill) contains 3 fully worked
    traits at different complexity levels.
 
-3. **Use the template** — `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` is the blank
+3. **Use the template** — `examples/trait-template.md` (shipped beside this skill) is the blank
    starting point for every new trait.
 
 ---
@@ -80,7 +80,7 @@ about Claude's behavior. Ask (or infer from context):
 ### Phase 2 — Draft the Trait
 
 Create a `.trait.md` file following the spec in `.repo/references/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-spec.md`.
-Use `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` as a starting point.
+Use `examples/trait-template.md` as a starting point.
 
 Key writing principles:
 
