@@ -3922,10 +3922,12 @@ mod tests {
         fn changelog_contains_cargo_version() {
             let changelog = include_str!("../../../CHANGELOG.md");
             let version = env!("CARGO_PKG_VERSION");
+            // A heading, not a substring: `0.4.0` is a substring of `0.4.0-rc-5`.
+            let heading = format!("## [{version}] - ");
             assert!(
-                changelog.contains(version),
-                "CHANGELOG.md does not contain version {version} from Cargo.toml. \
-                 Add a changelog entry for the current version."
+                changelog.lines().any(|l| l.starts_with(&heading)),
+                "CHANGELOG.md has no `{heading}<date>` heading for version {version} \
+                 from Cargo.toml. Add a changelog entry for the current version."
             );
         }
 

@@ -6,6 +6,37 @@ The format is based on Keep a Changelog and this project is intended to follow S
 
 ## [Unreleased]
 
+### Fixed
+
+- `repo skills --help` hard-coded 19 skills and advertised a `--global` flag no
+  subcommand accepts; it now derives the count from the bundle registry and
+  lists only real flags
+- README, AGENTS.md, CONTRIBUTING.md, `docs/cli-reference.md`,
+  `docs/architecture.md`, `docs/quickstart.md`, and
+  `docs/how-to-bootstrap-repo-metadata.md` corrected against the code: the
+  `init` command, what `repo init` creates (never `.repo/config.toml` or
+  `.repo/plugins/`), the plugin discovery order (`.repo/plugins/`,
+  `[plugins] extra_paths`, `$REPO_PLUGIN_PATH`, `$PATH`), exit code 127, plans
+  in `.repo/storage/`, and the embedded defaults
+- the changelog test now requires a `## [<version>] - <date>` heading for the
+  `Cargo.toml` version instead of a substring match, which `0.4.0-rc-5`
+  satisfied for `0.4.0`
+
+### Added
+
+- drift tests that check the docs against the code: stated asset counts
+  against the registries, the CLI reference against the clap tree, the README,
+  AGENTS.md, quickstart, and bootstrap how-to commands against what they
+  create, the exit-code tables, plugin discovery descriptions, and the
+  architecture module list and embedded defaults against `src/`
+
+### Removed
+
+- the DOCSPACES commentary and manifest under `docs/open/`, which described a
+  protocol from another repository and nothing in this one
+
+## [0.4.0] - 2026-07-16
+
 ### Added
 
 - external plugin dispatch: `repo <name> [args...]` runs an external plugin's
