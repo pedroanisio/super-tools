@@ -76,10 +76,17 @@ from __future__ import annotations
 # EXIT STATUS
 #     0  ok    1  bad input / missing dependency    2  a subprocess failed
 # ENVIRONMENT
-#     Requires ffmpeg + ffprobe on PATH. --mode ai also requires
-#     realesrgan-ncnn-vulkan on PATH and a Vulkan-capable GPU. ST_VAR, if set,
+#     Requires ffmpeg + ffprobe on PATH. --mode ai also requires the
+#     realesrgan-ncnn-vulkan binary and a Vulkan-capable GPU. ST_VAR, if set,
 #     hosts the scratch frame directory (var/tmp/upscale-video); else the system
 #     temp dir is used.
+#     REALESRGAN_BIN    path to realesrgan-ncnn-vulkan; searched first, then the
+#                       tool's vendor/realesrgan/ dir, then PATH
+#     REALESRGAN_URL    release zip deps.py downloads into vendor/realesrgan/
+#                       when it installs the binary (default: the Real-ESRGAN
+#                       v0.2.5.0 release asset for this platform)
+#     VK_ICD_FILENAMES  extra Vulkan driver manifests deps.py inspects, besides
+#                       the standard icd.d directories, to report GPU readiness
 # EXAMPLES
 #     upscale-video clip.mp4                          # 720p→4K, ffmpeg, NVENC
 #     upscale-video clip.mp4 --scale 1080             # 720p→1080p

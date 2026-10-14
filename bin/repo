@@ -5,11 +5,12 @@
 # SYNOPSIS
 #     repo [--json] [--plain]
 #     repo init
-#     repo docs [plans|designs|adrs|refs] [QUERY] [--status S] [--sort K] [--json]
-#     repo health [init|export|fix] [-v] [-u] [--json]
-#     repo skills [init|export|sync|install|fix|deploy] [--json]
+#     repo docs [plans|designs|adrs|refs] [QUERY] [--status S] [--sort K] [--limit N]
+#               [--details none|incomplete|all] [--interactive] [--json]
+#     repo health [init|export|fix] [-v|--verbose] [-u|--check-updates] [--json]
+#     repo skills [init|export|sync|install|fix|deploy [-f|--force]] [--json]
 #     repo prompt [init|list] [--tag T] [NAME] [--json]
-#     repo ulid [-n N]
+#     repo ulid [-n|--count N]
 #     repo plugins [list|info NAME] [--json]
 #     repo completions <shell>
 # DESCRIPTION
@@ -40,12 +41,37 @@
 # OPTIONS
 #     --json       emit machine-readable JSON where supported
 #     --plain      disable ANSI styling in human-readable output
+#     docs:
+#       --status S, --sort date|status|title|progress
+#                  filter by status; order the list
+#       --limit N  list at most N documents
+#       --details none|incomplete|all
+#                  expand plan phases: none (default), plans with unfinished phases, or all
+#       --interactive
+#                  choose one document from a TTY menu (not with QUERY or --json)
+#     health:
+#       -v, --verbose        also show optional checks that are not present
+#       -u, --check-updates  check for newer available tool versions
+#     skills deploy:
+#       -f, --force  overwrite already-installed skills and symlinks
+#     ulid:
+#       -n, --count N  how many ULIDs to generate (default 1)
 # EXIT STATUS
 #     0  ok            1  runtime error / check failed            2  bad usage
 # ENVIRONMENT
 #     REPO_PLUGIN_PATH   extra directories scanned for external plugins
 #     NO_COLOR           disable ANSI styling (also honored by --plain)
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
+#     PATH               searched for repo-* plugins after REPO_PLUGIN_PATH
+#     TERM               TERM=dumb turns off the progress spinner
+#     HOME               skills deploy installs under $HOME/.agents/skills
+#                        (USERPROFILE when HOME is unset, on Windows)
+#     SHELL              health reports it; health export records its basename
+#                        as required_shell
+#     VIRTUAL_ENV, CONDA_DEFAULT_ENV
+#                        the active Python environment health reports
+#     container          container runtime marker (podman, lxc, else docker),
+#                        used by health when no container file says otherwise
 # EXAMPLES
 #     repo                                 # overview of the current repository
 #     repo init                            # scaffold .repo/ defaults

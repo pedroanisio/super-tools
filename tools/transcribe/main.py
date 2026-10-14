@@ -55,6 +55,8 @@ from __future__ import annotations
 #     -c, --compute-type T    int8|int8_float16|float16|float32 (default int8)
 #     -f, --formats LIST      comma list from txt,srt,vtt,json (default txt,srt)
 #     -o, --output-dir DIR    output directory (default: beside each source)
+#     --threads N             CPU threads for inference (default 0: the library's own)
+#     --no-vad                turn off voice-activity filtering (vad_filter, which skips non-speech audio)
 #     --word-timestamps       per-word timestamps (in the JSON output)
 #     --initial-prompt TEXT   bias decoding with names/jargon/style
 #     --skip-existing         skip files whose outputs already exist

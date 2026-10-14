@@ -17,6 +17,23 @@
 #     the characters left and refuses if the subscription is not active or trialing. Endpoints and parameters follow the
 #     official OpenAPI spec (https://api.elevenlabs.io/openapi.json, read 2026-10-06).
 # OPTIONS
+#     --language L, --locale L, --gender G, --age A, --accent A, --use-case U, --search T, --category C
+#                     library: filter the shared Voice Library (each sent as the API's query field);
+#                     --page-size N (default 30) caps the voices listed; --json also prints them as JSON
+#     --page-size N   history: how many recent generations to list (default 20)
+#     --stability S, --similarity S, --style S, --speed S
+#                     tts, tts-scenes: voice settings (similarity is sent as similarity_boost); unset ones
+#                     keep the voice's own
+#     --seed N        tts, tts-scenes, music: a fixed seed for a repeatable generation
+#     --previous-text T, --next-text T
+#                     tts: the text before and after this call, so its delivery continues them
+#     --format F      tts, tts-scenes: the API output_format (default mp3_44100_192, which needs Creator or above)
+#     --prompt-influence P
+#                     sfx: how closely the effect follows the text (the API's prompt_influence)
+#     --granularity none|word|character
+#                     stt: timestamp granularity of the transcript (default word)
+#     --force         tts, tts-scenes, sfx, music: send the request even when OUT already matches an
+#                     identical earlier request's provenance record
 #     --max-chars N   tts: refuse a call longer than N characters (default 5000); tts-scenes: refuse
 #                     when all scenes together exceed N (default 20000)
 #     --timestamps    also write OUT-stem.alignment.json (character start and end times) for caption timing

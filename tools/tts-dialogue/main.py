@@ -157,6 +157,8 @@ from __future__ import annotations
 #                           default for --chatterbox-python
 #     HF_TOKEN              passed to the Hugging Face downloads of the
 #                           Chatterbox worker, when set
+#     COQUI_TOS_AGREED      set to 1 when unset, which accepts the Coqui model
+#                           licence prompt for xtts; a value already set is kept
 # EXIT STATUS
 #     0  success, or a standalone mode finished
 #     1  runtime failure (script not found or unparseable, missing engine

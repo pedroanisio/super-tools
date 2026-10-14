@@ -65,6 +65,9 @@ Requires: yt-dlp (in the venv) and ffmpeg on PATH for extraction/merging.
 #     yt-dlp, ffmpeg and deno. In-process, requires the yt_dlp Python module
 #     and ffmpeg on PATH (and deno for YouTube). ST_VAR, if set, holds the runtime's yt-dlp
 #     component cache (var/cache/media-dl).
+#     MEDIA_DL_IN_CONTAINER=1 marks the copy of media-dl running inside its own
+#     image (Docker mode passes it to `docker run`), so that copy downloads
+#     in-process instead of dispatching to Docker again. Not for manual use.
 # KEYWORDS
 #     download youtube video audio mp3 yt-dlp playlist channel subtitles
 #     transcript cookies media fetch stream rip ytdl

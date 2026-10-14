@@ -50,7 +50,7 @@ from __future__ import annotations
 # NAME
 #     psd-spec-fetch — extract Adobe's PSD/PSB spec to provenance-stamped Markdown
 # SYNOPSIS
-#     psd-spec-fetch [-o FILE] [--url URL] [--no-fallback]
+#     psd-spec-fetch [-o|--output FILE] [--url URL] [--no-fallback]
 #                    [--save-html] [--json] [--timeout S] [--allow-unverified]
 # DESCRIPTION
 #     Fetches Adobe's authoritative Photoshop file-format specification and
@@ -59,7 +59,7 @@ from __future__ import annotations
 #     It does NOT interpret or validate the spec. By default output lands in
 #     var/out/psd-spec-fetch/<run-id>/; the md path is printed on stdout.
 # OPTIONS
-#     -o FILE            output path (default: run-stamped under var/out)
+#     -o, --output FILE  output path (default: run-stamped under var/out)
 #     --url URL          source URL to fetch
 #     --no-fallback      do not fall back to the Internet Archive snapshot
 #     --save-html        also write the exact fetched bytes (source.html)

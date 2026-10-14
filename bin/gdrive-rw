@@ -3,10 +3,10 @@
 # NAME
 #     gdrive-rw — read and write Google Drive files (Drive API v3) from the CLI
 # SYNOPSIS
-#     gdrive-rw list [-q EXPR] [--all] [--page-size N] [--order-by S]
+#     gdrive-rw list [-q|--query EXPR] [--all] [--page-size N] [--order-by S]
 #     gdrive-rw meta <file-id>
-#     gdrive-rw download <file-id> [-o PATH]
-#     gdrive-rw export <file-id> --mime MIME [-o PATH]
+#     gdrive-rw download <file-id> [-o|--output PATH]
+#     gdrive-rw export <file-id> --mime MIME [-o|--output PATH]
 #     gdrive-rw upload <local-path> [--name N] [--parent ID] [--mime M]
 #     gdrive-rw update <file-id> <local-path> [--mime M]
 #     gdrive-rw mkdir <name> [--parent ID]
