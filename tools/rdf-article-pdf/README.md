@@ -38,11 +38,12 @@ file, is a usage error (exit 2, `graph not found: PATH`).
 ## Model output
 
 The model's reply is untrusted. `article.py` parses it into typed dataclasses
-and rejects malformed JSON, unknown or missing fields, wrong types, blank or
-control-character text, fewer or more than 5–8 key facts or timeline entries,
-duplicate key-fact labels, timeline text too long for the drawn diagram, a line
-break in a timeline marker, and section bodies under 350 words (half the lower
-end of the 700–1000 words the brief asks for). A refusal or a reply cut off at
+and rejects malformed JSON, JSON nested too deeply to decode, unknown or
+missing fields, wrong types, blank or control-character text, fewer or more
+than 5–8 key facts or timeline entries, duplicate key-fact labels, timeline
+text too long for the drawn diagram, a line break in a timeline marker, and
+section bodies under 350 words (half the lower end of the 700–1000 words the
+brief asks for). A refusal or a reply cut off at
 the token limit is rejected too. On any of these the tool lists each problem on
 stderr, writes no PDF or JSON, and exits with status 3. There is one request
 per run and no retry.

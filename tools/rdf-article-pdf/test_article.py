@@ -222,6 +222,14 @@ class ParseInvalid(unittest.TestCase):
     def test_empty_text(self):
         self.assertInvalid("", "not valid JSON")
 
+    def test_deeply_nested_array(self):
+        self.assertInvalid("[" * 20000 + "]" * 20000,
+                           "the reply is nested too deeply to decode")
+
+    def test_deeply_nested_object(self):
+        self.assertInvalid('{"a": ' * 20000 + "1" + "}" * 20000,
+                           "the reply is nested too deeply to decode")
+
     def test_trailing_garbage(self):
         self.assertInvalid(json.dumps(valid()) + " and more", "not valid JSON")
 
@@ -375,6 +383,10 @@ class ComposeFailurePaths(unittest.TestCase):
         d = valid()
         d["key_facts"] = []
         self.assertComposeFails(FakeClient(json.dumps(d)), "key_facts: 0 items")
+
+    def test_deeply_nested_reply_through_compose(self):
+        self.assertComposeFails(FakeClient("[" * 20000 + "]" * 20000),
+                                "the reply is nested too deeply to decode")
 
     def test_one_request_only(self):
         client = FakeClient("not json")
