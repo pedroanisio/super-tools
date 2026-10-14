@@ -33,6 +33,20 @@ rdf-article-pdf graph.ttl --model claude-opus-4-8
 The graph argument is required. A missing graph, or a path that is not an existing
 file, is a usage error (exit 2, `graph not found: PATH`).
 
+## Model output
+
+The model's reply is untrusted. `article.py` parses it into typed dataclasses
+and rejects malformed JSON, unknown or missing fields, wrong types, blank or
+control-character text, fewer or more than 5–8 key facts or timeline entries,
+duplicate key-fact labels, and timeline text too long for the drawn diagram. A
+refusal or a reply cut off at the token limit is rejected too. On any of these
+the tool lists each problem on stderr, writes no PDF or JSON, and exits with
+status 3. There is one request per run and no retry.
+
+```sh
+cd tools/rdf-article-pdf && python3 test_article.py   # stdlib only, no network
+```
+
 ## Install
 
 ```sh

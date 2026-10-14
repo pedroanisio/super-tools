@@ -52,6 +52,9 @@ GRAPH is required; the PDF is written to article.pdf beside it unless -o is give
 #     0  PDF written
 #     2  usage error: GRAPH missing, or not an existing file ("graph not found");
 #        or no statements in graph
+#     3  the model's article failed validation (refused, truncated, malformed
+#        JSON, unknown or missing fields, or out-of-range content); each
+#        problem is listed on stderr and no PDF or JSON is written
 # KEYWORDS
 #     rdf turtle pos-to-rdf article journalism pdf reportlab claude anthropic llm
 #     compose timeline pull-quote key-facts publication statement reified
@@ -66,6 +69,7 @@ import os
 import sys
 from pathlib import Path
 
+from article import Article, ArticleInvalid, compose_article
 from rdflib import RDF, RDFS, Graph, Namespace
 from rdflib.term import Literal
 
@@ -147,140 +151,13 @@ def extract_facts(graph_path: Path) -> dict:
 # 2. Compose the article with Claude
 # ════════════════════════════════════════════════════════════════════════ #
 
-ARTICLE_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "properties": {
-        "kicker": {"type": "string"},
-        "headline": {"type": "string"},
-        "standfirst": {"type": "string"},
-        "byline": {"type": "string"},
-        "dateline": {"type": "string"},
-        "sections": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "heading": {"type": "string"},
-                    "body": {"type": "string"},
-                },
-                "required": ["heading", "body"],
-            },
-        },
-        "key_facts": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "label": {"type": "string"},
-                    "value": {"type": "string"},
-                },
-                "required": ["label", "value"],
-            },
-        },
-        "timeline": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "marker": {"type": "string"},
-                    "event": {"type": "string"},
-                },
-                "required": ["marker", "event"],
-            },
-        },
-        "pull_quote": {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "text": {"type": "string"},
-                "attribution": {"type": "string"},
-            },
-            "required": ["text", "attribution"],
-        },
-    },
-    "required": ["kicker", "headline", "standfirst", "byline", "dateline",
-                 "sections", "key_facts", "timeline", "pull_quote"],
-}
-
-SYSTEM = """You are a senior staff writer and desk editor producing finished, \
-publication-grade journalism. You write clean, authoritative, professional prose \
-in the register of a quality national newspaper or magazine. You never mention \
-data, datasets, triples, extraction, models, pipelines, or how any information \
-was obtained — you write the article as a journalist who simply knows the story."""
-
-PROMPT = """Below is a fact sheet of discrete statements about a single news \
-event, followed by the named entities and the relationships that appear in them. \
-Some statements are noisy, redundant, or mutually contradictory.
-
-Write a COMPLETE, EXTENDED, publication-grade feature article that reports this \
-event. Requirements:
-
-- Cherry-pick the salient, newsworthy facts. Reconcile them into ONE coherent, \
-internally consistent narrative; silently discard noise, fragments, and any \
-statement that contradicts the dominant account. Do not hedge about \
-inconsistencies — resolve them and write with authority.
-- Professional journalistic style: a crisp headline, a one-line kicker \
-(section/topic label), a compelling standfirst (dek), a plausible byline and \
-dateline, and several titled sections of flowing, well-structured prose. Aim \
-for a substantial article (roughly 700–1000 words across the sections).
-- Each section's `body` is one or more full paragraphs; separate paragraphs \
-with a blank line (\\n\\n). Write real sentences and real transitions — not \
-bullet points or sentence fragments.
-- Provide 5–8 `key_facts` (label/value pairs for an at-a-glance box), a \
-chronological `timeline` of 5–8 key moments (each a short marker such as a \
-minute, time, or phase, plus a one-line event), and one strong `pull_quote` \
-with a plausible attribution drawn from the material.
-- Absolutely no meta-commentary about sources, data, extraction, or processing. \
-Output only the article content.
-
-FACT SHEET (statements, in narrative order):
-{triples}
-
-ENTITIES:
-{entities}
-
-RELATIONSHIPS:
-{predicates}
-"""
-
-
-def load_api_key(repo_root: Path) -> None:
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return
-    env = repo_root / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            line = line.strip()
-            if line.startswith("ANTHROPIC_API_KEY="):
-                os.environ["ANTHROPIC_API_KEY"] = line.split("=", 1)[1].strip()
-                break
-
-
-def compose_article(facts: dict, *, model: str, repo_root: Path) -> dict:
-    import anthropic
-
-    load_api_key(repo_root)
-    client = anthropic.Anthropic()
-    prompt = PROMPT.format(
-        triples="\n".join(f"- {t}" for t in facts["triples"]),
-        entities=", ".join(facts["entities"]),
-        predicates=", ".join(facts["predicates"]),
-    )
-    response = client.messages.create(
-        model=model,
-        max_tokens=16000,
-        thinking={"type": "adaptive"},
-        output_config={"effort": "high",
-                       "format": {"type": "json_schema", "schema": ARTICLE_SCHEMA}},
-        system=SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    text = next(b.text for b in response.content if b.type == "text")
-    return json.loads(text)
+# ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+# Absence of output verification is a design defect, not a runtime bug.
+# All LLM output must be treated as untrusted and validated explicitly.
+#
+# The request, the article's typed form and the validation of the model's reply
+# live in article.py; compose_article returns an Article or raises
+# ArticleInvalid, so nothing unvalidated reaches the renderer.
 
 
 # ════════════════════════════════════════════════════════════════════════ #
@@ -319,11 +196,11 @@ class TimelineDiagram(Flowable):
             # marker (left of spine)
             c.setFillColor(ACCENT_DK)
             c.setFont("Helvetica-Bold", 10)
-            c.drawRightString(spine_x - 14, y - 9, str(item.get("marker", "")))
+            c.drawRightString(spine_x - 14, y - 9, item.marker)
             # event (right of spine)
             c.setFillColor(INK)
             c.setFont("Helvetica", 10)
-            text = str(item.get("event", ""))
+            text = item.event
             self._wrapped(c, text, spine_x + 14, y - 9,
                           self.width - spine_x - 18)
 
@@ -388,13 +265,12 @@ def esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def key_facts_card(article, ss, width):
-    rows = [[Paragraph("AT A GLANCE", ss["CardTitle"])]]
+def key_facts_card(article: Article, ss, width):
     body_rows = []
-    for f in article.get("key_facts", []):
+    for f in article.key_facts:
         body_rows.append([
-            Paragraph(esc(f["label"]).upper(), ss["CardLabel"]),
-            Paragraph(esc(f["value"]), ss["CardValue"]),
+            Paragraph(esc(f.label).upper(), ss["CardLabel"]),
+            Paragraph(esc(f.value), ss["CardValue"]),
         ])
     inner = Table(body_rows, colWidths=[width * 0.42, width * 0.58])
     inner.setStyle(TableStyle([
@@ -421,59 +297,56 @@ def key_facts_card(article, ss, width):
     return card
 
 
-def render(article: dict, out_path: Path) -> None:
+def render(article: Article, out_path: Path) -> None:
     ss = _styles()
     doc = SimpleDocTemplate(
         str(out_path), pagesize=LETTER,
         leftMargin=0.95 * inch, rightMargin=0.95 * inch,
         topMargin=0.8 * inch, bottomMargin=0.8 * inch,
-        title=article.get("headline", "Article"),
+        title=article.headline,
     )
     content_w = doc.width
     flow = []
 
-    flow.append(Paragraph(esc(article.get("kicker", "")).upper(), ss["Kicker"]))
+    flow.append(Paragraph(esc(article.kicker).upper(), ss["Kicker"]))
     flow.append(HRFlowable(width="100%", thickness=2, color=ACCENT,
                            spaceBefore=0, spaceAfter=8))
-    flow.append(Paragraph(esc(article["headline"]), ss["Head"]))
-    flow.append(Paragraph(esc(article["standfirst"]), ss["Standfirst"]))
-    byline = article.get("byline", "").strip()
+    flow.append(Paragraph(esc(article.headline), ss["Head"]))
+    flow.append(Paragraph(esc(article.standfirst), ss["Standfirst"]))
+    byline = article.byline.strip()
     byline = byline[3:].lstrip() if byline[:3].lower() == "by " else byline
     flow.append(Paragraph("By " + esc(byline), ss["Byline"]))
-    flow.append(Paragraph(esc(article.get("dateline", "")), ss["Dateline"]))
+    flow.append(Paragraph(esc(article.dateline), ss["Dateline"]))
 
     # Key-facts card floated as a full-width band under the masthead.
     flow.append(key_facts_card(article, ss, content_w))
     flow.append(Spacer(1, 14))
 
     # Body sections.
-    sections = article.get("sections", [])
-    for si, sec in enumerate(sections):
-        if sec.get("heading"):
-            flow.append(Paragraph(esc(sec["heading"]), ss["SectionHead"]))
-        paras = [p for p in sec.get("body", "").split("\n\n") if p.strip()]
+    for si, sec in enumerate(article.sections):
+        flow.append(Paragraph(esc(sec.heading), ss["SectionHead"]))
+        paras = [p for p in sec.body.split("\n\n") if p.strip()]
         for pi, para in enumerate(paras):
             style = ss["BodyLead"] if (si == 0 and pi == 0) else ss["Body"]
             flow.append(Paragraph(esc(para.strip()), style))
 
         # Drop a pull quote in after the first section.
-        if si == 0 and article.get("pull_quote", {}).get("text"):
-            pq = article["pull_quote"]
+        if si == 0:
+            pq = article.pull_quote
             flow.append(Spacer(1, 4))
             flow.append(HRFlowable(width="40%", thickness=1.5, color=ACCENT))
-            flow.append(Paragraph("“" + esc(pq["text"]) + "”", ss["Quote"]))
-            flow.append(Paragraph("— " + esc(pq["attribution"]), ss["QuoteAttr"]))
+            flow.append(Paragraph("“" + esc(pq.text) + "”", ss["Quote"]))
+            flow.append(Paragraph("— " + esc(pq.attribution), ss["QuoteAttr"]))
             flow.append(HRFlowable(width="40%", thickness=1.5, color=ACCENT))
             flow.append(Spacer(1, 8))
 
-    # Timeline diagram.
-    if article.get("timeline"):
-        block = [Paragraph("How it unfolded", ss["DiagramTitle"]),
-                 HRFlowable(width="100%", thickness=0.7, color=RULE,
-                            spaceAfter=8),
-                 TimelineDiagram(article["timeline"], content_w)]
-        flow.append(Spacer(1, 10))
-        flow.append(KeepTogether(block))
+    # Timeline diagram (validation guarantees 5 to 8 entries).
+    block = [Paragraph("How it unfolded", ss["DiagramTitle"]),
+             HRFlowable(width="100%", thickness=0.7, color=RULE,
+                        spaceAfter=8),
+             TimelineDiagram(article.timeline, content_w)]
+    flow.append(Spacer(1, 10))
+    flow.append(KeepTogether(block))
 
     def paint_bg(canvas, _doc):
         canvas.saveState()
@@ -504,15 +377,23 @@ def main() -> int:
     print(f"cherry-picked {len(facts['triples'])} statements, "
           f"{len(facts['entities'])} entities", file=sys.stderr)
 
-    article = compose_article(facts, model=args.model, repo_root=repo_root)
+    try:
+        article = compose_article(facts, model=args.model, repo_root=repo_root)
+    except ArticleInvalid as exc:
+        print("rdf-article-pdf: the model's article failed validation; "
+              "no PDF written:", file=sys.stderr)
+        for problem in exc.problems:
+            print(f"  - {problem}", file=sys.stderr)
+        return 3
     if args.save_json:
-        out_path.with_suffix(".json").write_text(json.dumps(article, indent=2))
+        out_path.with_suffix(".json").write_text(
+            json.dumps(article.to_dict(), indent=2, ensure_ascii=False))
     render(article, out_path)
 
     print(out_path)
-    print(f"sections: {len(article.get('sections', []))} · "
-          f"timeline: {len(article.get('timeline', []))} · "
-          f"key facts: {len(article.get('key_facts', []))}", file=sys.stderr)
+    print(f"sections: {len(article.sections)} · "
+          f"timeline: {len(article.timeline)} · "
+          f"key facts: {len(article.key_facts)}", file=sys.stderr)
     return 0
 
 
