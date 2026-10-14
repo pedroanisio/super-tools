@@ -8,26 +8,27 @@ This document explains how the `repo` CLI is structured today.
 
 ## High-Level Shape
 
-The project is currently a single Rust binary crate:
-
-- `tools/repo`
-
-The crate compiles one executable:
-
-- `repo`
+The project is a single Rust crate, `tools/repo`, with a library target
+(`repo`, used by the binary and by the integration tests in `tests/`) and one
+executable, `repo`.
 
 ## Entry Point
 
-The binary entry point is `tools/repo/src/main.rs`, which calls into `lib.rs`.
+The binary entry point is `tools/repo/src/main.rs`, which calls `repo::run_cli` in `lib.rs` and exits with the code it returns.
+
+### `cli.rs`
+
+The clap derive definitions: the top-level `Cli` with the global `--plain` and `--json` flags, every subcommand and its arguments, and the help examples. It is the source of truth for the command surface; `tests/cli_reference_drift.rs` checks `docs/cli-reference.md` against it.
 
 ### `lib.rs`
 
-The library root. Parses CLI arguments via clap and dispatches to the appropriate command handler. It is responsible for:
+The library root. It parses arguments with `Cli` and dispatches to a command handler. It is responsible for:
 
-- parsing top-level arguments
-- honoring `--plain` and `--json` global flags
+- returning clap's exit code for help, version, and usage errors
+- honoring the `--plain` and `--json` global flags
 - dispatching built-in subcommands through the `commands/` layer
-- attempting to match external plugin commands
+- generating shell completions
+- routing any other subcommand name to `commands/external.rs`, which runs a discovered external plugin or reports an unknown command
 
 ## Command Dispatch Layer (`commands/`)
 
@@ -35,6 +36,7 @@ Thin handlers that sit between CLI argument parsing and the built-in plugin impl
 
 | File | Dispatches to |
 |------|---------------|
+| `commands/init.rs` | `health init`, `skills init`, and `prompt init` in turn, then writes `CLAUDE.md` and `DISCLAIMER.md` if missing |
 | `commands/docs.rs` | `plugin::builtin::docs` |
 | `commands/health.rs` | `plugin::builtin::health` |
 | `commands/skills.rs` | `plugin::builtin::skills` |
@@ -42,13 +44,17 @@ Thin handlers that sit between CLI argument parsing and the built-in plugin impl
 | `commands/ulid.rs` | `plugin::builtin::ulid` |
 | `commands/plugins.rs` | Plugin discovery and listing |
 | `commands/overview.rs` | Repository overview (default, no subcommand) |
-| `commands/external.rs` | External plugin dispatch (runs the resolved executable) |
+| `commands/external.rs` | External plugin dispatch: runs the executable a discovered plugin resolves to with `$REPO_ROOT` set, and returns its exit code (127 if it cannot start) |
 
 ## Core Support Modules
 
 ### `config.rs`
 
 Loads `.repo/config.toml` into a small `RepoConfig` model and provides repository root discovery.
+
+### `error.rs`
+
+Defines `RepoError`, the typed error that the `health` and `skills` built-ins return for filesystem, lookup, and overwrite failures. Callers print it on stderr and map it to a non-zero exit code.
 
 ### `output.rs`
 
@@ -60,7 +66,7 @@ Terminal spinner/progress indicator. Animates in TTY contexts, no-ops otherwise.
 
 ### `plugin/`
 
-Contains plugin discovery and plugin manifest parsing.
+Contains plugin discovery (`mod.rs`) and plugin manifest parsing (`manifest.rs`). External plugins are discovered from `.repo/plugins/`, then `[plugins] extra_paths` in `.repo/config.toml`, then `repo-*` executables on `$REPO_PLUGIN_PATH`, then on `$PATH`. The first source to provide a name wins, built-ins cannot be shadowed, and external plugins named in `[plugins] disabled` are dropped (built-ins cannot be disabled).
 
 ## Built-In Command Modules
 
@@ -114,18 +120,20 @@ Handles ULID generation.
 
 ## Embedded Defaults
 
-The crate embeds default files with `include_str!` from:
+The crate embeds default files with `include_str!` and `include_bytes!` from:
 
-- `tools/repo/defaults/prompts/`
-- `tools/repo/defaults/skills/`
+- `tools/repo/defaults/docs/` (`CLAUDE.md` and `DISCLAIMER.md`, written by `repo init` and `builtin:copy-doc`)
+- `tools/repo/defaults/health.toml` (the `repo health init` template)
+- `tools/repo/defaults/skills.toml` (the `repo skills init` template)
+- `tools/repo/defaults/skills/` (Markdown skills and `.skill` bundles)
 - `tools/repo/defaults/references/`
 - `tools/repo/defaults/schemas/`
-- `tools/repo/defaults/traits/`
-- `tools/repo/defaults/templates/`
-- `tools/repo/defaults/examples/`
-- `tools/repo/defaults/scripts/`
+- `tools/repo/defaults/prompts/`
+- `tools/repo/defaults/templates/` (supporting files for individual skills)
+- `tools/repo/defaults/examples/` (supporting files for individual skills)
+- `tools/repo/defaults/scripts/` (supporting files for individual skills)
 
-These defaults are copied into `.repo/` by the relevant commands when needed.
+These defaults are copied into `.repo/` (and, for `docs/`, the repository root) by the relevant commands. `tests/architecture_drift.rs` checks this list against the includes in `src/`.
 
 ## Current Constraints
 
@@ -134,12 +142,8 @@ The implementation is usable, but there are clear structural limits:
 - command parsing and command logic are tightly coupled (clap structs are
   flattened back into `&[&str]` and re-parsed by the built-ins)
 - large built-in modules mix parsing, filesystem I/O, rendering, and policy
-- automated tests and a coverage threshold exist, but command-path coverage is
-  still shallow in places
-
-External plugin execution is implemented: discovery spans `.repo/plugins/`,
-`[plugins] extra_paths`, and `repo-*` on `$PATH`/`$REPO_PLUGIN_PATH`, and
-`repo <name>` runs the resolved executable.
+- unit and integration tests exist, but no coverage threshold is configured
+  or enforced, and command-path coverage is still shallow in places
 
 ## Recommended Refactoring Direction
 
