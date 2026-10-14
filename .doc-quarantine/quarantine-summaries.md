@@ -6,7 +6,8 @@ date: "2026-10-14"
 # Quarantine Summaries
 
 These documents were moved out of the live tree because they describe nothing in this
-repository. Each one keeps its original path under `.doc-quarantine/<reason>/`.
+repository (orphaned) or describe a design that the built code superseded (deprecated).
+Each one keeps its original path under `.doc-quarantine/<reason>/`.
 
 ## `tools/repo/docs/open/DOCSPACES.md` (ORPHANED)
 
@@ -30,3 +31,16 @@ That docspace's members live in a `protocol/docspaces/` directory that does not 
 here. No code in super-tools reads it. Nothing supersedes it.
 
 It is quarantined at `orphaned/tools/repo/docs/open/DOCSPACES.toml`.
+
+## `docs/govern-design.md` (DEPRECATED)
+
+This is the pre-build design proposal for govern, written on 2026-10-11 and
+marked superseded in its own header. It proposed a conversation-first wrapper that
+drives Codex and Claude through gated steps, with a JSON state file and a
+versioned prompt set. The built tool kept the gated steps and the ledger, but
+changed the command set and the state layout and dropped context packs and Codex
+resume. It is superseded by the operating manual `tools/govern/SKILL.md` and the
+`bin/govern` manpage. Its one inbound link, from `docs/govern-features.md`, now
+points at those.
+
+It is quarantined at `deprecated/docs/govern-design.md`.
