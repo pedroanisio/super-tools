@@ -4,9 +4,11 @@
 # to the super-tools concepts (embedded MANPAGE + --help, bin/ hygiene, kebab-case
 # names, a launcher per multi-file tool, var/ purity), that every sub-README
 # links back to the root README.md and that every relative Markdown link
-# resolves, and runs every lint and test suite the repo has: Python, shell, Rust
-# and TypeScript lint; the repo unittest suite, the per-tool Python self-tests,
-# the Node suites and the Rust crate tests.
+# resolves, and runs every lint and test suite the gate covers: Python, shell,
+# Rust and TypeScript lint; the repo unittest suite, the per-tool Python
+# self-tests (tools/*/test_*.py), the Node suites and the Rust crate tests. The
+# heavier per-tool pytest suites (tools/*/tests, `make test-tools`) are not part
+# of it; `make check-all` runs the gate plus those.
 #
 # `make help` lists the targets. It reads them from the `## target: description`
 # comment directly above each target, so that comment is the one place a target
