@@ -510,6 +510,24 @@ fn print_table(prompts: &[&Prompt]) {
 mod tests {
     use super::*;
 
+    /// Every embedded prompt is non-empty, complete, newline-terminated, and
+    /// only points at `.repo/references/...` files that `skills init` ships.
+    /// A prompt is not deployed inside a skill directory, so a bare
+    /// `references/...` mention has nothing to resolve against.
+    #[test]
+    fn embedded_prompts_are_complete_and_resolve() {
+        use crate::plugin::builtin::asset_lint::{RefMention, assert_clean, check_asset};
+        let mut problems = Vec::new();
+        for prompt in DEFAULTS {
+            let label = format!("prompts/{}", prompt.filename);
+            problems.extend(check_asset(&label, prompt.content, &|m| match m {
+                RefMention::Repo(name) => crate::plugin::builtin::skills::ships_repo_reference(name),
+                RefMention::Bundle(_) => false,
+            }));
+        }
+        assert_clean(&problems);
+    }
+
     /// Regression tests that catch documentation drift when built-in
     /// prompts are added or removed.
     mod asset_count_drift {

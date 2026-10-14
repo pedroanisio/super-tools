@@ -425,6 +425,14 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    /// The embedded `health.toml` template is non-empty, complete, and
+    /// newline-terminated.
+    #[test]
+    fn embedded_template_is_complete() {
+        use crate::plugin::builtin::asset_lint::{assert_clean, check_asset};
+        assert_clean(&check_asset("health.toml", blank_template(), &|_| false));
+    }
+
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
     fn temp_dir(name: &str) -> PathBuf {

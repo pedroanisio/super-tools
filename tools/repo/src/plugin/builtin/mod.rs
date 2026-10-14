@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub mod asset_lint;
 pub mod docs;
 pub mod health;
 pub mod health_config;
