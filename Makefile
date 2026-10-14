@@ -2,10 +2,10 @@
 #
 # `make check` is THE gate and the default goal. It asserts every tool conforms
 # to the super-tools concepts (embedded MANPAGE + --help, bin/ hygiene, kebab-case
-# names, a launcher per multi-file tool, var/ purity) and runs every lint and
-# test suite the repo has: Python, shell, Rust and TypeScript lint; the repo
-# unittest suite, the per-tool Python self-tests, the Node suites and the Rust
-# crate tests.
+# names, a launcher per multi-file tool, var/ purity) and that every sub-README
+# links back to the root README.md, and runs every lint and test suite the repo
+# has: Python, shell, Rust and TypeScript lint; the repo unittest suite, the
+# per-tool Python self-tests, the Node suites and the Rust crate tests.
 #
 # `make help` lists the targets. It reads them from the `## target: description`
 # comment directly above each target, so that comment is the one place a target
@@ -35,7 +35,7 @@ check-all: check test-tools
 venv:
 	test -x "$(PY)" || { echo "missing venv at $(PY) — run ./setup.sh (it creates .venv and installs requirements-dev.txt)"; exit 1; }
 
-## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity) and README.md is current
+## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current and every sub-README links back to it
 conform: venv
 	echo "==> conform: MANPAGE + --help gate (st-man --check)"
 	bin/st-man --check
@@ -65,6 +65,8 @@ conform: venv
 	[ -z "$$tracked" ] || { echo "  committed under var/: $$tracked"; exit 1; }
 	echo "==> conform: README.md generated blocks are current (scripts/readme_sync.py --check)"
 	$(PY) scripts/readme_sync.py --check
+	echo "==> conform: every README below the root links back to README.md (scripts/md_links.py backlinks)"
+	$(PY) scripts/md_links.py backlinks
 	echo "✓ conform"
 
 ## lint: ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc)
