@@ -51,7 +51,8 @@ TREE_DESCRIPTIONS: dict[str, str] = {
     "var/": "ALL ephemeral output — git-ignored, never committed",
     "_ingest_bin/": "landing zone: raw drops awaiting refactor into tools",
     "Makefile": "the gate: make check; make help lists every target",
-    "setup.sh": "adds bin/ to your PATH (idempotent)",
+    "setup.sh": "adds bin/ to your PATH, creates .venv with the test deps (idempotent)",
+    "requirements-dev.txt": "test dependencies of the gate; setup.sh installs them",
     "README.md": "this file",
     "CLAUDE.md": "binding rules for agents and contributors",
 }

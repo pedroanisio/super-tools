@@ -31,9 +31,9 @@ check: conform lint test
 ## check-all: the gate + the heavier per-tool pytest suites (test-tools)
 check-all: check test-tools
 
-## venv: guard the other targets run first: fail unless .venv exists
+## venv: guard the other targets run first: fail unless .venv exists (./setup.sh creates it)
 venv:
-	test -x "$(PY)" || { echo "missing venv at $(PY) — run ./setup.sh"; exit 1; }
+	test -x "$(PY)" || { echo "missing venv at $(PY) — run ./setup.sh (it creates .venv and installs requirements-dev.txt)"; exit 1; }
 
 ## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity) and README.md is current
 conform: venv

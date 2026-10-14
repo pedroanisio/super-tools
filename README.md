@@ -16,20 +16,21 @@ Everything in [`bin/`](bin/) is on your `PATH`. A "tool" is just an executable t
 <!-- BEGIN GENERATED: tree (make docs; do not edit by hand) -->
 ```text
 super-tools/
-  bin/          # everything here is on PATH — each entry is one tool
-  tools/        # source for multi-file tools; bin/<name> launches them
-  lib/          # shared shell helpers (common.sh: logging, var/ paths, run ids)
-  super_tools/  # Python API for discovering and running tools
-  tests/        # repo unittest suite (make test)
-  scripts/      # repo maintenance scripts (readme_sync.py: make docs)
-  docs/         # design notes and shared JSON schemas
-  frontend/     # Flask web app for document vaults (see frontend/README.md)
-  var/          # ALL ephemeral output — git-ignored, never committed
-  _ingest_bin/  # landing zone: raw drops awaiting refactor into tools
-  Makefile      # the gate: make check; make help lists every target
-  setup.sh      # adds bin/ to your PATH (idempotent)
-  README.md     # this file
-  CLAUDE.md     # binding rules for agents and contributors
+  bin/                  # everything here is on PATH — each entry is one tool
+  tools/                # source for multi-file tools; bin/<name> launches them
+  lib/                  # shared shell helpers (common.sh: logging, var/ paths, run ids)
+  super_tools/          # Python API for discovering and running tools
+  tests/                # repo unittest suite (make test)
+  scripts/              # repo maintenance scripts (readme_sync.py: make docs)
+  docs/                 # design notes and shared JSON schemas
+  frontend/             # Flask web app for document vaults (see frontend/README.md)
+  var/                  # ALL ephemeral output — git-ignored, never committed
+  _ingest_bin/          # landing zone: raw drops awaiting refactor into tools
+  Makefile              # the gate: make check; make help lists every target
+  setup.sh              # adds bin/ to your PATH, creates .venv with the test deps (idempotent)
+  requirements-dev.txt  # test dependencies of the gate; setup.sh installs them
+  README.md             # this file
+  CLAUDE.md             # binding rules for agents and contributors
 ```
 <!-- END GENERATED: tree -->
 
@@ -374,7 +375,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | --- | --- |
 | `make check` | the gate (default goal): conform + lint + test |
 | `make check-all` | the gate + the heavier per-tool pytest suites (test-tools) |
-| `make venv` | guard the other targets run first: fail unless .venv exists |
+| `make venv` | guard the other targets run first: fail unless .venv exists (./setup.sh creates it) |
 | `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity) and README.md is current |
 | `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
 | `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
