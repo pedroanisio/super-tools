@@ -30,29 +30,40 @@ from __future__ import annotations
 #     page-archive — save a URL's rendered DOM and every asset it loaded, offline
 # SYNOPSIS
 #     page-archive URL [-o PATH] [--single-file] [--wait-until STATE]
-#                  [--idle-timeout MS] [--no-scroll] [--hide CSS]
-#                  [--max-asset-mb N] [--dark] [--width PX] [--user-agent UA]
+#                  [--idle-timeout MS] [--timeout MS] [--extra-wait MS]
+#                  [--no-scroll] [--hide CSS] [--max-asset-mb N] [--dark]
+#                  [--width PX] [--user-agent UA] [--headed]
 # DESCRIPTION
 #     Renders URL in headless Chromium (Playwright) and records every network
 #     response to capture each asset the browser actually fetched — CSS, JS,
 #     images, fonts, including JS-injected and lazy ones — then rewrites
 #     references so the result opens offline. Directory mode (default) writes
 #     index.html + assets/ + manifest.json; --single-file inlines everything
-#     into one self-contained .html. Output lands run-stamped under
-#     var/out/page-archive/<run-id>/; the produced path is printed on stdout.
+#     into one self-contained .html (page.html unless -o names a .html/.htm
+#     file) and writes manifest.json beside it. Without -o, output lands
+#     run-stamped under $ST_VAR/out/page-archive/<run-id>/. The path of the
+#     produced .html (index.html in directory mode) is printed on stdout.
 # OPTIONS
 #     -o, --output PATH   output dir (directory mode) or .html file (--single-file)
 #     --single-file       one self-contained .html, assets inlined as data: URIs
+#     --width PX          viewport width in CSS px (default 1280)
 #     --wait-until STATE  load|domcontentloaded|networkidle|commit (default networkidle)
 #     --idle-timeout MS   cap on the load/idle wait before proceeding (default 12000)
+#     --timeout MS        navigation timeout (default 60000)
+#     --extra-wait MS     extra settle time after load (default 600)
 #     --no-scroll         disable auto-scroll (skip lazy-load triggering)
 #     --hide CSS          hide elements before capture (repeatable)
 #     --max-asset-mb N    skip any single asset larger than N MB (0 = no limit)
-#     --dark              request the site's dark color scheme
+#     --dark              request the site's dark color scheme (default light)
+#     --user-agent UA     override the User-Agent
+#     --headed            run with a visible browser window (debugging)
 # ENVIRONMENT
-#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+#     ST_ROOT, ST_VAR, ST_RUN_ID — exported by the launcher. ST_VAR defaults to
+#     the repo's var/ and ST_RUN_ID to a fresh UTC stamp when unset.
+#     ST_LOG_LEVEL   debug|info|warn|error (default info); not set by the launcher.
 # EXIT STATUS
-#     0  saved      1  archive failed      130  interrupted
+#     0  saved      1  archive failed, or Playwright missing
+#     2  bad usage  130  interrupted
 # KEYWORDS
 #     archive offline save download dom assets html webpage mirror single-file
 #     playwright chromium scrape capture web wget snapshot freeze
