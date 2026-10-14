@@ -155,6 +155,50 @@ def build_filter(visual: str, width: int, height: int, color: str) -> str:
     raise ValueError(f"unknown visual: {visual}")
 
 
+# libavutil's WHITESPACES: av_get_token trims these at both ends of a token unless escaped.
+FFMPEG_WHITESPACES = " \n\t\r"
+
+
+def ffmpeg_escape(text: str, special: str) -> str:
+    """Backslash-escape TEXT for one ffmpeg parse level, as av_escape(AV_ESCAPE_MODE_BACKSLASH) does.
+
+    Escapes every character in SPECIAL, the two escape characters ``\\`` and ``'``,
+    and whitespace at either end (which the tokenizer would otherwise trim).
+    """
+    out: list[str] = []
+    last = len(text) - 1
+    for i, c in enumerate(text):
+        at_end = i == 0 or i == last
+        if c in special or c in "'\\" or (at_end and c in FFMPEG_WHITESPACES):
+            out.append("\\")
+        out.append(c)
+    return "".join(out)
+
+
+def filter_arg(value: str) -> str:
+    """Escape VALUE as one filter option value inside a filtergraph.
+
+    Level 1 is the filter's option list (split on ``:``); level 2 is the
+    filtergraph description (split on ``[],;``), applied to the level-1 result.
+    """
+    return ffmpeg_escape(ffmpeg_escape(value, ":"), "[],;")
+
+
+def subtitles_filter(ass: Path) -> str:
+    """The ``ass`` filter burning in ASS. The explicit key keeps a path with ``=`` from reading as an option name."""
+    return f"ass=filename={filter_arg(str(ass))}"
+
+
+def render_graph(visual: str, width: int, height: int, color: str, ass: Path) -> str:
+    """Full -filter_complex graph: background (from input 0) with ASS burned in, output label [v].
+
+    For ``solid``, input 0 is a color source; otherwise input 0 is the audio.
+    """
+    if visual == "solid":
+        return f"[0:v]{subtitles_filter(ass)}[v]"
+    return f"{build_filter(visual, width, height, color)};[bgv]{subtitles_filter(ass)}[v]"
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="Render audio + SRT into a subtitled video.")
     p.add_argument("audio", type=Path, help="Audio file (mp3/m4a/wav/...).")
@@ -201,16 +245,13 @@ def main() -> int:
         srt_to_ass(srt, ass, args.font, args.font_size, args.width, args.height,
                    args.fade_ms, args.karaoke)
 
-    bg_filter = build_filter(args.visual, args.width, args.height, args.bg_color)
     # Burn the ASS on top of the background.
-    bg_label = "bg" if args.visual == "solid" else "bgv"
-    full_filter = f"{bg_filter};[{bg_label}]ass={ass}[v]"
+    full_filter = render_graph(args.visual, args.width, args.height, args.bg_color, ass)
 
     if args.visual == "solid":
         # No audio-driven visual, but ass still needs a video stream.
         inputs = ["-f", "lavfi", "-i", f"color=c={args.bg_color}:s={args.width}x{args.height}:r=30",
                   "-i", str(args.audio)]
-        full_filter = f"[0:v]ass={ass}[v]"
         map_args = ["-map", "[v]", "-map", "1:a"]
     else:
         inputs = ["-i", str(args.audio)]
