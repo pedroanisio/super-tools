@@ -48,7 +48,7 @@ _docs/ overview
   adrs           0 doc(s)  (empty)
   references     2 doc(s)  1 draft, 1 —
 
-  plugins 2 built-in, 0 external
+  plugins 5 built-in, 0 external
   config  .repo/config.toml
 ```
 

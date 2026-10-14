@@ -66,7 +66,7 @@ This creates:
   config.toml           # Repository configuration (create manually if needed)
   health.toml           # Tool versions and custom checks
   skills.toml           # Declared agent skills
-  skills/               # Built-in skill definitions (18 skills)
+  skills/               # Built-in skill definitions (48 skills)
   references/           # Reference documents (8 files)
   schemas/              # Formal schemas (2 files)
   prompts/              # Reusable prompt snippets (7 prompts)
@@ -448,8 +448,9 @@ prevents ANSI escape codes from contaminating the output.
 
 ## 6. Bundled Assets (deployed by `repo skills init`)
 
-### Skills (18)
-Copied to `.repo/skills/` — agent capability definitions.
+### Skills (48)
+Copied to `.repo/skills/` — agent capability definitions: 10 as single
+Markdown files, 38 extracted from `.skill` bundles into `.repo/skills/<name>/`.
 
 ### References (8)
 Copied to `.repo/references/` — spec documents for schemas and patterns.

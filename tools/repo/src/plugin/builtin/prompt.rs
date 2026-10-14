@@ -73,6 +73,11 @@ fn load_defaults() -> Vec<Prompt> {
 
 // ── Commands ────────────────────────────────────────────────────────
 
+#[cfg(test)]
+pub(super) fn builtin_prompt_count() -> usize {
+    DEFAULTS.len()
+}
+
 #[must_use]
 pub fn run(repo_root: &Path, args: &[&str]) -> i32 {
     let subcommand = args.first().copied().filter(|a| !a.starts_with('-'));

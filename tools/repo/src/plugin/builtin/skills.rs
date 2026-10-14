@@ -1113,6 +1113,21 @@ impl SkillsConfig {
     }
 }
 
+#[cfg(test)]
+pub(super) fn builtin_skill_count() -> usize {
+    ALL_SKILL_BUNDLES.len()
+}
+
+#[cfg(test)]
+pub(super) fn builtin_reference_count() -> usize {
+    BUILTIN_REFERENCES.len()
+}
+
+#[cfg(test)]
+pub(super) fn builtin_schema_count() -> usize {
+    BUILTIN_SCHEMAS.len()
+}
+
 // ── Public entry point ──────────────────────────────────────────────
 
 #[must_use]
@@ -1142,7 +1157,12 @@ pub fn run(repo_root: &Path, args: &[&str]) -> i32 {
 }
 
 fn print_help() {
-    println!(
+    println!("{}", help_text());
+}
+
+pub(super) fn help_text() -> String {
+    let skill_count = ALL_SKILL_BUNDLES.len();
+    format!(
         "\
 repo skills — Manage required agent skills
 
@@ -1171,13 +1191,12 @@ in the project's .agents/skills/ directory.
 Run `repo skills fix` to automatically remove entries that cannot be installed
 (missing source field or skill not found at the declared source).
 
-`repo skills deploy` writes all 19 built-in skills directly into ~/.agents/skills/
+`repo skills deploy` writes all {skill_count} built-in skills directly into ~/.agents/skills/
 and creates agent-specific symlinks (e.g. ~/.claude/skills/) for every detected
 agent. No external registry required — the skill content is embedded in the binary.
 
-  --global, -g   Install to ~/.agents/skills/ (default and only scope)
   --force,  -f   Overwrite already-installed skills and existing symlinks"
-    );
+    )
 }
 
 // ── init ────────────────────────────────────────────────────────────
@@ -3831,7 +3850,7 @@ mod tests {
             let needle = format!("{expected} skills:");
             assert!(
                 doc.contains(&needle),
-                "crates/repo-cli/README.md does not contain \"{needle}\". \
+                "tools/repo/README.md does not contain \"{needle}\". \
                  Update the skill count to {expected}."
             );
         }
@@ -3841,7 +3860,7 @@ mod tests {
             let doc = include_str!("../../../README.md");
             assert!(
                 doc.contains("repo health fix"),
-                "crates/repo-cli/README.md does not document `repo health fix`. \
+                "tools/repo/README.md does not document `repo health fix`. \
                  Add it to the health command section."
             );
         }
@@ -3851,7 +3870,7 @@ mod tests {
             let doc = include_str!("../../../README.md");
             assert!(
                 doc.contains("repo skills deploy"),
-                "crates/repo-cli/README.md does not document `repo skills deploy`. \
+                "tools/repo/README.md does not document `repo skills deploy`. \
                  Add it to the skills command section."
             );
         }
@@ -3861,7 +3880,7 @@ mod tests {
             let doc = include_str!("../../../README.md");
             assert!(
                 doc.contains("repo plugins info"),
-                "crates/repo-cli/README.md does not document `repo plugins info`. \
+                "tools/repo/README.md does not document `repo plugins info`. \
                  Add it to the plugins command section."
             );
         }
@@ -3936,13 +3955,50 @@ mod tests {
 
         #[test]
         fn agents_md_plugin_count_matches_discover_plugins() {
+            let expected = crate::plugin::builtin_plugins().len();
             let agents_md = include_str!("../../../AGENTS.md");
+            let needle = format!("{expected} built-in plugins");
             assert!(
-                agents_md.contains("5 built-in plugins"),
-                "AGENTS.md plugin count does not match discover_plugins() \
-                 (5 built-in: docs, health, skills, prompt, ulid). \
-                 Update the count."
+                agents_md.contains(&needle),
+                "AGENTS.md does not contain \"{needle}\". Update the plugin \
+                 count to match the {expected} plugins builtin_plugins() registers."
             );
+        }
+
+        /// Every flag the `repo skills` help text names must be one clap
+        /// accepts on `repo skills` or one of its subcommands.
+        #[test]
+        fn skills_help_names_only_real_flags() {
+            use clap::CommandFactory;
+
+            let root = crate::cli::Cli::command();
+            let skills = root
+                .find_subcommand("skills")
+                .expect("clap defines `repo skills`");
+            let mut accepted: Vec<String> = vec!["--help".into(), "-h".into()];
+            for arg in root.get_arguments().filter(|a| a.is_global_set()) {
+                accepted.extend(arg.get_long().map(|l| format!("--{l}")));
+            }
+            for cmd in std::iter::once(skills).chain(skills.get_subcommands()) {
+                for arg in cmd.get_arguments() {
+                    accepted.extend(arg.get_long().map(|l| format!("--{l}")));
+                    accepted.extend(arg.get_short().map(|c| format!("-{c}")));
+                }
+            }
+
+            let help = help_text();
+            let named: Vec<&str> = help
+                .split(|c: char| c.is_whitespace() || c == ',' || c == '`')
+                .filter(|t| t.len() > 1 && t.starts_with('-') && t[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '-'))
+                .collect();
+            assert!(named.contains(&"--force"), "help text lists no flags: {named:?}");
+            for flag in named {
+                assert!(
+                    accepted.iter().any(|a| a == flag),
+                    "`repo skills --help` names `{flag}`, which clap does not define \
+                     for `repo skills` or its subcommands"
+                );
+            }
         }
 
         #[test]
@@ -3972,7 +4028,7 @@ mod tests {
             let needle = format!("({expected}:");
             assert!(
                 doc.contains(&needle),
-                "crates/repo-cli/README.md references table does not show \
+                "tools/repo/README.md references table does not show \
                  {expected} references. Update the `.repo/references/` row."
             );
         }
@@ -3984,7 +4040,7 @@ mod tests {
             let needle = format!("({expected}:");
             assert!(
                 doc.contains(&needle),
-                "crates/repo-cli/README.md schemas table does not show \
+                "tools/repo/README.md schemas table does not show \
                  {expected} schemas. Update the `.repo/schemas/` row."
             );
         }

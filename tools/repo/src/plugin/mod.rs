@@ -10,7 +10,7 @@
 //!   - `.repo/plugins/<name>/plugin.toml` (with an optional `command_path`) or a
 //!     same-named executable in that directory,
 //!   - directories listed in `[plugins] extra_paths` in `.repo/config.toml`,
-//!   - `repo-*` executables on `$PATH` and `$REPO_PLUGIN_PATH` (git-style).
+//!   - `repo-*` executables on `$REPO_PLUGIN_PATH`, then on `$PATH` (git-style).
 //!
 //! Plugins named in `[plugins] disabled` are dropped; a name already provided by
 //! an earlier source (built-ins first) wins, so external plugins can never
@@ -47,7 +47,8 @@ pub struct PluginInfo {
 /// Discover all available plugins (built-in + external).
 ///
 /// Sources are consulted in priority order — built-ins, then `.repo/plugins/`,
-/// then `[plugins] extra_paths`, then `repo-*` on `$PATH`/`$REPO_PLUGIN_PATH`.
+/// then `[plugins] extra_paths`, then `repo-*` on `$REPO_PLUGIN_PATH`, then
+/// `repo-*` on `$PATH`.
 /// The first source to provide a given name wins (built-ins can't be shadowed),
 /// and names listed in `[plugins] disabled` are dropped.
 #[must_use]
@@ -96,7 +97,7 @@ fn builtin_plugins() -> Vec<PluginInfo> {
     vec![
         builtin(
             "docs",
-            "Browse plans, ADRs, and references in _docs/",
+            "Browse plans in .repo/storage/ and designs, ADRs, and references in _docs/",
             vec![Capability::Command, Capability::Validation],
         ),
         builtin(
