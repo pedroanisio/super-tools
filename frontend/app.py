@@ -12,6 +12,9 @@ Config via env:
     VAULTS_INSTANCE   directory for db + uploads   (default: frontend/storage)
     VAULTS_MAX_MB     max upload size in MB         (default: 64)
     SECRET_KEY        Flask session secret
+    VAULTS_DEBUG      debug mode for `python -m frontend.app` (default: off;
+                      1/true/yes/on or 0/false/no/off, see frontend/config.py)
+    PORT              port for `python -m frontend.app` (default: 5000)
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
+from .config import ConfigError, run_options
 from .db import Database
 from . import tooling
 
@@ -332,4 +336,8 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=int(os.environ.get("PORT", "5000")))
+    try:
+        options = run_options(os.environ)
+    except ConfigError as err:
+        raise SystemExit(f"frontend: {err}") from None
+    app.run(**options)
