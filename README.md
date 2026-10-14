@@ -402,6 +402,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make test-tools` | heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |
 | `make deps-test` | install pytest into .venv (for test-tools) |
 | `make ts-deps` | npm ci --ignore-scripts each tools/*/tsconfig.json project (installs the tsc that lint runs) |
+| `make android` | test and build the govern remote Android app (debug APK); needs a JDK 17+ and an Android SDK (ANDROID_HOME) |
 | `make docs` | regenerate README.md's generated blocks (tree, tool index, make targets) |
 | `make help` | list these targets (read from the `## target:` comment above each one) |
 <!-- END GENERATED: make-targets -->

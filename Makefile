@@ -23,7 +23,7 @@ SHELL := bash
 PY := $(CURDIR)/.venv/bin/python
 MAKEFILE_PATH := $(lastword $(MAKEFILE_LIST))
 
-.PHONY: check check-all conform lint test test-tools deps-test ts-deps docs venv help
+.PHONY: check check-all conform lint test test-tools deps-test ts-deps android docs venv help
 
 ## check: the gate (default goal): conform + lint + test
 check: conform lint test
@@ -191,6 +191,12 @@ ts-deps:
 	  echo "==> npm ci --ignore-scripts --prefix $$td"
 	  npm ci --ignore-scripts --prefix "$$td"
 	done
+
+## android: test and build the govern remote Android app (debug APK); needs a JDK 17+ and an Android SDK (ANDROID_HOME)
+android:
+	test -n "$${ANDROID_HOME:-}" || test -f tools/govern/android/local.properties || { echo "set ANDROID_HOME to an Android SDK (platform 35), or write sdk.dir= in tools/govern/android/local.properties"; exit 1; }
+	cd tools/govern/android && ./gradlew --no-daemon -q testDebugUnitTest assembleDebug
+	echo "✓ android: tools/govern/android/app/build/outputs/apk/debug/app-debug.apk"
 
 ## docs: regenerate README.md's generated blocks (tree, tool index, make targets)
 docs: venv
