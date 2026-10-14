@@ -216,7 +216,7 @@ st-man                   # whatis-style list of every tool + its summary
 st-man --list            # the same list
 st-man --search webpage  # find tools by keyword/tag (apropos over names + KEYWORDS)
 st-man --apropos webpage # the same search
-st-man mytool            # render one tool's full manpage (bold headers on a TTY)
+st-man snapshot          # render one tool's full manpage (bold headers on a TTY)
 st-man --check           # exit non-zero if a tool lacks a manpage or --help (make conform runs it)
 st-man --index TOOLS.md  # write a Markdown index of all tools
 ```
