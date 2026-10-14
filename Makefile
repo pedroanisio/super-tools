@@ -25,7 +25,7 @@ SHELL := bash
 PY := $(CURDIR)/.venv/bin/python
 MAKEFILE_PATH := $(lastword $(MAKEFILE_LIST))
 
-.PHONY: check check-all conform lint test test-tools deps-test ts-deps android docs venv help
+.PHONY: check check-all conform lint test test-node test-tools deps-test ts-deps android docs venv help
 
 ## check: the gate (default goal): conform + lint + test
 check: conform lint test
@@ -143,15 +143,7 @@ test: venv
 	    echo "  FAIL $$t"; printf '%s\n' "$$out"; exit 1
 	  fi
 	done
-	echo "==> test: node suites (tools/*/test/*.test.ts)"
-	for d in $$(find tools -maxdepth 2 -type d -name test | sort); do
-	  ls "$$d"/*.test.ts >/dev/null 2>&1 || continue
-	  if out=$$( node --test --disable-warning=ExperimentalWarning "$$d"/*.test.ts 2>&1 ); then
-	    echo "  PASS $$d ($$(printf '%s\n' "$$out" | grep -oE '^ℹ pass [0-9]+' | grep -oE '[0-9]+') passed)"
-	  else
-	    echo "  FAIL $$d"; printf '%s\n' "$$out" | grep -E '^✖|Error' | head -40; exit 1
-	  fi
-	done
+	$(MAKE) -s -f "$(MAKEFILE_PATH)" test-node
 	echo "==> test: rust crates (tools/*/Cargo.toml)"
 	if command -v cargo >/dev/null 2>&1; then
 	  for m in tools/*/Cargo.toml; do
@@ -169,6 +161,22 @@ test: venv
 	  echo "  SKIP: cargo not installed"
 	fi
 	echo "✓ test"
+
+## test-node: the node suites (tools/*/test/*.test.ts); a failing suite prints node's failing-tests report
+test-node:
+	echo "==> test: node suites (tools/*/test/*.test.ts)"
+	for d in $$(find tools -maxdepth 2 -type d -name test | sort); do
+	  ls "$$d"/*.test.ts >/dev/null 2>&1 || continue
+	  if out=$$( node --test --disable-warning=ExperimentalWarning "$$d"/*.test.ts 2>&1 ); then
+	    echo "  PASS $$d ($$(printf '%s\n' "$$out" | grep -oE '^ℹ pass [0-9]+' | grep -oE '[0-9]+') passed)"
+	  else
+	    echo "  FAIL $$d"
+	    # node ends its output with a report of each failing test: location, message, diff, stack. Print that
+	    # report; when node failed before writing one (a crash, a bad flag), print all of its output.
+	    report=$$(printf '%s\n' "$$out" | sed -n '/^✖ failing tests:/,$$p')
+	    printf '%s\n' "$${report:-$$out}"; exit 1
+	  fi
+	done
 
 ## test-tools: heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps)
 test-tools: venv
