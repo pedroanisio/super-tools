@@ -1,8 +1,10 @@
 """scripts/md_links.py checks the repo's tracked Markdown.
 
 `backlinks` fails on any README.md below the root that has no link resolving to
-the root README.md (CLAUDE.md, *Artifacts and versioning*). Each case builds a
-throwaway git repository, so only tracked files are seen, exactly as in the repo.
+the root README.md (CLAUDE.md, *Artifacts and versioning*); `relative` fails on
+any relative link whose target is not a tracked file or directory. Each case
+builds a throwaway git repository, so only tracked files are seen, exactly as in
+the repo.
 """
 
 from __future__ import annotations
@@ -135,9 +137,90 @@ class BacklinksTest(unittest.TestCase):
         self.assertIn("md_links:", err.getvalue())
 
 
-class RepoBacklinksTest(unittest.TestCase):
+class RelativeLinksTest(unittest.TestCase):
+    def tree(self) -> GitTree:
+        tree = GitTree(self)
+        tree.write("README.md", "# root\n")
+        tree.write("docs/guide.md", "# guide\n\n## Setup\n")
+        tree.write("docs/my notes.md", "# notes\n")
+        tree.write("tools/a/main.py", "print()\n")
+        return tree
+
+    def test_existing_files_and_dirs_pass(self) -> None:
+        tree = self.tree()
+        tree.write(
+            "tools/a/README.md",
+            "[guide](../../docs/guide.md) [dir](../../docs/) [dir2](../a) [src](main.py)\n"
+            "[root-abs](/docs/guide.md) [spaced](<../../docs/my notes.md>) "
+            "[encoded](../../docs/my%20notes.md)\n",
+        )
+        code, out = tree.run("relative")
+        self.assertEqual(code, 0, out)
+
+    def test_external_and_anchor_only_links_are_ignored(self) -> None:
+        tree = self.tree()
+        tree.write(
+            "docs/links.md",
+            "[w](https://example.com/missing.md) [h](http://x/y) [m](mailto:a@b.c)\n"
+            "[p](//cdn.example.com/x.js) [anchor](#setup)\n",
+        )
+        code, out = tree.run("relative")
+        self.assertEqual(code, 0, out)
+
+    def test_fragment_and_query_are_stripped(self) -> None:
+        tree = self.tree()
+        tree.write("docs/links.md", "[s](guide.md#setup) [q](guide.md?plain=1#L3)\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 0, out)
+
+    def test_fragment_does_not_rescue_a_missing_file(self) -> None:
+        tree = self.tree()
+        tree.write("docs/links.md", "[s](gone.md#setup)\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/links.md:1: gone.md#setup (does not exist)", out)
+
+    def test_every_broken_link_is_listed_with_its_line(self) -> None:
+        tree = self.tree()
+        tree.write("docs/a.md", "# a\n\n[x](missing.md)\n[d](nodir/)\n")
+        tree.write("tools/a/README.md", "[r][ref]\n\n[ref]: ../../DISCLAIMER.md\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 1)
+        self.assertIn("3 broken relative link(s)", out)
+        self.assertIn("docs/a.md:3: missing.md (does not exist)", out)
+        self.assertIn("docs/a.md:4: nodir/ (does not exist)", out)
+        self.assertIn("tools/a/README.md:3: ../../DISCLAIMER.md (does not exist)", out)
+
+    def test_link_escaping_the_repository_is_broken(self) -> None:
+        tree = self.tree()
+        tree.write("docs/a.md", "[out](../../outside.md)\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/a.md:1: ../../outside.md (outside the repository)", out)
+
+    def test_untracked_target_is_broken(self) -> None:
+        tree = self.tree()
+        tree.write("docs/local.md", "# only here\n", track=False)
+        tree.write("docs/a.md", "[l](local.md)\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/a.md:1: local.md (not tracked by git)", out)
+
+    def test_links_in_code_and_excluded_files_are_ignored(self) -> None:
+        tree = self.tree()
+        tree.write("docs/a.md", "```\n[x](missing.md)\n```\nsee `[y](gone.md)`\n")
+        tree.write("generated/report.md", "[z](missing.md)\n")
+        tree.write(".claude/notes.md", "[z](missing.md)\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 0, out)
+
+
+class RepoLinksTest(unittest.TestCase):
     def test_this_repository_has_every_backlink(self) -> None:
         self.assertEqual(ml.missing_backlinks(REPO), [])
+
+    def test_this_repository_has_no_broken_relative_link(self) -> None:
+        self.assertEqual([str(b) for b in ml.broken_links(REPO)], [])
 
 
 if __name__ == "__main__":

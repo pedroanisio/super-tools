@@ -369,8 +369,10 @@ It runs three phases and fails on the first problem:
   block + side-effect-free `--help`), the executable bit + shebang on each `bin/`
   entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`,
   `var/` purity (nothing committed under `var/`), this README's generated
-  blocks being current (`make docs` regenerates them), and a link back to this
-  README from every `README.md` below the root (`scripts/md_links.py backlinks`).
+  blocks being current (`make docs` regenerates them), a link back to this
+  README from every `README.md` below the root (`scripts/md_links.py backlinks`),
+  and every relative link in the tracked Markdown resolving to a tracked file or
+  directory (`scripts/md_links.py relative`).
 - **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass,
   `sh -n` over every launcher, `cargo clippy` for each Rust crate, and `tsc` for each
   `tools/*/tsconfig.json` project (Node runs TypeScript by stripping its types without
@@ -394,7 +396,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make check` | the gate (default goal): conform + lint + test |
 | `make check-all` | the gate + the heavier per-tool pytest suites (test-tools) |
 | `make venv` | guard the other targets run first: fail unless .venv exists (./setup.sh creates it) |
-| `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current and every sub-README links back to it |
+| `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, and relative Markdown links resolve |
 | `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
 | `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
 | `make test-tools` | heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |

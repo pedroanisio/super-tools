@@ -4,6 +4,10 @@
 Checks:
   backlinks   every README.md below the root links back to the root README.md
               (CLAUDE.md, *Artifacts and versioning*)
+  relative    every relative link target is a tracked file, or a directory
+              holding one; `#fragment` and `?query` suffixes are stripped, and
+              external (scheme:, //host) and anchor-only links are skipped. A
+              leading `/` is the repository root.
 
 Only files tracked by git are checked. Paths under a hidden directory, `_tmp/`,
 `generated/`, `var/`, `node_modules/` or `.venv/` are skipped. Links inside
@@ -11,6 +15,7 @@ fenced code blocks and inline code spans are not links and are ignored.
 
 Usage:
   scripts/md_links.py [--root DIR] backlinks
+  scripts/md_links.py [--root DIR] relative
 
 Exit status: 0 clean, 1 offenders found (each one is listed), 2 the check could
 not run (not a git repository, unreadable file); the message names the cause.
@@ -25,6 +30,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,6 +47,7 @@ _INLINE_LINK_RE = re.compile(
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)"
 )
 _REFERENCE_DEF_RE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^<>\n]*>|\S+)")
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 class MdLinksError(Exception):
@@ -51,6 +58,17 @@ class MdLinksError(Exception):
 class Link:
     line: int
     target: str
+
+
+@dataclass(frozen=True)
+class BrokenLink:
+    source: str
+    line: int
+    target: str
+    reason: str
+
+    def __str__(self) -> str:
+        return f"{self.source}:{self.line}: {self.target} ({self.reason})"
 
 
 def _blank_code_spans(line: str) -> str:
@@ -99,9 +117,9 @@ def _is_checked(rel: str) -> bool:
     return not any(part.startswith(".") or part in EXCLUDED_DIRS for part in parts[:-1])
 
 
-def tracked_markdown(root: Path) -> list[str]:
-    """Tracked `*.md` files that the checks cover, repo-relative, sorted."""
-    return sorted(rel for rel in _git_ls_files(root) if rel.endswith(".md") and _is_checked(rel))
+def checked_markdown(tracked: list[str]) -> list[str]:
+    """The tracked `*.md` files that the checks cover, repo-relative, sorted."""
+    return sorted(rel for rel in tracked if rel.endswith(".md") and _is_checked(rel))
 
 
 def _read(root: Path, rel: str) -> str:
@@ -111,17 +129,23 @@ def _read(root: Path, rel: str) -> str:
         raise MdLinksError(f"cannot read {rel}: {exc}") from exc
 
 
-def resolve(source: str, target: str) -> str | None:
-    """The repo-relative path a link in `source` points at, or None if it is not a
-    path in this repository (external URL, anchor-only, or outside the root)."""
+def local_path(target: str) -> str | None:
+    """The path part of a link target that points into the repository, or None for
+    an external link (`scheme:`, `//host`) or an anchor-only one (`#section`)."""
     path = target.split("#", 1)[0].split("?", 1)[0]
-    if not path or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", path) or path.startswith("//"):
+    if not path or _SCHEME_RE.match(path) or path.startswith("//"):
         return None
+    return path
+
+
+def resolve(source: str, path: str) -> str | None:
+    """The repo-relative, normalized path that `path` (a `local_path`) in the file
+    `source` points at, or None when it climbs out of the repository root."""
     if path.startswith("/"):
         joined = path.lstrip("/")
     else:
         joined = posixpath.join(posixpath.dirname(source), path)
-    normal = posixpath.normpath(joined)
+    normal = posixpath.normpath(unquote(joined))
     if normal == ".." or normal.startswith("../"):
         return None
     return normal
@@ -136,11 +160,11 @@ def backlink_target(readme: str) -> str:
 def missing_backlinks(root: Path) -> list[str]:
     """Sub-READMEs with no link that resolves to the root README.md."""
     missing = []
-    for rel in tracked_markdown(root):
+    for rel in checked_markdown(_git_ls_files(root)):
         if rel == "README.md" or posixpath.basename(rel) != "README.md":
             continue
-        links = extract_links(_read(root, rel))
-        if not any(resolve(rel, link.target) == "README.md" for link in links):
+        paths = (local_path(link.target) for link in extract_links(_read(root, rel)))
+        if not any(path is not None and resolve(rel, path) == "README.md" for path in paths):
             missing.append(rel)
     return missing
 
@@ -156,12 +180,60 @@ def check_backlinks(root: Path) -> int:
     return 1
 
 
+def _tracked_paths(tracked: list[str]) -> set[str]:
+    """Every tracked file plus every directory that holds one ('.' is the root)."""
+    paths = {"."}
+    for rel in tracked:
+        paths.add(rel)
+        parent = posixpath.dirname(rel)
+        while parent:
+            paths.add(parent)
+            parent = posixpath.dirname(parent)
+    return paths
+
+
+def broken_links(root: Path) -> list[BrokenLink]:
+    """Relative links in the checked Markdown whose target is not tracked."""
+    tracked = _git_ls_files(root)
+    known = _tracked_paths(tracked)
+    broken = []
+    for rel in checked_markdown(tracked):
+        for link in extract_links(_read(root, rel)):
+            path = local_path(link.target)
+            if path is None:
+                continue
+            target = resolve(rel, path)
+            if target is None:
+                reason = "outside the repository"
+            elif not (root / target).exists():
+                reason = "does not exist"
+            elif target not in known:
+                reason = "not tracked by git"
+            else:
+                continue
+            broken.append(BrokenLink(rel, link.line, link.target, reason))
+    return broken
+
+
+def check_relative(root: Path) -> int:
+    broken = broken_links(root)
+    if not broken:
+        print("md_links: every relative link in the tracked Markdown resolves")
+        return 0
+    print(f"md_links: {len(broken)} broken relative link(s):")
+    for item in broken:
+        print(f"  {item}")
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--root", type=Path, default=REPO_ROOT, help="repository root (default: this repo)")
-    parser.add_argument("check", choices=("backlinks",), help="which check to run")
+    parser.add_argument("check", choices=("backlinks", "relative"), help="which check to run")
     args = parser.parse_args(argv)
     try:
+        if args.check == "relative":
+            return check_relative(args.root)
         return check_backlinks(args.root)
     except MdLinksError as exc:
         print(f"md_links: {exc}", file=sys.stderr)
