@@ -1,5 +1,7 @@
 # rdf-to-prose
 
+Part of [super-tools](../../README.md).
+
 Render an RDF graph as **readable prose** in a self-contained HTML document — the
 faithful inverse of [`txt-to-rdf`](../txt-to-rdf) and [`pos-to-rdf`](../pos-to-rdf).
 

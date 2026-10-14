@@ -1,5 +1,7 @@
 # tts-dialogue
 
+Part of [super-tools](../../README.md).
+
 Render a written dialogue into a **produced, multi-voice audio program** — one
 voice per speaker, expressive delivery, conversational pacing, non-verbal sounds,
 aligned captions, and a mastered, loudness-normalized mixdown.

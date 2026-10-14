@@ -1,5 +1,7 @@
 # claim-chain
 
+Part of [super-tools](../../README.md).
+
 Reconstruct a `pos-annotate` `annotated.json` as **logic-bound chains of claims** —
 one atomic subject/verb/object proposition per unit, each with entity anchors, a
 logical connector to the next claim, and whatever metadata the source carries

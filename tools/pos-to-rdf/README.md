@@ -1,5 +1,7 @@
 # pos-to-rdf
 
+Part of [super-tools](../../README.md).
+
 Build the **RDF form of a text's content** from its dependency parse — deterministically.
 
 It consumes a [`pos-annotate`](../pos-annotate/) document (`annotated.json`: tokens with

@@ -1,5 +1,7 @@
 # make-video
 
+Part of [super-tools](../../README.md).
+
 Render an MP4 from an audio track + subtitles with an audio-reactive background.
 
 ```sh

@@ -1,5 +1,7 @@
 # media-dl
 
+Part of [super-tools](../../README.md).
+
 Download audio/video from YouTube and 1800+ other sites via **yt-dlp**.
 
 ```sh

@@ -18,6 +18,8 @@ references_policy: >
 
 # gdrive-rw
 
+Part of [super-tools](../../README.md).
+
 A small, auditable async Rust client for reading from and writing to
 Google Drive (Drive API v3), built on `reqwest` + `rustls`.
 

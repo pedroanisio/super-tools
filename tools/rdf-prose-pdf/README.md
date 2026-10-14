@@ -1,5 +1,7 @@
 # rdf-prose-pdf
 
+Part of [super-tools](../../README.md).
+
 Cherry-pick the reified statements of a `pos-to-rdf` graph and render them as
 **extended prose in a styled PDF**.
 

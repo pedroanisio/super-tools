@@ -1,5 +1,7 @@
 # to-mp3
 
+Part of [super-tools](../../README.md).
+
 Convert audio/video files (or whole directories) to MP3 via ffmpeg.
 
 ```sh

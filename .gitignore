@@ -49,3 +49,7 @@ _slices/
 :memory:.ses
 .repo/
 _tmp/
+generated/doc-hygiene/quarantine-summaries.md
+generated/doc-hygiene/doc-quarantine.sh
+generated/doc-hygiene/doc-hygiene-report.md
+generated/doc-hygiene/quarantine-manifest.json

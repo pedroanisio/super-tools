@@ -1,5 +1,7 @@
 # rdf-article-pdf
 
+Part of [super-tools](../../README.md).
+
 Compose a **publication-grade article** from a `pos-to-rdf` graph and render it to
 PDF.
 

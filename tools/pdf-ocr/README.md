@@ -1,5 +1,7 @@
 # pdf-ocr
 
+Part of [super-tools](../../README.md).
+
 OCR **scanned** PDF pages into text + boxes — the scanned-page counterpart to
 `pdf-extract`. Render each page (pdftoppm), OCR it, emit a JSON bundle of
 per-page text and line boxes in PDF points (origin bottom-left, the same space

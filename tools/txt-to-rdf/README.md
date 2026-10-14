@@ -1,5 +1,7 @@
 # txt-to-rdf
 
+Part of [super-tools](../../README.md).
+
 Map free text into a **validated RDF knowledge graph**. Claude (Opus 4.8, using
 structured outputs) reads the text and proposes subject-predicate-object triples;
 [`rdflib`](https://rdflib.dev/) then builds the graph and serializes it, so the

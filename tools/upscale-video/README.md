@@ -1,5 +1,7 @@
 # upscale-video
 
+Part of [super-tools](../../README.md).
+
 Raise a video's resolution (e.g. **720p → 4K/8K**) with two backends behind one
 interface.
 

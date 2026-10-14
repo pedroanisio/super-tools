@@ -1,5 +1,7 @@
 # Shared schemas
 
+Part of [super-tools](../../../README.md).
+
 Formal JSON Schemas (draft-07) for the JSON contracts exchanged between tools —
 published here so producers and consumers reference one canonical copy rather
 than a per-tool mirror.

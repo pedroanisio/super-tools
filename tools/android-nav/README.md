@@ -15,6 +15,8 @@ requires: ["adb on PATH", "one device/emulator with USB debugging"]
 
 # android-nav
 
+Part of [super-tools](../../README.md).
+
 Install an Android app on a connected device/emulator and **capture all of its
 navigation**: launch it, automatically explore the UI screen-by-screen, and save
 a screenshot + the full view hierarchy of every distinct screen, plus the

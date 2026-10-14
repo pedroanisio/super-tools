@@ -1,5 +1,7 @@
 # extract-url
 
+Part of [super-tools](../../README.md).
+
 Extract a URL's **readable article text** as provenance-stamped plain text.
 
 The text counterpart to the other web tools:

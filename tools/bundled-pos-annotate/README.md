@@ -1,5 +1,7 @@
 # bundled-pos-annotate
 
+Part of [super-tools](../../README.md).
+
 Annotate **many doc-envelopes at once** into one merged annotation layer.
 
 [`pos-annotate`](../pos-annotate/) annotates a single doc-envelope;
