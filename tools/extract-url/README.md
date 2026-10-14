@@ -67,10 +67,11 @@ characters counts as a failure, and the next source is tried.
 
 In MSN API output, affiliate and sponsored blocks of the article body are wrapped
 in `[AD]...[/AD]`. Every output leads with a `PROVENANCE` header: source and
-final URL, domain, title, author(s), provider, published date (the last four
-from the MSN API), retrieval time, run id, the method that succeeded, HTTP
-status, the fallback chain, User-Agent, character count, the number of `[AD]`
-blocks, and a SHA-256 of the text. Empty fields are left out.
+final URL, domain, title, author(s), provider, original source, published date
+(the last five from the MSN API), retrieval time, run id, the method that
+succeeded, HTTP status, the fallback chain, User-Agent, the extractor
+(`extract-url (trafilatura)`), character count, the number of `[AD]` blocks, and
+a SHA-256 of the text. Empty fields are left out.
 
 ## Requirements
 
