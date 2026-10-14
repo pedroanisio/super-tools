@@ -80,6 +80,26 @@ every still (timestamp, size, SHA-256) and the character counts of each text.
 - Server-side refusal fallback is requested by default (`--no-fallback` to turn
   it off); if the API rejects the parameter the request is retried without it.
 
+## Model output
+
+The model's reply is untrusted. `va/synthesis.py` parses it into typed
+dataclasses and checks it against what the request carried. It rejects
+malformed JSON, unknown or missing fields, wrong types, and blank or
+control-character text. It also rejects:
+
+- scenes that are out of order, overlapping, or past the end of the video;
+- a missing, repeated or out-of-range (0 to 5) score;
+- frame ids that are not frames of this video, notes on stills that were not
+  sent, and timestamps past the end;
+- a finding based on a transcript, stills or screenplay that was not sent;
+- a screenplay comparison that does not match whether a screenplay was sent.
+
+A refusal, a reply cut off at the token limit, or a reply without exactly one
+text block is rejected too. A rejected reply is not cached and not reported.
+The run's notes list its problems, and its cost stays in `usage.json`. Cache
+entries go through the same checks, and one that fails is ignored and
+requested again. There is one request per run and no retry.
+
 ## Optional checks: PTS, motion, pixel grid
 
 Three checks that are **off by default**, so a plain run costs what it did

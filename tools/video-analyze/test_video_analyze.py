@@ -188,9 +188,11 @@ SYNTH = {"summary": "A test.", "premise": "Bars and tone.",
 class FakeClient:
     """Stands in for anthropic.Anthropic: records requests, returns canned structured output."""
 
-    def __init__(self, beta_error=None, stop_reason="end_turn", image_input=True):
+    def __init__(self, beta_error=None, stop_reason="end_turn", image_input=True, texts=None):
         self.sent: list[dict] = []
         self.beta_error, self.stop_reason, self.image_input = beta_error, stop_reason, image_input
+        # The text blocks of the reply; by default one block holding SYNTH.
+        self.texts = [json.dumps(SYNTH)] if texts is None else texts
         self.messages = SimpleNamespace(stream=lambda **kw: self._stream(kw, beta=False))
         self.beta = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: self._stream(kw, beta=True)))
         self.models = SimpleNamespace(retrieve=lambda model: SimpleNamespace(
@@ -202,7 +204,8 @@ class FakeClient:
 
     def _message(self, kw):
         return SimpleNamespace(
-            content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=json.dumps(SYNTH))],
+            content=[SimpleNamespace(type="thinking", thinking="")]
+            + [SimpleNamespace(type="text", text=t) for t in self.texts],
             usage=SimpleNamespace(input_tokens=1000, output_tokens=500, cache_creation_input_tokens=0,
                                   cache_read_input_tokens=0),
             stop_reason=self.stop_reason, model=kw["model"], _request_id="req_test")
@@ -418,6 +421,67 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
         res6 = an6.run(a, None, None)
         check("capabilities: a model without image input gets no stills",
               res6["frames_sent"] == 0 and not any(b["type"] == "image" for s in an6.client.sent for b in s["messages"][0]["content"]))
+        check("validation: notes on stills and frame-based findings are rejected when no stills were sent",
+              res6["synthesis"] is None and any("F001 was not sent" in n and "no stills were sent" in n
+                                                for n in res6["notes"]))
+
+        # Model output is validated before it is used or cached; one request, no retry.
+        def model_run(tag, texts=None, transcript=None, screenplay=None):
+            client = FakeClient(texts=texts)
+            analyst = llm.Analyst(llm.Config(cache_dir=tmp / tag), client=client)
+            analyst.verify_model()
+            return analyst, client, analyst.run(a, transcript, screenplay)
+
+        def rejected(res, client, tag, *needles):
+            return (res["synthesis"] is None and len(client.sent) == 1 and not list((tmp / tag).glob("*.json"))
+                    and any("failed validation" in n and all(x in n for x in needles) for n in res["notes"]))
+
+        bad = dict(SYNTH, verdict="great", scores=SYNTH["scores"][1:])
+        an11, c11, res11 = model_run("c11", texts=[json.dumps(bad)])
+        check("validation: unknown field and missing score are rejected, nothing cached, the cost still counted",
+              rejected(res11, c11, "c11", "verdict: unknown field", f"no score for {rubric.DIMENSION_IDS[0]}")
+              and an11.ledger.spent > 0)
+        _, c12, res12 = model_run("c12", texts=['{"summary": "A test.", "scenes": ['])
+        check("validation: malformed JSON is rejected", rejected(res12, c12, "c12", "not valid JSON"))
+        _, c13, res13 = model_run("c13", texts=[json.dumps({"summary": "A test."})])
+        check("validation: an incomplete object is rejected", rejected(res13, c13, "c13", "premise: missing"))
+        far = dict(SYNTH, scenes=[dict(SYNTH["scenes"][0], end_s=600.0)],
+                   findings=[dict(SYNTH["findings"][0], when="00:01, F777")])
+        _, c14, res14 = model_run("c14", texts=[json.dumps(far)])
+        check("validation: a scene past the end of the video and an unknown frame id are rejected",
+              rejected(res14, c14, "c14", "600.0 is past the end of the", "F777 is not a frame of this video"))
+        adv = dict(SYNTH, summary="\x1b[2J", scores=[dict(sc, score=9) for sc in SYNTH["scores"]])
+        _, c15, res15 = model_run("c15", texts=[json.dumps(adv)])
+        check("validation: control characters and out-of-scale scores are rejected; the note is bounded",
+              rejected(res15, c15, "c15", "summary: control character", "9 is outside 0 to 5", "and 3 more"))
+        _, c16, res16 = model_run("c16", texts=[])
+        check("validation: a reply without a text block is rejected", rejected(res16, c16, "c16", "no text block"))
+        _, c17, res17 = model_run("c17", texts=[json.dumps(SYNTH)] * 2)
+        check("validation: a reply with two text blocks is rejected", rejected(res17, c17, "c17", "2 text blocks"))
+        heard = dict(SYNTH, findings=[dict(SYNTH["findings"][0], basis="transcript")])
+        _, c18, res18 = model_run("c18", texts=[json.dumps(heard)])
+        check("validation: a transcript-based finding is rejected when no transcript was sent",
+              rejected(res18, c18, "c18", "no transcript was sent"))
+        _, _, res19 = model_run("c19", texts=[json.dumps(heard)], transcript="[00:00:00.0–00:00:01.0] hello")
+        check("validation: the same finding is accepted when the transcript was sent",
+              res19["synthesis"]["findings"][0]["basis"] == "transcript")
+        _, c20, res20 = model_run("c20", screenplay="INT. LAB - DAY. Bars appear.")
+        check("validation: skipping the comparison when a screenplay was sent is rejected",
+              rejected(res20, c20, "c20", "a screenplay was sent"))
+
+        # A cache entry is model output too: one that no longer validates is ignored and replaced.
+        model_run("c21")
+        entry = next((tmp / "c21").glob("*.json"))
+        entry.write_text(json.dumps(dict(SYNTH, summary="", extra=1)), encoding="utf-8")
+        _, c22, res22 = model_run("c21")
+        check("cache: an entry that fails validation is not used; the request is made again and the entry replaced",
+              len(c22.sent) == 1 and res22["synthesis"]["summary"] == "A test."
+              and any("cache" in n and "failed validation" in n for n in res22["notes"])
+              and json.loads(entry.read_text(encoding="utf-8")) == SYNTH)
+        entry.write_bytes(b"\xff\xfe not json")
+        _, c23, res23 = model_run("c21")
+        check("cache: an unreadable entry is not used either",
+              len(c23.sent) == 1 and res23["synthesis"]["summary"] == "A test.")
 
         a["llm"] = {**res, "usage": an.ledger.to_dict(), "transmission": an.manifest}
         for f in a["frames"]:
