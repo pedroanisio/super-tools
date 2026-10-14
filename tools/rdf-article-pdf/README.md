@@ -55,6 +55,7 @@ writes the PDF, unshortened.
 
 ```sh
 cd tools/rdf-article-pdf && python3 test_article.py   # stdlib only, no network
+cd tools/rdf-article-pdf && python3 test_main.py      # needs rdflib; no ReportLab, no network
 ```
 
 ## Install
