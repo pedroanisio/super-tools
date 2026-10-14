@@ -2,7 +2,9 @@
 //!
 //! - `README.md` has a section for every top-level command clap defines.
 //! - The README's `plugin.toml` and `.repo/config.toml` examples deserialize
-//!   into the types the CLI reads, with every documented key taking effect.
+//!   into the types the CLI reads, with every documented key taking effect:
+//!   the config example uses no key `RepoConfig` does not declare, and only
+//!   the tables a command acts on.
 //! - Every relative Markdown link in the crate's documentation resolves.
 //! - No document places plans under `_docs/plans`; plans live in
 //!   `.repo/storage/` (see `DocKind::Plans` in `src/plugin/builtin/docs.rs`).
@@ -10,6 +12,8 @@
 //!   order the binary actually consults them, observed by planting a
 //!   same-named plugin in each source and asking `repo plugins info`.
 
+use std::any::type_name;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::CommandFactory;
 use repo::cli::Cli;
+use repo::config::{CheckSection, HooksSection, PluginsSection, RepoConfig, RepoSection};
 use repo::plugin::manifest::Manifest;
 
 const README: &str = include_str!("../README.md");
@@ -83,6 +88,134 @@ fn readme_plugin_manifest_example_sets_command_path() {
         "README plugin.toml example sets `command_path` outside the [plugin] table, \
          where the manifest loader ignores it"
     );
+}
+
+/// What [`FieldProbe`] reports: the field list serde passed to
+/// `deserialize_struct`, or why none was passed.
+#[derive(Debug)]
+enum Probe {
+    Fields(&'static [&'static str]),
+    Other(String),
+}
+
+impl std::fmt::Display for Probe {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Fields(fields) => write!(f, "fields {fields:?}"),
+            Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl std::error::Error for Probe {}
+
+impl serde::de::Error for Probe {
+    fn custom<T: std::fmt::Display>(msg: T) -> Self {
+        Self::Other(msg.to_string())
+    }
+}
+
+/// A deserializer that holds no data and answers every request with an
+/// error, except that `deserialize_struct` returns the field names the
+/// derived impl declares. That reads a config type's accepted keys from the
+/// type itself, so the comparison below follows any field added or renamed.
+struct FieldProbe;
+
+impl<'de> serde::Deserializer<'de> for FieldProbe {
+    type Error = Probe;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Probe> {
+        Err(Probe::Other("not a struct".into()))
+    }
+
+    fn deserialize_struct<V: serde::de::Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, Probe> {
+        Err(Probe::Fields(fields))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
+}
+
+/// The keys a derived `Deserialize` struct accepts.
+fn declared_fields<T: serde::de::DeserializeOwned>() -> BTreeSet<&'static str> {
+    match T::deserialize(FieldProbe) {
+        Err(Probe::Fields(fields)) => fields.iter().copied().collect(),
+        Err(Probe::Other(msg)) => panic!("{} is not a struct: {msg}", type_name::<T>()),
+        Ok(_) => panic!("{} deserialized from no data", type_name::<T>()),
+    }
+}
+
+/// Keys of `example` that `RepoConfig` does not declare, as `table.key`.
+///
+/// `RepoConfig` does not use `#[serde(deny_unknown_fields)]`, and adding it
+/// would change what users see: `RepoConfig::load_from` treats any parse
+/// error as "no config" and returns the defaults, so one misspelled key in a
+/// user's `.repo/config.toml` would silently discard every other setting in
+/// it (`extra_paths`, `disabled`, `name`). The test therefore compares key
+/// sets itself instead of relying on the parser to reject unknown keys.
+fn undeclared_config_keys(example: &str) -> Vec<String> {
+    let sections: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::from([
+        ("repo", declared_fields::<RepoSection>()),
+        ("plugins", declared_fields::<PluginsSection>()),
+        ("hooks", declared_fields::<HooksSection>()),
+        ("check", declared_fields::<CheckSection>()),
+    ]);
+    assert_eq!(
+        declared_fields::<RepoConfig>(),
+        sections.keys().copied().collect::<BTreeSet<_>>(),
+        "RepoConfig's sections changed; map each to its type here"
+    );
+    let table: toml::Table =
+        toml::from_str(example).unwrap_or_else(|e| panic!("config.toml example is not TOML: {e}"));
+    let mut undeclared = Vec::new();
+    for (name, value) in &table {
+        let Some(fields) = sections.get(name.as_str()) else {
+            undeclared.push(name.clone());
+            continue;
+        };
+        let Some(section) = value.as_table() else {
+            continue;
+        };
+        undeclared.extend(
+            section
+                .keys()
+                .filter(|key| !fields.contains(key.as_str()))
+                .map(|key| format!("{name}.{key}")),
+        );
+    }
+    undeclared
+}
+
+#[test]
+fn readme_config_example_uses_only_keys_repo_config_declares() {
+    let example = toml_example(README, "extra_paths = []");
+    if let Err(e) = toml::from_str::<RepoConfig>(&example) {
+        panic!("README .repo/config.toml example does not deserialize into RepoConfig: {e}");
+    }
+    let undeclared = undeclared_config_keys(&example);
+    assert!(
+        undeclared.is_empty(),
+        "README .repo/config.toml example uses keys RepoConfig does not declare, \
+         which the loader silently ignores: {undeclared:?}"
+    );
+}
+
+#[test]
+fn undeclared_config_keys_finds_misspelled_keys_and_tables() {
+    let example = "[repo]\nname = \"x\"\n\n[plugins]\nextra_pathz = [\"x\"]\ndisabled = []\n\n[plugin]\nextra_paths = []\n";
+    assert_eq!(
+        undeclared_config_keys(example),
+        ["plugin", "plugins.extra_pathz"]
+    );
+    assert!(undeclared_config_keys("[hooks]\nenabled = true\ntimeout = 5\nskip_in_ci = false\n[check]\nfail_on = \"warn\"\n").is_empty());
 }
 
 #[test]
