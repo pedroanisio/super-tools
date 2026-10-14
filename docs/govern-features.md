@@ -10,9 +10,9 @@ disclaimer:
 
 # govern: features that would make it better
 
-This proposal is measured against [govern's PURPOSE.md](../tools/govern/PURPOSE.md). Every feature below names the principle it serves and the gap that shows it is needed today. The [design doc](govern-design.md) explains what govern already is. This document covers only what is missing.
+This proposal is measured against [govern's PURPOSE.md](../tools/govern/PURPOSE.md). Every feature below names the principle it serves and the gap that shows it is needed today. What govern is today is documented in its [operating manual](../tools/govern/SKILL.md) and the `bin/govern` manpage (`govern --help`).
 
-**A decision is needed:** which features to build, and in what order. Section 4 gives a recommended order. Nothing here has been built.
+**Status:** all twelve features in section 3 have been built. Each ends with an *As built* note that records where the build differs from the proposal. Sections 1, 2 and 4 are the original proposal, kept as the rationale.
 
 ---
 
@@ -39,15 +39,17 @@ The ideas that fit PURPOSE.md are:
 
 ---
 
-## 2. Where govern falls short of its own PURPOSE today
+## 2. Where govern fell short of its own PURPOSE when this was proposed
+
+Each row names the section 3 feature that closed it.
 
 | Principle | What the code does now |
 |---|---|
-| A person's own words are the only approval | `govern approve` accepts any `--quote` of 2 or more characters (`govern.ts`, `cmdApprove`). Nothing checks that the person said it. |
-| Model output is untrusted until checked | `govern ask` steps have schemas and checks. A queue reply only has its JSON shape checked (`lib/queue.ts`, `parseReply`), so a reply can be well formed and wrong. |
-| Agents get what their role needs, and no more | Runners have fixed tool lists: read, write or Codex sandbox. No role can be granted web, gh, VMs or the farm visibly. Queued sessions probably inherit the user's and the project's settings and MCP servers, because no `--setting-sources` or `--strict-mcp-config` is passed. This is untested. |
-| Cost is always visible | `govern usage` reports tokens and model dollars. Machine time and cloud money are kept outside govern, in a separate farm ledger. |
-| General, not tied to one domain | Defaults point at PALS paths (`lib/project.ts`, `lib/queue.ts`, `lib/tune.ts`, `lib/usage.ts`). The Codex checks test for a channel name (`lib/codex.ts`). The agent manual is titled "Working on a video with govern". |
+| A person's own words are the only approval | `govern approve` accepts any `--quote` of 2 or more characters (`govern.ts`, `cmdApprove`). Nothing checks that the person said it. *Closed by 3.1 and 3.2.* |
+| Model output is untrusted until checked | `govern ask` steps have schemas and checks. A queue reply only has its JSON shape checked (`lib/queue.ts`, `parseReply`), so a reply can be well formed and wrong. *Closed by 3.5.* |
+| Agents get what their role needs, and no more | Runners have fixed tool lists: read, write or Codex sandbox. No role can be granted web, gh, VMs or the farm visibly. Queued sessions probably inherit the user's and the project's settings and MCP servers, because no `--setting-sources` or `--strict-mcp-config` is passed. This is untested. *Closed by 3.3 and 3.4.* |
+| Cost is always visible | `govern usage` reports tokens and model dollars. Machine time and cloud money are kept outside govern, in a separate farm ledger. *Closed by 3.7.* |
+| General, not tied to one domain | Defaults point at PALS paths (`lib/project.ts`, `lib/queue.ts`, `lib/tune.ts`, `lib/usage.ts`). The Codex checks test for a channel name (`lib/codex.ts`). The agent manual is titled "Working on a video with govern". *Closed by 3.10.* |
 
 ---
 
@@ -91,7 +93,7 @@ Today every gate means "the owner". A process would name who decides each gate: 
 
 The researcher runner becomes the first profile.
 
-**As built (`lib/caps.ts`, `capabilities/*.json`).** Built-in capabilities read, edit, web and gh-read, and profiles claude-read, claude-write, codex-read, codex-write and researcher; a workspace adds its own in a `capabilities/` folder. A queued Claude run is sealed: `--allowedTools` from the profile's patterns, `--tools` with exactly the built-in tools they name, `--disallowedTools` for every other built-in, `--setting-sources ""` and `--strict-mcp-config`. Codex is not sealed: it gets the sandbox and `-c` settings but still inherits `~/.codex`, and `govern caps` says so. A spend, publish or push capability runs only for a task tied to a lane whose gate of that name is approved, and an allow pattern that can push, publish or start another agent must be declared with the matching class or the file is rejected. A queue runner with a profile's name shadows the profile and runs unsealed; `govern caps` warns. The fixed `--access` levels remain as the four legacy profiles.
+**As built (`lib/caps.ts`, `capabilities/*.json`).** Built-in capabilities read, edit, web and gh-read, and profiles claude-read, claude-write, codex-read, codex-write, grok-read, grok-write and researcher; a workspace adds its own in a `capabilities/` folder. A queued Claude run is sealed: `--allowedTools` from the profile's patterns, `--tools` with exactly the built-in tools they name, `--disallowedTools` for every other built-in, `--setting-sources ""` and `--strict-mcp-config`. Codex is not sealed: it gets the sandbox and `-c` settings but still inherits `~/.codex`, and `govern caps` says so. A spend, publish or push capability runs only for a task tied to a lane whose gate of that name is approved, and an allow pattern that can push, publish or start another agent must be declared with the matching class or the file is rejected. A queue runner with a profile's name shadows the profile and runs unsealed; `govern caps` warns. The fixed `--access` levels remain as the six legacy profiles (read and write for each of claude, codex and grok).
 
 ### 3.4 A grant self-test — S
 
@@ -131,7 +133,7 @@ Writing them as shell commands is how this covers Proxmox, DigitalOcean, Google 
 
 When `govern run` names a shared resource, govern takes a lock and queues behind the current holder instead of colliding. A benchmark names a dedicated resource, so its numbers are valid.
 
-**As built (`lib/resources.ts`).** Resources are declared in `govern.config.json` (or a file it names). A resource has `maxJobs` slots (default 1, dedicated ones too) unless `"lock": false`; the lock is a crash-safe directory lock under `govern-state/locks` (a dead holder is reclaimed by pid and start time), not an OS flock, and waiting jobs queue first in, first out. A dedicated resource refuses other lanes. `govern cmd … --resource` binds a command to a resource; a different `--on` needs `--override-resource`, which the job record keeps.
+**As built (`lib/resources.ts`).** Resources are declared in the workspace config, `govern.config.json` or `.govern/config.json` (or a file it names). A resource has `maxJobs` slots (default 1, dedicated ones too) unless `"lock": false`; the lock is a crash-safe directory lock under the state folder's `locks/` (`GOVERN_STATE`, `.govern/state` in a `.govern/` workspace, else `govern-state` beside the projects folder) (a dead holder is reclaimed by pid and start time), not an OS flock, and waiting jobs queue first in, first out. A dedicated resource refuses other lanes. `govern cmd … --resource` binds a command to a resource; a different `--on` needs `--override-resource`, which the job record keeps.
 
 ### 3.7 Machine time and money in the ledger — S to M
 
@@ -172,7 +174,7 @@ govern tags every instance it starts through a registry command, and records the
 - Move prompts and their checks into the process or workspace that owns them. The video prompts and the channel-name checks in `lib/codex.ts` go with the video process.
 - Test this by running a second, non-video process end to end, with no change to govern's code.
 
-**As built (`lib/workspace.ts`).** The workspace is found from `GOVERN_REPO` or the nearest `govern.config.json`; with neither, govern stops instead of guessing. Every path (projects, queue, processes, workflow, tuning log, packages, prompts, capabilities, resources, state) comes from that file or its env override. The video process owns its manual, prompts and checks under `processes/video/`; `SKILL.md` is general and the brief links the process manual (`govern manual <process>`). A workspace prompt overrides a process prompt of the same name. `test/general.test.ts` runs a non-video process end to end in a fresh workspace.
+**As built (`lib/workspace.ts`).** The workspace is found from `GOVERN_REPO` or the nearest folder holding a `govern.config.json` or a `.govern/` folder (both in one folder is refused); with none, govern stops instead of guessing. In a `.govern/` workspace the config is `.govern/config.json` and each folder defaults to its conventional place inside `.govern/`. Every path (projects, queue, processes, workflow, tuning log, packages, prompts, capabilities, resources, state) comes from that file or its env override. The video process owns its manual, prompts and checks under `processes/video/`; `SKILL.md` is general and the brief links the process manual (`govern manual <process>`). A workspace prompt overrides a process prompt of the same name. `test/general.test.ts` runs a non-video process end to end in a fresh workspace.
 
 ### 3.11 Recipe jobs — L
 
