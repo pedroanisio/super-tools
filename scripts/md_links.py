@@ -46,7 +46,8 @@ _INLINE_LINK_RE = re.compile(
     r"\(\s*(<[^<>\n]*>|(?:[^\s()]|\([^\s()]*\))+)"
     r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)"
 )
-_REFERENCE_DEF_RE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^<>\n]*>|\S+)")
+# [label]: target; a label starting with ^ is a footnote definition, not a link.
+_REFERENCE_DEF_RE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+)")
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 

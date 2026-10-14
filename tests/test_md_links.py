@@ -73,6 +73,10 @@ class ExtractLinksTest(unittest.TestCase):
         text = "```\n[a](fenced.md)\n```\n~~~sh\n[b](tilde.md)\n~~~\nuse `[c](span.md)` here\n[d](real.md)\n"
         self.assertEqual(self.targets(text), ["real.md"])
 
+    def test_footnote_definitions_are_not_links(self) -> None:
+        text = "Text[^1].\n\n[^1]: See the paper.\n[ref]: real.md\n"
+        self.assertEqual(self.targets(text), ["real.md"])
+
     def test_line_numbers_are_reported(self) -> None:
         links = ml.extract_links("# t\n\ntext [a](one.md)\n")
         self.assertEqual([(link.line, link.target) for link in links], [(3, "one.md")])
