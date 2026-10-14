@@ -91,11 +91,15 @@ Today every gate means "the owner". A process would name who decides each gate: 
 
 The researcher runner becomes the first profile.
 
+**As built (`lib/caps.ts`, `capabilities/*.json`).** Built-in capabilities read, edit, web and gh-read, and profiles claude-read, claude-write, codex-read, codex-write and researcher; a workspace adds its own in a `capabilities/` folder. A queued Claude run is sealed: `--allowedTools` from the profile's patterns, `--tools` with exactly the built-in tools they name, `--disallowedTools` for every other built-in, `--setting-sources ""` and `--strict-mcp-config`. Codex is not sealed: it gets the sandbox and `-c` settings but still inherits `~/.codex`, and `govern caps` says so. A spend, publish or push capability runs only for a task tied to a lane whose gate of that name is approved, and an allow pattern that can push, publish or start another agent must be declared with the matching class or the file is rejected. A queue runner with a profile's name shadows the profile and runs unsealed; `govern caps` warns. The fixed `--access` levels remain as the four legacy profiles.
+
 ### 3.4 A grant self-test — S
 
 **Principle:** model output is untrusted until checked (here, the setup it runs in).
 
 `govern caps --check <profile>` starts a sealed session with the profile and tries one harmless call per capability, such as `gh repo view` on a known public repository or a read on a known file. It reports which grants work. The dispatcher runs this once per profile change, and refuses a task whose profile has a failing grant, rather than letting the agent discover it halfway through.
+
+**As built (`lib/capcheck.ts`).** One haiku probe per capability in a sealed session, answered as strict JSON and verified by govern (a nonce, a file govern reads itself, or `expectCmd` output). A Claude profile also gets one negative probe for a capability it lacks: it passes when the reply does not claim success and no trace of the work exists, and is `leaked` otherwise. The first live run (2026-10-14) failed claude-read because haiku answered "error: Write tool not available" instead of "refused"; both mean the seal held, so both now pass. The result is stored with the profile's content hash; the dispatcher refuses a profile whose last check failed, predates its definition, or (if a check is required) is missing. A capability without a probe is UNTESTED and fails a required check. Live results 2026-10-14: claude-read, claude-write and researcher pass; the codex profiles are not checked (not sealed).
 
 ### 3.5 Content checks on queue replies — S to M
 
@@ -127,11 +131,15 @@ Writing them as shell commands is how this covers Proxmox, DigitalOcean, Google 
 
 When `govern run` names a shared resource, govern takes a lock and queues behind the current holder instead of colliding. A benchmark names a dedicated resource, so its numbers are valid.
 
+**As built (`lib/resources.ts`).** Resources are declared in `govern.config.json` (or a file it names). A resource has `maxJobs` slots (default 1, dedicated ones too) unless `"lock": false`; the lock is a crash-safe directory lock under `govern-state/locks` (a dead holder is reclaimed by pid and start time), not an OS flock, and waiting jobs queue first in, first out. A dedicated resource refuses other lanes. `govern cmd … --resource` binds a command to a resource; a different `--on` needs `--override-resource`, which the job record keeps.
+
 ### 3.7 Machine time and money in the ledger — S to M
 
 **Principle:** cost is always visible.
 
 Every job records where it ran and for how long. The registry's price basis turns that into money. `govern usage` and `govern desk` then show token cost and machine cost side by side, per lane and per pass. This replaces keeping a separate farm ledger by hand.
+
+**As built.** Every job records its resource (`local` when none) and machine seconds, wall time less time waiting in line. A lost job's seconds stop at its last sign of life and are marked `estimated` (or `unknown`). Per-second and per-hour prices give money at the price when the job started; per-month gives seconds only. `govern usage` and `govern desk` show machine seconds and money beside tokens, per lane.
 
 ### 3.8 Allowances with reservation — M
 
@@ -153,6 +161,8 @@ Within the allowance, nobody is asked. This is the "up to $N per pass without as
 
 govern tags every instance it starts through a registry command, and records the tag in the ledger. `govern reap` lists tagged instances that are still running with no live job. It only lists them unless `--yes` is given, and it never touches anything govern did not start (the cloud-nuke shape). The dispatcher can run the listing on a timer and report it on the desk.
 
+**As built (`lib/reap.ts`).** `govern up`, `down` and `reap`. The tag `govern-<lane>-<job>-<6 hex>` is passed as `GOVERN_TAG` and `{tag}`; the record is written before `start` runs, so a failed start still leaves its tag. Only instances whose tag govern recorded are ever touched; `reap` lists unless `--yes`, re-checks each instance and skips one whose resource is held. A listing that fails or is ambiguous is reported, never read as "nothing to reap". `govern task dispatch --loop --reap-every N` lists on a timer and never stops anything; the desk shows idle instances and failed listings. Machine lifetime is booked at `down`/`reap`, not while it runs.
+
 ### 3.10 Generalisation — M
 
 **Principle:** general, not tied to one domain.
@@ -161,6 +171,8 @@ govern tags every instance it starts through a registry command, and records the
 - Split the agent manual: a general `SKILL.md` for govern itself, plus one manual per process, which a process names and the brief links to.
 - Move prompts and their checks into the process or workspace that owns them. The video prompts and the channel-name checks in `lib/codex.ts` go with the video process.
 - Test this by running a second, non-video process end to end, with no change to govern's code.
+
+**As built (`lib/workspace.ts`).** The workspace is found from `GOVERN_REPO` or the nearest `govern.config.json`; with neither, govern stops instead of guessing. Every path (projects, queue, processes, workflow, tuning log, packages, prompts, capabilities, resources, state) comes from that file or its env override. The video process owns its manual, prompts and checks under `processes/video/`; `SKILL.md` is general and the brief links the process manual (`govern manual <process>`). A workspace prompt overrides a process prompt of the same name. `test/general.test.ts` runs a non-video process end to end in a fresh workspace.
 
 ### 3.11 Recipe jobs — L
 
