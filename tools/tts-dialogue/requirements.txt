@@ -36,7 +36,8 @@ torch==2.8.0+cpu
 torchaudio==2.8.0+cpu
 
 # --- Other engines (optional; not installed by this file) ---------------------
-# F5-TTS (clone-only):  uv pip install 'f5-tts>=1.0' 'faster-whisper>=1.0'
+# F5-TTS (clone-only):  uv pip install 'f5-tts>=1.0' 'faster-whisper>=1.0' 'av>=11,<19'
+#   (faster-whisper calls av.open(metadata_errors=...), which PyAV 19 removed)
 # Chatterbox v3 MUST live in a separate Python 3.11 venv built from
 # chatterbox-v3-requirements.txt (not the chatterbox-tts wheel; see LIBRARY.md):
 #   uv venv .venv-chatterbox --python 3.11

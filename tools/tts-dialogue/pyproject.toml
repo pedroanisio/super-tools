@@ -29,9 +29,12 @@ dependencies = []
 
 [project.optional-dependencies]
 xtts = ["coqui-tts>=0.24"]
-f5 = ["f5-tts>=1.0", "faster-whisper>=1.0"]
+# av<19: faster-whisper (1.2.1) opens audio with av.open(metadata_errors=...),
+# which PyAV 19 removed, and it declares only av>=11. Uncapped, every
+# transcription fails with a TypeError.
+f5 = ["f5-tts>=1.0", "faster-whisper>=1.0", "av>=11,<19"]
 # ASR round-trip quality gating (--qa gate/best). Already implied by [f5].
-qa = ["faster-whisper>=1.0"]
+qa = ["faster-whisper>=1.0", "av>=11,<19"]
 # Chatterbox v3 runs in a SEPARATE Python 3.11 venv built from
 # chatterbox-v3-requirements.txt (see LIBRARY.md); point ttsdialogue at it via
 # --chatterbox-python. No extra here on purpose.

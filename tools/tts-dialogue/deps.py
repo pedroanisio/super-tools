@@ -57,7 +57,9 @@ VENDOR = HERE / "vendor" / "ffmpeg"
 #   transformers>=5 removed `isin_mps_friendly`, which coqui-tts still calls;
 #   torch>=2.9 moved audio IO to torchcodec, which coqui-tts does not pull in.
 XTTS_PACKAGES = ("coqui-tts>=0.24", "transformers>=4.40,<5", "torchaudio", "torchcodec")
-QA_PACKAGES = ("faster-whisper>=1.0",)
+# faster-whisper (1.2.1) calls av.open(metadata_errors=...), which PyAV 19 removed,
+# and declares only av>=11; uncapped, every transcription is a TypeError.
+QA_PACKAGES = ("faster-whisper>=1.0", "av>=11,<19")
 
 OK, MISSING = "ok", "MISSING"
 
