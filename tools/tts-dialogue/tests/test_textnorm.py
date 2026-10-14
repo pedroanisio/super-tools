@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import random
 import re
 import sys
@@ -614,24 +615,67 @@ class TestPathologicalPerformance:
     """Both the email and the bare-domain rules used to backtrack quadratically:
     10 KB of "a.a.a..." took 1.7 s, so a long line could stall a render. The
     quantifiers are bounded now (an email local part is 64 chars, a domain has a
-    handful of labels), which makes the scan linear."""
+    handful of labels), which makes the scan linear.
 
-    LIMIT_S = 2.0
+    Linear is checked as a growth rate, not a time limit: the input grows
+    ``SCALE`` times and the CPU time this thread spends must grow by well under
+    ``SCALE**2``. A machine's speed and its load cancel out of that ratio, and
+    thread CPU time does not count the time other processes hold the core."""
+
+    SCALE = 4
+    # Linear growth is SCALE (4); quadratic is SCALE**2 (16). The cut sits at the
+    # geometric midpoint, a factor of two from each.
+    MAX_GROWTH = 8.0
+    TRIES = 5
+
+    @staticmethod
+    def _cpu(raw: str) -> float:
+        start = time.thread_time()
+        verbalize(raw)
+        return time.thread_time() - start
+
+    @pytest.mark.parametrize(
+        "family",
+        [
+            lambda n: "a." * (n // 2) + "x",  # bare-domain label chain, never a TLD
+            lambda n: "1-" * (n // 2) + "2",  # email local-part class, never an "@"
+            lambda n: "a" * n + "@",  # local part with no domain
+            lambda n: "1" * n,  # one absurd digit run
+        ],
+        ids=["dotted", "dashed", "at-less", "digits"],
+    )
+    def test_cost_grows_linearly(self, family):
+        small, large = family(8_000), family(8_000 * self.SCALE)
+        verbalize(small)  # first call warms the caches; it is not measured
+        gc_was = gc.isenabled()
+        gc.disable()
+        try:
+            # Interleaved, and the cheapest of each: a stray stall can only
+            # inflate a sample, never shrink one.
+            pairs = [(self._cpu(small), self._cpu(large)) for _ in range(self.TRIES)]
+        finally:
+            if gc_was:
+                gc.enable()
+        t_small = max(min(s for s, _ in pairs), 1e-6)
+        t_large = min(big for _, big in pairs)
+        growth = t_large / t_small
+        assert growth < self.MAX_GROWTH, (
+            f"{self.SCALE}x the input cost {growth:.1f}x the CPU time "
+            f"({t_small * 1e3:.2f} ms -> {t_large * 1e3:.2f} ms): super-linear backtracking"
+        )
 
     @pytest.mark.parametrize(
         "raw",
         [
-            "a." * 50_000 + "x",  # bare-domain label chain, never a TLD
-            "1-" * 50_000 + "2",  # email local-part class, never an "@"
-            "a" * 100_000 + "@",  # local part with no domain
-            "1" * 100_000,  # one absurd digit run
+            "a." * 50_000 + "x",
+            "a" * 100_000 + "@",
         ],
-        ids=["dotted", "dashed", "at-less", "digits"],
+        ids=["dotted", "at-less"],
     )
-    def test_completes_in_linear_time(self, raw: str):
-        start = time.perf_counter()
-        verbalize(raw)
-        assert time.perf_counter() - start < self.LIMIT_S
+    def test_long_tokens_come_back_whole(self, raw: str):
+        # No rule matches these: the text is returned as it came, character for
+        # character, rather than split into a matched tail and an orphan.
+        assert verbalize(raw) == raw
 
 
 class TestRangeEdges:
