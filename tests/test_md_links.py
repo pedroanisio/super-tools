@@ -12,11 +12,13 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "md_links.py"
@@ -130,8 +132,10 @@ class BacklinksTest(unittest.TestCase):
 
     def test_not_a_git_repository_is_a_usage_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            # A TMPDIR inside a checkout must not let git find that checkout.
+            ceiling = {"GIT_CEILING_DIRECTORIES": str(Path(tmp).parent)}
             err = io.StringIO()
-            with contextlib.redirect_stderr(err):
+            with mock.patch.dict(os.environ, ceiling), contextlib.redirect_stderr(err):
                 code = ml.main(["--root", tmp, "backlinks"])
         self.assertEqual(code, 2)
         self.assertIn("md_links:", err.getvalue())
