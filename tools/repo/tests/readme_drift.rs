@@ -5,6 +5,8 @@
 //!   into the types the CLI reads, with every documented key taking effect:
 //!   the config example uses no key `RepoConfig` does not declare, and only
 //!   the tables a command acts on.
+//! - The README's `repo` overview sample is what `repo --plain` prints in a
+//!   repository with the sample's name, documents, and plugins.
 //! - Every relative Markdown link in the crate's documentation resolves.
 //! - No document places plans under `_docs/plans`; plans live in
 //!   `.repo/storage/` (see `DocKind::Plans` in `src/plugin/builtin/docs.rs`).
@@ -607,5 +609,72 @@ fn without_anchor_links_keeps_other_links_and_brackets() {
     assert_eq!(
         without_anchor_links("see [A](#a) and [B](./b.md#c), [x] [C](#c)."),
         "see  and [B](./b.md#c), [x] ."
+    );
+}
+
+/// Writes `files` (path relative to `root`, contents) under `root`.
+fn write_files(root: &Path, files: &[(&str, &str)]) {
+    for (rel, contents) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+}
+
+#[test]
+fn readme_overview_sample_is_what_repo_prints() {
+    let samples: Vec<String> = fences(README, "text")
+        .into_iter()
+        .filter(|b| b.contains("docs overview"))
+        .collect();
+    assert_eq!(
+        samples.len(),
+        1,
+        "expected one ```text overview sample in README.md"
+    );
+    // A repository whose inventory matches the sample: two complete plans,
+    // one proposed design, no ADRs, and two references, one of them without
+    // frontmatter (status shown as an em dash).
+    let root = temp_dir("overview-sample");
+    write_files(
+        &root,
+        &[
+            (".git/HEAD", ""),
+            (".repo/config.toml", "[repo]\nname = \"formal-schema\"\n"),
+            (
+                ".repo/storage/plan-a.md",
+                "---\ntitle: Plan A\nstatus: complete\n---\n",
+            ),
+            (
+                ".repo/storage/plan-b.md",
+                "---\ntitle: Plan B\nstatus: complete\n---\n",
+            ),
+            (
+                "_docs/designs/design.md",
+                "---\ntitle: Design\nstatus: proposal\n---\n",
+            ),
+            (
+                "_docs/references/spec.md",
+                "---\ntitle: Spec\nstatus: draft\n---\n",
+            ),
+            ("_docs/references/notes.md", "# Notes\n"),
+        ],
+    );
+    let empty = root.join("empty-path");
+    std::fs::create_dir_all(&empty).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_repo"))
+        .arg("--plain")
+        .current_dir(&root)
+        .env_remove("REPO_PLUGIN_PATH")
+        .env("PATH", &empty)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&root).ok();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        samples[0].trim_end(),
+        printed.trim_end(),
+        "README.md overview sample differs from `repo --plain` output"
     );
 }

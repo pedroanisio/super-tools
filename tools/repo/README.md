@@ -50,10 +50,12 @@ formal-schema
 
 docs overview
 
-  plans          2 doc(s)  2 complete
-  designs        1 doc(s)  1 proposal
-  adrs           0 doc(s)  (empty)
-  references     2 doc(s)  1 draft, 1 —
+  plans          2 doc(s)  2 complete  .repo/storage/
+  designs        1 doc(s)  1 proposal  _docs/
+  adrs           0 doc(s)  (empty)  _docs/
+  references     2 doc(s)  1 draft, 1 —  _docs/
+
+  Run repo docs <plans|designs|adrs|refs> for details.
 
   plugins 5 built-in, 0 external
   config  .repo/config.toml
