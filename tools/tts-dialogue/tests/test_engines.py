@@ -100,6 +100,20 @@ class TestChatterboxPythonResolution:
         with pytest.raises(DependencyError, match="isolated venv"):
             eng.load()
 
+    def test_missing_interpreter_error_names_the_v3_stack(self, tmp_path: Path):
+        # The chatterbox-tts wheel cannot load the v3 checkpoints the worker uses,
+        # so the remedy must point at the pinned v3 stack, not at that wheel.
+        from ttsdialogue.errors import DependencyError
+
+        eng = ChatterboxEngine(venv_python=tmp_path / "nope")
+        with pytest.raises(DependencyError) as exc:
+            eng.load()
+        msg = str(exc.value)
+        assert "chatterbox-v3-requirements.txt" in msg
+        assert "--python 3.11" in msg
+        assert "pip install --python .venv-chatterbox/bin/python chatterbox-tts" not in msg
+        assert "--python 3.12" not in msg
+
 
 class TestEngineBase:
     def test_context_manager_closes(self):
