@@ -371,8 +371,11 @@ It runs three phases and fails on the first problem:
   `var/` purity (nothing committed under `var/`), this README's generated
   blocks being current (`make docs` regenerates them), a link back to this
   README from every `README.md` below the root (`scripts/md_links.py backlinks`),
-  and every relative link in the tracked Markdown resolving to a tracked file or
-  directory (`scripts/md_links.py relative`).
+  every relative link in the tracked Markdown resolving to a tracked file or
+  directory (`scripts/md_links.py relative`), every tracked `CHANGELOG.md` in
+  Keep a Changelog form (`scripts/changelog_check.py`), and docstring coverage
+  per Python package at its floor in `scripts/docstring_floors.json`
+  (`scripts/docstring_ratchet.py`).
 - **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass,
   `sh -n` over every launcher, `cargo clippy` for each Rust crate, and `tsc` for each
   `tools/*/tsconfig.json` project (Node runs TypeScript by stripping its types without
