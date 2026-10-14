@@ -188,6 +188,8 @@ A process could declare a sliced job as five commands: prepare, split, run one p
 
 It does not pick clouds, move work between providers or keep machines warm. If that becomes necessary, the right answer is an existing scheduler, not growing govern into one.
 
+**As built.** A process declares `recipes` (`lib/process.ts`); `govern slice <lane> <recipe> [--machines N] [--estimate HOURS] [--bg]` (`lib/slice.ts`) starts an ordinary job whose process is a small runner (`lib/sliceRunner.ts`). The runner does prepare, `reap.up`, split, per-machine worker loops over `pieces/{todo,doing,done,failed}` (claim by rename, `attempts` tries, per-piece log), join and verify, and always `reap.down` in a finally path and on SIGTERM/SIGINT/SIGHUP. Progress is `slice.json` in the job folder, which the desk reads. Machine cost is booked once, by `down` (3.7); the job's ledger line carries pieces, machines and tag and no cost, and the allowance reservation (machines x estimate, 3.8) is settled from the `down` entries. `maxMachines` is enforced by `slice`. Beyond new files and call sites, `lib/jobs.ts` changed minimally: a `Job.slice` field, a machines multiplier in the reservation, a slice branch in `recordEnd`, and a seventh parameter on `start`. Limit: a foreground timeout or kill gives the runner 3 s of SIGTERM before SIGKILL, so `stop` must be quick; a SIGKILLed runner leaves the tag for `govern reap`.
+
 ---
 
 ## 4. Recommended order
