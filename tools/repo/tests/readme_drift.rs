@@ -6,8 +6,14 @@
 //! - Every relative Markdown link in the crate's documentation resolves.
 //! - No document places plans under `_docs/plans`; plans live in
 //!   `.repo/storage/` (see `DocKind::Plans` in `src/plugin/builtin/docs.rs`).
+//! - Every description of plugin discovery names all external sources in the
+//!   order the binary actually consults them, observed by planting a
+//!   same-named plugin in each source and asking `repo plugins info`.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::CommandFactory;
 use repo::cli::Cli;
@@ -263,9 +269,106 @@ fn sections(text: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// External plugin sources in the order `discover_plugins` consults them
-/// (src/plugin/mod.rs).
-const DISCOVERY_ORDER: [&str; 4] = [".repo/plugins", "extra_paths", "$REPO_PLUGIN_PATH", "$PATH"];
+/// The external plugin sources, as the documentation names them.
+const SOURCES: [&str; 4] = [".repo/plugins", "extra_paths", "$REPO_PLUGIN_PATH", "$PATH"];
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+fn temp_dir(name: &str) -> PathBuf {
+    let unique = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("therepo-{name}-{nanos}-{unique}"));
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn write_executable(path: &Path) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// The order in which the binary consults the external plugin sources,
+/// observed rather than assumed: a plugin named `drift-probe` is placed in
+/// every source, `repo plugins info drift-probe` reports which one won, that
+/// copy is removed, and the question is asked again until none is left.
+fn observed_discovery_order() -> Vec<&'static str> {
+    const NAME: &str = "drift-probe";
+    let root = temp_dir("discovery-order");
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join(".repo")).unwrap();
+    std::fs::write(
+        root.join(".repo").join("config.toml"),
+        "[plugins]\nextra_paths = [\"extra\"]\n",
+    )
+    .unwrap();
+    let copies: [(&str, PathBuf); 4] = [
+        (SOURCES[0], root.join(".repo/plugins").join(NAME).join(NAME)),
+        (SOURCES[1], root.join("extra").join(NAME).join(NAME)),
+        (SOURCES[2], root.join("rpp").join(format!("repo-{NAME}"))),
+        (SOURCES[3], root.join("path").join(format!("repo-{NAME}"))),
+    ];
+    for (_, path) in &copies {
+        write_executable(path);
+    }
+
+    let info = || {
+        Command::new(env!("CARGO_BIN_EXE_repo"))
+            .args(["plugins", "info", NAME, "--json"])
+            .current_dir(&root)
+            .env("REPO_PLUGIN_PATH", root.join("rpp"))
+            .env("PATH", root.join("path"))
+            .output()
+            .unwrap()
+    };
+    let mut order = Vec::new();
+    for _ in 0..copies.len() {
+        let output = info();
+        assert!(
+            output.status.success(),
+            "repo plugins info {NAME} failed with {} copies left: {}",
+            copies.len() - order.len(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let resolved = PathBuf::from(json["path"].as_str().unwrap_or_default());
+        let (source, path) = copies
+            .iter()
+            .find(|(_, path)| *path == resolved)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{NAME} resolved to an unplanted path: {}",
+                    resolved.display()
+                )
+            });
+        order.push(*source);
+        std::fs::remove_file(path).unwrap();
+    }
+    let none_left = info();
+    std::fs::remove_dir_all(&root).ok();
+    assert_eq!(
+        none_left.status.code(),
+        Some(1),
+        "no copy of {NAME} is left"
+    );
+    order
+}
+
+#[test]
+fn discovery_consults_every_external_source_once() {
+    let mut order = observed_discovery_order();
+    order.sort_unstable();
+    let mut all = SOURCES.to_vec();
+    all.sort_unstable();
+    assert_eq!(order, all);
+}
 
 /// `text` without in-page links (`[label](#anchor)`): a pointer to the
 /// discovery section is not itself a description of discovery.
@@ -291,14 +394,15 @@ fn without_anchor_links(text: &str) -> String {
     out
 }
 
-/// Why a section that describes plugin discovery misstates its sources, if it does.
-fn discovery_problem(section: &str) -> Option<String> {
-    let positions: Vec<Option<usize>> = DISCOVERY_ORDER.iter().map(|s| section.find(s)).collect();
+/// Why a section that describes plugin discovery misstates its sources, if it
+/// does, against the order the binary consults them in.
+fn discovery_problem(section: &str, order: &[&str]) -> Option<String> {
+    let positions: Vec<Option<usize>> = order.iter().map(|s| section.find(s)).collect();
     let prose = without_anchor_links(section).to_lowercase();
     if !prose.contains("discover") || positions.iter().all(Option::is_none) {
         return None;
     }
-    let missing: Vec<&str> = DISCOVERY_ORDER
+    let missing: Vec<&str> = order
         .iter()
         .zip(&positions)
         .filter(|(_, p)| p.is_none())
@@ -309,15 +413,14 @@ fn discovery_problem(section: &str) -> Option<String> {
     }
     let found: Vec<usize> = positions.into_iter().flatten().collect();
     if found.windows(2).any(|w| w[0] > w[1]) {
-        return Some(format!(
-            "does not list them in the order {DISCOVERY_ORDER:?}"
-        ));
+        return Some(format!("does not list them in the order {order:?}"));
     }
     None
 }
 
 #[test]
 fn every_plugin_discovery_description_names_all_sources_in_order() {
+    let order = observed_discovery_order();
     let root = crate_dir();
     let mut files = Vec::new();
     doc_files(&root, &mut files);
@@ -327,7 +430,7 @@ fn every_plugin_discovery_description_names_all_sources_in_order() {
     for file in files.iter().filter(|f| !f.ends_with("CHANGELOG.md")) {
         let text = std::fs::read_to_string(file).unwrap_or_default();
         for (line, body) in sections(&text) {
-            if let Some(problem) = discovery_problem(&body) {
+            if let Some(problem) = discovery_problem(&body, &order) {
                 let shown = file.strip_prefix(&root).unwrap_or(file).display();
                 problems.push(format!("tools/repo/{shown}:{line} {problem}"));
             }
@@ -335,7 +438,7 @@ fn every_plugin_discovery_description_names_all_sources_in_order() {
     }
     assert!(
         problems.is_empty(),
-        "plugin discovery described against src/plugin/mod.rs:\n  {}",
+        "plugin discovery described against the binary's order {order:?}:\n  {}",
         problems.join("\n  ")
     );
 }
@@ -343,18 +446,27 @@ fn every_plugin_discovery_description_names_all_sources_in_order() {
 #[test]
 fn discovery_problem_checks_presence_and_order() {
     let all = "discovered from `.repo/plugins/`, `extra_paths`, `$REPO_PLUGIN_PATH`, then `$PATH`";
-    assert_eq!(discovery_problem(all), None);
-    assert_eq!(discovery_problem("no sources are discovered here"), None);
-    assert_eq!(discovery_problem("`.repo/plugins/` holds files"), None);
+    assert_eq!(discovery_problem(all, &SOURCES), None);
+    assert_eq!(
+        discovery_problem("no sources are discovered here", &SOURCES),
+        None
+    );
+    assert_eq!(
+        discovery_problem("`.repo/plugins/` holds files", &SOURCES),
+        None
+    );
     assert!(
-        discovery_problem("discovered from `.repo/plugins/<name>/plugin.toml`")
-            .is_some_and(|p| p.starts_with("omits"))
+        discovery_problem(
+            "discovered from `.repo/plugins/<name>/plugin.toml`",
+            &SOURCES
+        )
+        .is_some_and(|p| p.starts_with("omits"))
     );
     let swapped =
         "discovered in `.repo/plugins/`, `extra_paths`, and on `$PATH`/`$REPO_PLUGIN_PATH`";
-    assert!(discovery_problem(swapped).is_some_and(|p| p.contains("order")));
+    assert!(discovery_problem(swapped, &SOURCES).is_some_and(|p| p.contains("order")));
     let pointer = "`extra_paths` is described under [Discovery sources](#discovery-sources).";
-    assert_eq!(discovery_problem(pointer), None);
+    assert_eq!(discovery_problem(pointer, &SOURCES), None);
 }
 
 #[test]
