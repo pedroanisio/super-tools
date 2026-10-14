@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://example.invalid/pdf-extract/docray-ingest.schema.json",
+  "schemaVersion": "1.0.0",
   "title": "pdf-extract ingest bundle",
   "description": "Complete-content extraction bundle for the doc-ray acquired->extracted stages. Field names mirror doc-ray tables; if/then clauses encode the same CHECK constraints as the DDL (document_pages_check, document_pages_check1, positive dimensions, sha256 shape, image source vocabulary).",
   "type": "object",

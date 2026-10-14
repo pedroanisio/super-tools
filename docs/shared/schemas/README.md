@@ -22,6 +22,18 @@ provenance row are defined once. `docray-ingest` embeds the same resource as its
 (`has_text ⇔ text_run_count>0`, positive dimensions, sha256 shape, image-source
 vocabulary).
 
+## Versioning
+
+Each schema declares its semantic version in a top-level `schemaVersion`
+annotation (`major.minor.patch`). draft-07 ignores unknown keywords, so the
+field does not change validation. Bump it in the same change that edits the
+schema: **major** when a document valid under the old version can become invalid
+(a new required field, a narrowed type or enum, a removed property), **minor**
+when the schema accepts more than before (a new optional field, a widened enum),
+**patch** for annotation-only edits (`title`, `description`). The vendored
+fallback copies in [`tools/docray-html/schemas/`](../../../tools/docray-html/schemas/)
+carry the same version; `tests/test_shared_schema_versions.py` checks both.
+
 ## Validating
 
 Cross-file `$ref`s resolve by `$id` (each file's `$id` is
