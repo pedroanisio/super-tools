@@ -645,6 +645,18 @@ class TestAsrScorer:
         score = AsrScorer().score(wav, "hello world", "en")
         assert score <= 0.0  # a sine is not speech; it just must not explode
 
+    @pytest.mark.skipif(not HAS_WHISPER, reason="faster-whisper not installed")
+    def test_installed_faster_whisper_decodes_a_wav_file(self, tmp_path: Path):
+        # No model needed: this is the audio front end every transcription goes
+        # through. faster-whisper 1.2.1 calls av.open(..., metadata_errors=...),
+        # which PyAV 19 removed, so a PyAV the declarations should have excluded
+        # fails here with a TypeError.
+        from faster_whisper import decode_audio
+
+        wav = write_wav(tmp_path / "tone.wav", 1.0)
+        audio = decode_audio(str(wav), sampling_rate=16000)
+        assert abs(len(audio) - 16000) <= 160  # 1 s at 16 kHz, resampler edge aside
+
 
 class TestWhisperSingleton:
     def test_built_once_under_concurrency(self, monkeypatch: pytest.MonkeyPatch):

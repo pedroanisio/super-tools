@@ -12,7 +12,6 @@ disclaimer:
 
 ## Disclaimer
 
-This work is subject to the methodological caveats and commitments described in [@DISCLAIMER.md](../../DISCLAIMER.md).
 > No statement or premise not backed by a real logical definition or verifiable reference should be taken for granted.
 
 ## What it does
@@ -26,7 +25,7 @@ A Python standard-library client and CLI for the ElevenLabs API. It covers:
 - voices, including the Voice Library;
 - pronunciation dictionaries.
 
-Every file it generates gets a provenance record next to it. The channel's sound gate (B-RIGHTS-2) can be filled from those records.
+Every audio file it generates (`tts`, `tts-scenes`, `sfx`, `music`) gets a provenance record next to it. The channel's sound gate (B-RIGHTS-2) can be filled from those records.
 
 ```sh
 elevenlabs account                                    # plan, characters used and left, reset date
@@ -42,18 +41,54 @@ elevenlabs stt take.wav --language pt --out take.json  # Scribe, word timings
 elevenlabs history
 ```
 
-`elevenlabs --help` prints the manpage. `python3 elevenlabs_kit.py -h` gives the argument list.
+`elevenlabs --help` prints the manpage. `python3 elevenlabs_kit.py -h` gives the argument list; `python3 elevenlabs_kit.py COMMAND -h` gives one command's flags.
+
+## Commands and flags
+
+| Command | Arguments and flags |
+|---|---|
+| `account` | none. Prints tier, status, characters used and left, reset date, IVC/PVC flags. |
+| `models` | `--language L`: only models with a language id starting with `L`. |
+| `voices` | `--search TEXT`: the account's voices (first 100). |
+| `library` | `--language`, `--locale`, `--gender`, `--age`, `--accent`, `--use-case`, `--search`, `--category`; `--page-size N` (default 30); `--json` also prints the raw voice list. |
+| `voice` | `VOICE_ID`. Prints name, category, labels and Library sharing terms. |
+| `add-library-voice` | `PUBLIC_OWNER_ID VOICE_ID --name NAME`; refuses without `--yes`. |
+| `tts` | `--voice ID` (required); `--text T` or `--file F` (one required; the file is read and stripped); `--out OUT` (required); `--max-chars N` (default 5000); `--previous-text T`; `--next-text T`; plus the shared synthesis flags below. |
+| `tts-scenes` | `SCENES.json`; `--voice ID` (required); `--out-dir DIR` (required); `--max-chars N` (default 20000); plus the shared synthesis flags below. |
+| `sfx` | `--text T` and `--out OUT` (required); `--duration S`; `--loop`; `--prompt-influence P`; `--force`. |
+| `music` | `--prompt T` and `--out OUT` (required); `--length-ms N`; `--instrumental`; `--seed N`; `--force`. |
+| `dict-create` | `--name NAME` and `--rules RULES.json` (required). Prints the created dictionary. |
+| `stt` | `FILE`; `--out OUT.json` (required); `--language L`; `--granularity none\|word\|character` (default `word`). Model `scribe_v1`. |
+| `history` | `--page-size N` (default 20). |
+
+Shared synthesis flags for `tts` and `tts-scenes`:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--model ID` | `eleven_v4` | `model_id`. |
+| `--format FMT` | `mp3_44100_192` | `output_format`. |
+| `--language L` | none | `language_code`. |
+| `--stability S`, `--similarity S`, `--style S`, `--speed S` | none | `voice_settings` (`--similarity` is sent as `similarity_boost`). |
+| `--seed N` | none | `seed`. |
+| `--dict ID[:VERSION]` | none | Pronunciation dictionary locator; repeatable. |
+| `--normalization auto\|on\|off` | none | `apply_text_normalization`. |
+| `--timestamps` | off | Use the `/with-timestamps` endpoint and write the alignment file. |
+| `--force` | off | Send the request even when a matching output and record exist. |
+
+Exit status: `0` on success, `1` on an API, budget or input error reported by the kit, `2` on bad usage (argparse).
 
 ## Key
 
-The key is read from `ELEVENLABS_API_KEY`. If that is not set, it is read from the file named by `PALS_ENV_FILE`, which defaults to `~/.config/pals-notes/.env` (mode 600).
+The key is read from `ELEVENLABS_API_KEY`. If that is not set, it is read from the `ELEVENLABS_API_KEY=` line of the file named by `PALS_ENV_FILE`, which defaults to `~/.config/pals-notes/.env` (mode 600).
+
+`ELEVENLABS_BASE_URL` overrides the API host (default `https://api.elevenlabs.io`); the tests point it at a local fake.
 
 The key is sent only in the `xi-api-key` header. It is never written to a record, a log or `repr(Client)`, and a test checks this.
 
 ## What each generation writes
 
 - `OUT`: the audio.
-- `OUT.provenance.json`, with:
+- `OUT.provenance.json`. For `tts` it holds:
   - the tool, the time (UTC), the plan and the subscription status;
   - the model;
   - the voice: its id, name, category and labels from `/v1/voices/{id}`, and its source (premade, clone, generated or library);
@@ -62,8 +97,10 @@ The key is sent only in the `xi-api-key` header. It is never written to a record
   - the character count, the `request-id` and a fingerprint of the request;
   - the sha256 of the output;
   - the terms that applied: URLs and the date they were read.
+- For `sfx` and `music` the record holds the tool, kind, time, plan, request, fingerprint, `request-id`, licence terms and the output's sha256; there is no voice or character count.
 - With `--timestamps`: `OUT-stem.alignment.json`, the start and end time of each character, for timing captions.
-- `tts-scenes`: one file per scene, plus `scenes.provenance.json` for the whole run.
+- `tts-scenes`: `OUT-DIR/<id>.mp3` and its record per scene, plus `scenes.provenance.json` for the whole run.
+- `stt` writes only the transcription JSON to `--out`, with no provenance record.
 
 ## Guards
 
@@ -73,11 +110,12 @@ The account debits fewer units than the text has characters. On 2026-10-06, `his
 
 The kit guards that budget in four ways.
 
-- **Before each call:**
+- **Before each `tts` call** (and each scene of `tts-scenes`):
   - it reads `/v1/user/subscription`;
-  - it refuses if the subscription is not `active`;
-  - it refuses if the characters left are fewer than the text needs.
-- **`--max-chars`** caps a single call. The default is 5,000 for `tts` and 20,000 for `tts-scenes`.
+  - it refuses if the characters left are fewer than the text needs;
+  - it refuses if the subscription status is set and is neither `active` nor `trialing`.
+- **`--max-chars`**: for `tts` it caps the one call (default 5,000). For `tts-scenes` it caps the sum over all scenes (default 20,000) and is checked once, before the first scene is sent; the per-scene calls carry no cap of their own.
+- `sfx` and `music` read the subscription only to record the plan; they have no budget or status guard.
 - **No re-sending:** an identical request is not sent again if its output still matches the sha256 in its record. `--force` regenerates.
 - **Library voices:** a Library voice must be in the account before `tts` can use it, because `tts` looks the voice up to record its terms. `add-library-voice` copies it in and needs `--yes`.
 
@@ -123,7 +161,7 @@ Endpoints and parameters come from the official OpenAPI spec, https://api.eleven
 - `POST /v1/sound-generation`
 - `POST /v1/music`
 - `POST /v1/speech-to-text` (multipart)
-- `GET /v1/voices`, `GET /v1/voices/{id}`, `GET /v1/shared-voices`
+- `GET /v2/voices` (the `voices` command), `GET /v1/voices/{id}`, `GET /v1/shared-voices`
 - `POST /v1/voices/add/{public_user_id}/{voice_id}`
 - `POST /v1/pronunciation-dictionaries/add-from-rules`
 - `GET /v1/models`, `GET /v1/user/subscription`, `GET /v1/history`

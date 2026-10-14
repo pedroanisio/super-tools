@@ -121,7 +121,7 @@ If > 800 lines, propose phases. Each phase should be:
 
 ## Output
 
-Generate valid JSON conforming to `_specs/schemas/mental-model-schema.ts`. Read `references/schema-overview.md` for the field reference.
+Generate valid JSON conforming to `_specs/schemas/mental-model-schema.ts`. Read `references/mental-model-schema.md` for the field reference.
 
 Key fields: `schemaVersion: "0.1.0"`, `identity`, `baseline`, `targetState`, `delta`, `entities`, `assumptions`, `openQuestions`, `openDecisions`, `constraints`, `proposedPhases` (optional), `overallConfidence`, `reviewNotes` (optional).
 
@@ -199,7 +199,23 @@ Then follow `_specs/ai-agents/plan-generation.md` sections 2-3 for actual genera
 | Treating reference docs as trustLevel "codebase" | Reference docs are always "reference" |
 | Model exceeding 300 lines | Compress; large scope needs phasing |
 
-## Full Specification Reference
+## Full Schema Reference
 
-For exact formatting rules, before/after examples, or edge cases not covered above,
-read `.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md`. Key sections:
+For field types, enum values, or validation rules not covered above, read
+`references/mental-model-schema.md` (the project copy written by `repo skills init`
+is `.repo/references/01KM188YV2CJ26QH6KNH2NWG1Z-mental-model-schema.md`). Key sections:
+
+| Section | Topic |
+|---------|-------|
+| Root Object | Top-level fields, `schemaVersion`, `overallConfidence`, optional `reviewNotes` |
+| Identity | `modelId`, author, task description, sources consulted with their trust level |
+| Baseline State | Snapshot SHA, metrics, existing capabilities, known issues |
+| Target State | End-state definition, success criteria, how the target was derived |
+| Delta | Gap summary, work streams and their dependencies, exclusions from scope |
+| Entity Inventory | `verified`, `unverified`, and `confirmedAbsent` entities with their evidence |
+| Assumption | Statement, consequence if wrong, confidence, verification hint |
+| Open Question | Questions with at least two options and the work streams they block |
+| Open Decision | Decisions that need human authority, with reason and trade-offs |
+| Constraint | Invariants and milestones, with an optional verification command |
+| Proposed Phase | Phases for large scope: work streams, prerequisites, size estimate |
+| Validation Rules | Conditions for `"ready-for-plan"` and the alternative states |

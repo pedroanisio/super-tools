@@ -21,28 +21,54 @@ extract-url URL --no-header                            # body text without the P
 ```
 
 The produced **path** is printed on stdout (so `extract-url URL` is pipe-friendly);
-`--stdout` prints the **text** instead. Diagnostics go to stderr (`ST_LOG_LEVEL`).
+`--stdout` prints the **text** instead. The default file name is the last segment
+of the URL path with its extension replaced by `.txt` (or the host name with dots
+turned into underscores when the path is empty). `-o` creates missing parent
+directories. Diagnostics go to stderr.
+
+## Options
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `URL` | (required) | Target URL, including the scheme. |
+| `-o`, `--output PATH` | `var/out/extract-url/<run-id>/<name>.txt` | Write the text here. |
+| `--no-render` | off | Skip the headless-Chrome source; use the HTTP sources only. |
+| `--no-header` | off | Omit the `PROVENANCE` header (body text only). |
+| `--stdout` | off | Write the text to stdout instead of a file. |
+
+`extract-url -h` or `--help` shows the manpage (`st-man extract-url`).
 
 ## How it gets through
 
 It tries several sources in order and stops at the first that yields text, so it
 succeeds where a plain GET is blocked:
 
-1. **MSN content API** — msn.com articles are consent-walled JS SPAs; the
-   `assets.msn.com` API returns clean article JSON (title, author, body).
+1. **MSN content API** — only for msn.com article URLs (`.../ar-<id>`). msn.com
+   articles are consent-walled JS SPAs; the `assets.msn.com` API returns clean
+   article JSON (title, author, body).
 2. **requests + trafilatura** — fetch with a rotating real-browser User-Agent
-   (`fake-useragent`) and full browser headers, then trafilatura main-content
-   extraction. Retries with a fresh UA on a bot wall.
-3. **headless Chrome render** — Playwright drives the system Google Chrome
-   (`channel="chrome"`, no Chromium download) for JS-heavy or bot-walled pages
-   (e.g. Akamai 403, paywall 402), then trafilatura. Waits are bounded, so a
-   page that never goes idle (a looping bot-challenge) can't hang the render.
-4. **BeautifulSoup fallback** — all visible text if extraction comes up short.
+   (`fake-useragent`, with a fixed Chrome/Linux UA when its data is unavailable)
+   and full browser headers, then trafilatura main-content extraction. Up to three
+   attempts, each with a fresh UA, on a request error or an "Access Denied" bot
+   wall.
+3. **headless Chrome render** (skipped with `--no-render`) — Playwright launches
+   the system Google Chrome (`channel="chrome"`) and, if that channel is not
+   available, Playwright's bundled Chromium, for JS-heavy or bot-walled pages
+   (e.g. Akamai 403, paywall 402), then trafilatura. Navigation is capped at 30 s
+   and the network-idle wait at 8 s, so a page that never goes idle (a looping
+   bot-challenge) cannot hang the render.
 
-Affiliate / sponsored blocks in the body are wrapped in `[AD]...[/AD]`. Every
-output leads with a `PROVENANCE` header: source/final URL, the method that
-succeeded, HTTP status, the full fallback chain, char count, and a SHA-256 of the
-text.
+Within sources 2 and 3, when trafilatura returns fewer than 200 characters, the
+tool falls back to all visible text of the page (BeautifulSoup, without
+`script`, `style` and `noscript`). A source whose text is still under 200
+characters counts as a failure, and the next source is tried.
+
+In MSN API output, affiliate and sponsored blocks of the article body are wrapped
+in `[AD]...[/AD]`. Every output leads with a `PROVENANCE` header: source and
+final URL, domain, title, author(s), provider, published date (the last four
+from the MSN API), retrieval time, run id, the method that succeeded, HTTP
+status, the fallback chain, User-Agent, character count, the number of `[AD]`
+blocks, and a SHA-256 of the text. Empty fields are left out.
 
 ## Requirements
 
@@ -50,9 +76,24 @@ text.
 pip install -r requirements.txt          # into the tool-local .venv
 ```
 
-The Chrome fallback uses Playwright over the **system Google Chrome** (no browser
-download). Without Playwright or a Chrome, the render is skipped and the tool
-still runs the HTTP sources (`--no-render` makes that explicit).
+The launcher runs `tools/extract-url/.venv/bin/python` when it exists, else
+`python3`. The render source needs Playwright and either the system Google
+Chrome or Playwright's Chromium (`playwright install chromium`). When Playwright
+is not installed the render is skipped; when no browser can be launched, the
+render fails and is recorded in the log. Either way the HTTP sources still run
+(`--no-render` makes that explicit).
+
+## Environment
+
+The launcher exports `ST_ROOT`, `ST_VAR` (default `var/`) and `ST_RUN_ID`. The
+tool reads `ST_VAR` and `ST_RUN_ID` for the default output path and
+`ST_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) for the
+stderr log level. The launcher does not set `ST_LOG_LEVEL`.
+
+## Exit status
+
+`0` when text was extracted; `2` when no source yielded text, or on bad usage;
+`130` when interrupted.
 
 ## Notes
 

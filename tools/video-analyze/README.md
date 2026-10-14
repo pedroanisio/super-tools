@@ -80,6 +80,43 @@ every still (timestamp, size, SHA-256) and the character counts of each text.
 - Server-side refusal fallback is requested by default (`--no-fallback` to turn
   it off); if the API rejects the parameter the request is retried without it.
 
+## Model output
+
+The model's reply is untrusted. `va/synthesis.py` parses it into typed
+dataclasses and checks it against what the request carried. It rejects
+malformed JSON, unknown or missing fields, wrong types, and blank or
+control-character text. It also rejects:
+
+- scenes that are out of order, overlapping, or past the end of the video;
+- a missing, repeated or out-of-range (0 to 5) score;
+- frame ids that are not frames of this video, notes on stills that were not
+  sent, and timestamps past the end;
+- a finding based on a transcript, stills or screenplay that was not sent;
+- a screenplay comparison that does not match whether a screenplay was sent.
+
+A refusal, a reply cut off at the token limit, or a reply without exactly one
+text block is rejected too. A rejected reply is not cached and not reported.
+The run's notes list its problems, and its cost stays in `usage.json`. Cache
+entries go through the same checks, and one that fails is ignored and
+requested again. There is one request per run and no retry.
+
+The prompt also asks for economy and a fixed form:
+
+- at most 12 scenes, each with up to 5 beats written as `mm:ss — what happens`;
+- at most 5 findings per dimension, each with one sentence of evidence and a
+  timestamp or frame id in `when`;
+- at most 6 entries in each of strengths, weaknesses, reusable techniques and
+  improvements;
+- one frame note of under 25 words per still sent.
+
+A reply that passes the checks above but departs from this form is kept as
+returned. Nothing is dropped or shortened, because the departure does not make
+the reply false, and its tokens are already paid for. The output size is
+bounded by the request's token cap. Every departure is listed in
+`llm.form_departures` in `analysis.json`. The notes, and so the report, say the
+reply was kept, and the log has a warning. A beat whose leading timestamp is
+invalid or outside its scene is still rejected.
+
 ## Optional checks: PTS, motion, pixel grid
 
 Three checks that are **off by default**, so a plain run costs what it did

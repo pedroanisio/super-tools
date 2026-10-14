@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://example.invalid/pdf-extract/datacite-resource.schema.json",
+  "schemaVersion": "1.0.0",
   "title": "DataCite Metadata Schema 4.5 resource (JSON subset)",
   "description": "The JSON mirror of pdf-extract's typed DataCite 4.5 kernel subset (src/model.rs; XSD of record: vendor/specs/datacite/metadata.xsd). Field names are snake_case; closed vocabularies (resourceTypeGeneral, dateType, titleType, descriptionType, nameType) are enums that mirror the DataCite controlled lists. Schema-mandatory fields carry the DataCite ':unav' marker ('0000' for publication_year) when nothing was found, so identifier/creators/titles/publisher/publication_year/resource_type are always present.",
   "type": "object",

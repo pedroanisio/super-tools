@@ -1,5 +1,20 @@
 """Optional Anthropic-model analysis: capability check, budget, cache, usage ledger.
 
+ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+Absence of output verification is a design defect, not a runtime bug.
+All LLM output must be treated as untrusted and validated explicitly.
+
+The model's reply, and every cache entry (a stored reply), is parsed and
+validated by `synthesis.parse_synthesis` against what the request carried
+before anything uses it. A reply that fails is discarded, never cached, and
+the run's notes list its problems; its cost stays in the ledger. A valid
+reply that departs from the caps and form the prompt asks for (too many
+scenes, beats, findings or closing entries, long frame notes, beats not in
+`mm:ss — what happens` form; see `synthesis.form_departures`) is kept as
+returned: the result lists every departure in `form_departures`, the notes
+say so, and the log has a warning. There is one request per run and no retry;
+the batch wait is bounded by `batch_wait_s` and SDK retries by `retries`.
+
 Claude accepts text and still images (JPEG, PNG, GIF, WebP) — not audio or
 video. So what leaves this machine is: downscaled JPEG stills, the transcript
 text, the numeric measurements, and the screenplay text if one was given. The
@@ -18,12 +33,14 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Callable
 
 import numpy as np
 from PIL import Image
 
-from .rubric import DIMENSION_IDS, DIMENSIONS, SCALE
+from .rubric import DIMENSIONS, SCALE
 from .speech import clock
+from .synthesis import SYNTH_SCHEMA, SynthesisContext, SynthesisInvalid, form_departures, parse_synthesis
 
 LOG = logging.getLogger("video-analyze")
 
@@ -46,6 +63,7 @@ MAX_REQUEST_BYTES = 32 * 1024 * 1024
 MAX_IMAGE_PAYLOAD = 20 * 1024 * 1024   # stay well under the 32 MB request limit
 MAX_OUTPUT_TOKENS = 32000
 BATCH_DISCOUNT = 0.5                   # Message Batches are billed at half price
+NOTE_PROBLEMS = 8                      # validation problems quoted in a note; the log has them all
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -115,62 +133,6 @@ def prepare_image(path: Path, max_edge: int) -> dict:
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "tokens": image_tokens(img.width, img.height)}
 
-
-def _strict(schema):
-    """Structured outputs need every object closed and every property required."""
-    if isinstance(schema, dict):
-        if schema.get("type") == "object":
-            schema.setdefault("additionalProperties", False)
-            schema.setdefault("required", list(schema.get("properties", {})))
-        for v in schema.values():
-            _strict(v)
-    elif isinstance(schema, list):
-        for v in schema:
-            _strict(v)
-    return schema
-
-
-_S = {"type": "string"}
-_CONF = {"type": "string", "enum": ["high", "medium", "low"]}
-_BASIS = {"type": "string", "enum": ["direct_frames", "transcript", "local_measurement",
-                                     "screenplay", "inference"]}
-_STRINGS = {"type": "array", "items": _S}
-# Everything except `content` is promotional or packaging material and is kept out of the scores.
-SCENE_KINDS = ["content", "sponsor_or_ad", "title_or_ident", "call_to_action", "credits_or_end_card"]
-
-# Kept deliberately flat: the API compiles the schema into a grammar and rejects
-# deeply nested arrays of objects with many enums ("compiled grammar is too large").
-SYNTH_SCHEMA = _strict({"type": "object", "properties": {
-    "summary": _S,
-    "premise": _S,
-    "frame_notes": {"type": "array", "items": {"type": "object", "properties": {
-        "frame_id": _S, "note": _S}}},
-    "scenes": {"type": "array", "items": {"type": "object", "properties": {
-        "start_s": {"type": "number"}, "end_s": {"type": "number"},
-        "kind": {"type": "string", "enum": SCENE_KINDS}, "title": _S, "purpose": _S,
-        "beats": _STRINGS}}},
-    "scores": {"type": "array", "items": {"type": "object", "properties": {
-        "dimension": {"type": "string", "enum": DIMENSION_IDS},
-        "score": {"type": "integer"}, "rationale": _S, "confidence": _CONF}}},
-    "findings": {"type": "array", "items": {"type": "object", "properties": {
-        "dimension": {"type": "string", "enum": DIMENSION_IDS},
-        "severity": {"type": "string", "enum": ["strength", "info", "minor", "major"]},
-        "claim": _S, "evidence": _S, "when": _S, "basis": _BASIS, "confidence": _CONF}}},
-    "references": {"type": "array", "items": {"type": "object", "properties": {
-        "reference": _S, "kind": {"type": "string", "enum": ["verified", "inferred"]}, "evidence": _S}}},
-    "retention_hypotheses": {"type": "array", "items": {"type": "object", "properties": {
-        "t_s": {"type": "number"}, "hypothesis": _S}}},
-    "screenplay_comparison": {"type": "object", "properties": {
-        "available": {"type": "boolean"}, "omissions": _STRINGS, "inconsistencies": _STRINGS,
-        "execution_gaps": _STRINGS}},
-    "strengths": _STRINGS,
-    "weaknesses": _STRINGS,
-    "reusable_techniques": {"type": "array", "items": {"type": "object", "properties": {
-        "technique": _S, "where": _S, "how_to_reuse": _S}}},
-    "improvements": {"type": "array", "items": {"type": "object", "properties": {
-        "priority": {"type": "integer"}, "change": _S, "why": _S}}},
-    "not_assessable": _STRINGS,
-}})
 
 SYSTEM = """\
 You are analysing how a video was made — its creative construction and its technical execution — for the person who made it, so they can learn from it and improve the next one.
@@ -269,8 +231,30 @@ class Analyst:
         return tokens, cost * (BATCH_DISCOUNT if self.cfg.batch else 1.0)
 
     # ── one request ──
-    def call(self, name: str, content: list[dict], schema: dict, max_tokens: int) -> dict | None:
-        """Send one structured request. Returns parsed JSON, or None if the model declined."""
+    def _reject(self, what: str, problems: list[str]) -> None:
+        """Record why model output was not used: a bounded note, and every problem in the log."""
+        self._record(f"{what} ({len(problems)} problem{'' if len(problems) == 1 else 's'})", problems)
+
+    def _record(self, what: str, problems: list[str]) -> None:
+        """A note naming at most NOTE_PROBLEMS of `problems`; the log gets them all."""
+        shown = "; ".join(problems[:NOTE_PROBLEMS])
+        more = f"; and {len(problems) - NOTE_PROBLEMS} more" if len(problems) > NOTE_PROBLEMS else ""
+        self.notes.append(f"{what}: {shown}{more}.")
+        LOG.warning("model: %s: %s", what, "; ".join(problems))
+
+    def call(self, name: str, content: list[dict], schema: dict, max_tokens: int,
+             parse: Callable[[str], Any]) -> Any | None:
+        """Send one structured request; return `parse(reply text)`, or None if it cannot be used.
+
+        ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+        Absence of output verification is a design defect, not a runtime bug.
+        All LLM output must be treated as untrusted and validated explicitly.
+
+        `parse` must raise SynthesisInvalid on any defect. A cached reply goes
+        through `parse` too and is ignored if it fails. A fresh reply that is
+        refused, cut off, without exactly one text block, or rejected by
+        `parse` is discarded with a note and never cached. No retry.
+        """
         wire = [{k: v for k, v in b.items() if not k.startswith("_")} for b in content]
         key = hashlib.sha256(json.dumps(
             {"model": self.cfg.model, "effort": self.cfg.effort, "system": SYSTEM, "schema": schema,
@@ -278,10 +262,18 @@ class Analyst:
             sort_keys=True).encode()).hexdigest()
         cache_file = self.cfg.cache_dir / f"{key}.json" if self.cfg.cache_dir else None
         if self.cfg.use_cache and cache_file and cache_file.is_file():
-            LOG.info("model: %s served from local cache", name)
-            self.ledger.calls.append({"call": name, "cached": True, "model": self.cfg.model,
-                                      "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0})
-            return json.loads(cache_file.read_text(encoding="utf-8"))
+            try:
+                cached = parse(cache_file.read_text(encoding="utf-8"))
+            except SynthesisInvalid as e:
+                self._reject(f"The cached {name} response failed validation and was ignored", e.problems)
+            except UnicodeDecodeError:
+                self._reject(f"The cached {name} response failed validation and was ignored",
+                             ["the cache entry is not UTF-8 text"])
+            else:
+                LOG.info("model: %s served from local cache", name)
+                self.ledger.calls.append({"call": name, "cached": True, "model": self.cfg.model,
+                                          "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0})
+                return cached
 
         est_tokens, est_cost = self.estimate(content, SYSTEM, max_tokens)
         # The local estimate is rough; the token-counting endpoint is exact and free,
@@ -344,16 +336,19 @@ class Analyst:
         if message.stop_reason == "max_tokens":
             self.notes.append(f"The {name} response hit the {max_tokens}-token output cap and was discarded.")
             return None
-        text = next((b.text for b in message.content if b.type == "text"), "")
+        texts = [b.text for b in message.content if b.type == "text"]
         try:
-            data = json.loads(text)
-        except json.JSONDecodeError:
-            self.notes.append(f"The {name} response was not valid JSON and was discarded.")
+            if len(texts) != 1:
+                raise SynthesisInvalid(["the reply has no text block"] if not texts
+                                       else [f"the reply has {len(texts)} text blocks, expected 1"])
+            parsed = parse(texts[0])
+        except SynthesisInvalid as e:
+            self._reject(f"The {name} response failed validation and was discarded", e.problems)
             return None
         if self.cfg.use_cache and cache_file:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(data), encoding="utf-8")
-        return data
+            cache_file.write_text(json.dumps(parsed.to_dict()), encoding="utf-8")
+        return parsed
 
     def _send(self, wire: list[dict], schema: dict, max_tokens: int, cache_file: Path | None = None):
         import anthropic
@@ -439,8 +434,9 @@ class Analyst:
         return kept, dropped
 
     # ── content builders ──
-    def _frame_blocks(self, frames: list[dict], shots: dict[int, dict]) -> list[dict]:
-        blocks = []
+    def _frame_blocks(self, frames: list[dict], shots: dict[int, dict]) -> tuple[list[dict], list[str]]:
+        """Image blocks for the stills that fit, and the ids of the stills actually included."""
+        blocks, sent = [], []
         edge = self.cfg.frame_max_edge
         if len(frames) > MANY_IMAGE_THRESHOLD:
             edge = min(edge, MANY_IMAGE_MAX_EDGE)
@@ -459,6 +455,7 @@ class Analyst:
             if shot:
                 label += f" | shot {shot['id']} ({clock(shot['start'])}–{clock(shot['end'])})"
             blocks.append({"type": "text", "text": label})
+            sent.append(f["id"])
             blocks.append({"type": "image", "_tokens": img["tokens"], "_sha": img["sha256"],
                            "source": {"type": "base64", "media_type": "image/jpeg",
                                       "data": base64.standard_b64encode(img["data"]).decode()}})
@@ -466,10 +463,14 @@ class Analyst:
                 self.manifest["frames"].append({"id": f["id"], "t": f["t"], "width": img["width"],
                                                 "height": img["height"], "bytes": img["bytes"],
                                                 "sha256": img["sha256"]})
-        return blocks
+        return blocks, sent
 
     def build(self, analysis: dict, transcript_text: str | None, screenplay_text: str | None) -> dict:
-        """Assemble the single request: the selected stills plus all text. Sends nothing."""
+        """Assemble the single request: the selected stills that fit, plus all text. Sends nothing.
+
+        `frames` is the number of stills in the request, which can be fewer
+        than were selected when the size limits drop some.
+        """
         shots = {s["id"]: s for s in analysis["shots"]}
         frames, dropped = [], 0
         if self.cfg.send_frames and self.caps.get("image_input"):
@@ -482,37 +483,65 @@ class Analyst:
                 f"{s['id']}\t{clock(s['start'])}\t{clock(s['end'])}\t{s['duration']}\t{s['motion']}"
                 for s in analysis["shots"]),
         ]
-        if transcript_text and self.cfg.send_transcript:
+        transcript_sent = bool(transcript_text and self.cfg.send_transcript)
+        if transcript_sent:
             parts.append("TRANSCRIPT (speech recognition; may contain errors)\n" + transcript_text)
             self.manifest["text_chars"]["transcript"] = len(transcript_text)
         if screenplay_text:
             parts.append("SCREENPLAY / STORYBOARD (as supplied)\n" + screenplay_text)
             self.manifest["text_chars"]["screenplay"] = len(screenplay_text)
+        blocks, sent = self._frame_blocks(frames, shots)
+        length = clock(analysis["probe"].get("duration_s") or 0)
+        if sent:
+            stills = (f"The stills above show {len(sent)} moment{'' if len(sent) == 1 else 's'} "
+                      f"of a {length} video.")
+        else:
+            stills = f"No stills are included; the video runs {length}."
         parts.append(
             "Analyse this video against every rubric dimension. Build the scene breakdown from the "
             "shots, the stills and the transcript; give each scene its time range, its purpose and its "
             "beats. If a screenplay is included, compare it with what was rendered and list omissions, "
             "inconsistencies and execution gaps; otherwise set screenplay_comparison.available to false "
-            f"and leave its lists empty. The stills above show {len(frames)} moments of a "
-            f"{clock(analysis['probe'].get('duration_s') or 0)} video.")
+            "and leave its lists empty. " + stills)
         self.manifest["text_chars"]["measurements"] = len(parts[1])
-        content = self._frame_blocks(frames, shots) + [{"type": "text", "text": "\n\n".join(parts)}]
+        content = blocks + [{"type": "text", "text": "\n\n".join(parts)}]
         tokens, ceiling = self.estimate(content, SYSTEM, MAX_OUTPUT_TOKENS)
-        return {"content": content, "frames": len(frames), "near_duplicates_skipped": dropped,
-                "input_tokens_estimate": tokens, "cost_ceiling_usd": round(ceiling, 2)}
+        return {"content": content, "frames": len(sent), "near_duplicates_skipped": dropped,
+                "input_tokens_estimate": tokens, "cost_ceiling_usd": round(ceiling, 2),
+                "context": SynthesisContext(
+                    duration_s=analysis["probe"].get("duration_s") or None,
+                    frames_sent=frozenset(sent),
+                    frames_known=frozenset(f["id"] for f in analysis.get("frames", [])),
+                    transcript_sent=transcript_sent, screenplay_sent=bool(screenplay_text))}
 
     def run(self, analysis: dict, transcript_text: str | None, screenplay_text: str | None) -> dict:
         """One request for the whole analysis. Refuses to send past the spending limit.
 
+        ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+        Absence of output verification is a design defect, not a runtime bug.
+        All LLM output must be treated as untrusted and validated explicitly.
+
         Everything goes in a single request so each still is paid for once and
         the model judges the stills, transcript and measurements together.
+        `synthesis` is the validated reply as plain data, or None with the
+        reason in `notes`. `form_departures` lists where a kept reply departs
+        from the caps and form the prompt asks for; nothing is cut to fit.
         """
         plan = self.build(analysis, transcript_text, screenplay_text)
         result: dict = {"model": self.cfg.model, "capabilities": self.caps, "frames_sent": plan["frames"],
                         "near_duplicate_stills_skipped": plan["near_duplicates_skipped"],
-                        "batch": self.cfg.batch, "synthesis": None, "stopped": None}
+                        "batch": self.cfg.batch, "synthesis": None, "form_departures": [], "stopped": None}
         try:
-            result["synthesis"] = self.call("analysis", plan["content"], SYNTH_SCHEMA, MAX_OUTPUT_TOKENS)
+            ctx = plan["context"]
+            synth = self.call("analysis", plan["content"], SYNTH_SCHEMA, MAX_OUTPUT_TOKENS,
+                              parse=lambda text: parse_synthesis(text, ctx))
+            if synth is not None:
+                result["synthesis"] = synth.to_dict()
+                result["form_departures"] = departures = form_departures(synth, ctx)
+                if departures:
+                    n = len(departures)
+                    self._record(f"The analysis departs from the requested form in {n} "
+                                 f"place{'' if n == 1 else 's'} and was kept as returned", departures)
         except BudgetExceeded as e:
             result["stopped"] = str(e)
             self.notes.append(f"Nothing was sent: {e}.")

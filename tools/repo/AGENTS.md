@@ -43,36 +43,39 @@ cloud, no accounts. One binary manages any number of repositories.
 Run these commands in order inside the target repository:
 
 ```bash
-# 1. Initialize environment health requirements
-repo health init
+# 1. Write every built-in default: health.toml, skills.toml, skills,
+#    references, schemas, prompts, CLAUDE.md, and DISCLAIMER.md
+repo init
 
-# 2. Initialize skills metadata and copy built-in assets
-repo skills init
-
-# 3. Deploy skills to agent directories (~/.agents/skills/)
+# 2. Deploy skills to agent directories (~/.agents/skills/)
 repo skills deploy
 
-# 4. Initialize prompt snippets
-repo prompt init
-
-# 5. Verify everything
+# 3. Verify everything
 repo --json
 ```
+
+`repo init` runs `repo health init`, `repo skills init`, and `repo prompt init`
+in that order, then writes `CLAUDE.md` and `DISCLAIMER.md` at the repository
+root if they are missing. It never overwrites an existing file. Run the three
+sub-steps individually to initialize only part of `.repo/`.
 
 This creates:
 
 ```
+CLAUDE.md               # Agent guidelines (written if missing)
+DISCLAIMER.md           # Epistemic commitments (written if missing)
 .repo/
-  config.toml           # Repository configuration (create manually if needed)
   health.toml           # Tool versions and custom checks
   skills.toml           # Declared agent skills
-  skills/               # Built-in skill definitions (18 skills)
+  skills/               # Built-in skill definitions (48 skills)
   references/           # Reference documents (8 files)
   schemas/              # Formal schemas (2 files)
   prompts/              # Reusable prompt snippets (7 prompts)
-  storage/              # Internal storage (auto-created)
-  plugins/              # External plugins directory
+  storage/              # Plans (created by repo and repo init)
 ```
+
+`.repo/config.toml` and `.repo/plugins/` are optional and never created by the
+CLI; write them by hand when you need repository settings or local plugins.
 
 ---
 
@@ -359,7 +362,13 @@ repo plugins --json      # Machine-readable listing
 
 `plugins` and `completions` are top-level CLI commands but not registered plugins.
 
-External plugins are discovered from `.repo/plugins/<name>/plugin.toml`.
+External plugins are discovered from, in priority order: `.repo/plugins/<name>/`
+(a `plugin.toml`, optionally with `command_path`, or a same-named executable),
+directories in `[plugins] extra_paths` in `.repo/config.toml`, and `repo-<name>`
+executables on `$REPO_PLUGIN_PATH`, then on `$PATH`. The first source to provide
+a name wins, built-ins cannot be shadowed, and names in `[plugins] disabled` are
+skipped. `repo <name> [args...]` runs the plugin's executable with `$REPO_ROOT`
+set to the repository root and exits with the plugin's exit code.
 
 ---
 
@@ -382,10 +391,8 @@ Outputs completion script to stdout. Redirect to the appropriate file for your s
 ### 4.1 First-Time Setup (run once per repository)
 
 ```bash
-repo health init
-repo skills init
+repo init
 repo skills deploy
-repo prompt init
 ```
 
 ### 4.2 Environment Validation (run at start of each session)
@@ -448,8 +455,9 @@ prevents ANSI escape codes from contaminating the output.
 
 ## 6. Bundled Assets (deployed by `repo skills init`)
 
-### Skills (18)
-Copied to `.repo/skills/` — agent capability definitions.
+### Skills (48)
+Copied to `.repo/skills/` — agent capability definitions: 10 as single
+Markdown files, 38 extracted from `.skill` bundles into `.repo/skills/<name>/`.
 
 ### References (8)
 Copied to `.repo/references/` — spec documents for schemas and patterns.
@@ -482,9 +490,11 @@ Copied to `.repo/prompts/` — reusable prompt snippets (see section 3.5).
 
 | Code | Meaning |
 |------|---------|
-| 0 | Success |
-| 1 | Check failed or command error |
-| 2 | CLI usage error (bad arguments) |
+| 0 | Success, including `--help` and `--version` |
+| 1 | Command failure: failed checks or validation, an unknown command with no matching external plugin, or an external plugin with no executable |
+| 2 | CLI usage error: arguments rejected by the parser |
+| 127 | An external plugin's executable could not be started |
+| other | `repo <name>` returns the external plugin's own exit code |
 
 ---
 

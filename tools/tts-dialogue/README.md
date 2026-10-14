@@ -59,7 +59,7 @@ encoding* and reported; missing the target is a warning, not a silence.
 |---|---|---|---|
 | `xtts` | 50+ built-in speakers **or** cloning | 17 | the default; needs no reference audio |
 | `f5` | clone-only (reference per speaker) | checkpoint-dependent | custom checkpoints via `--f5-ckpt` |
-| `chatterbox` | clone-only | 23 (incl. pt) | pins its own torch → **separate venv**, see `LIBRARY.md`. `--chatterbox-model auto` uses Resemble's pt-BR finetune for `--language pt` and the v3 base model otherwise; the Perth watermark stays on (`--chatterbox-allow-dummy-watermark` is the explicit opt-out) |
+| `chatterbox` | clone-only | 23 (incl. pt) | runs in a **separate Python 3.11 venv** built from `chatterbox-v3-requirements.txt` (see `LIBRARY.md`), found via `--chatterbox-python` or `$TTSDIALOGUE_CHATTERBOX_PYTHON` (default `./.venv-chatterbox/bin/python`). `--chatterbox-model auto` uses Resemble's pt-BR finetune for `--language pt` and the v3 base model otherwise; the Perth watermark stays on (`--chatterbox-allow-dummy-watermark` is the explicit opt-out) |
 
 A voice is either a built-in speaker name (`host=Andrew Chipper`) or a path to
 reference audio to clone (`host=refs/host.wav`).
@@ -104,10 +104,12 @@ Worth turning on for long, list-like turns. Leave it off for tight dialogue.
 ```
 main.py            the super-tools entry point (MANPAGE + a thin CLI skin)
 deps.py            idempotent dependency check/installer
-src/ttsdialogue/   the library — pip-installable, 830 tests, its own public API
+src/ttsdialogue/   the library — pip-installable, its own public API
 tests/             the library's suite (pytest)
-demo/episode.txt   a short script exercising most of the DSL
 LIBRARY.md         the library's own README (pip usage, Python API, engines)
+CHANGELOG.md       the library's release notes
+chatterbox-v3-requirements.txt
+                   the pinned stack for the isolated Chatterbox venv
 vendor/ffmpeg/     vendored ffmpeg+ffprobe, when the host has none (git-ignored)
 ```
 
@@ -115,6 +117,13 @@ vendor/ffmpeg/     vendored ffmpeg+ffprobe, when the host has none (git-ignored)
 Python API and a life outside this repo. The tool is a **thin skin over its CLI**,
 not a fork of it — so `pip install ttsdialogue` and `bin/tts-dialogue` run the
 same code.
+
+## Options and exit status
+
+`tts-dialogue --help` shows the manpage (`st-man tts-dialogue`), which lists
+every flag of the library CLI (`src/ttsdialogue/cli.py`). Exit status: `0` on
+success, `1` on a runtime failure, `2` on a usage or configuration error,
+`130` when interrupted.
 
 ## See also
 

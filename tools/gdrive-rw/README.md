@@ -100,7 +100,60 @@ client.delete_file(&id).await?;
 ```
 
 Runnable programs: `examples/list_files.rs`, `examples/roundtrip.rs`
-(both need `GDRIVE_SA_KEY` pointing at a key file).
+(both need `GDRIVE_SA_KEY` pointing at a key file; `roundtrip` also reads
+an optional `GDRIVE_PARENT` folder id).
+
+## Command-line tool
+
+The crate ships a `gdrive-rw` binary (`src/bin/gdrive-rw.rs`). The repository
+launcher `bin/gdrive-rw` runs `target/release/gdrive-rw`, building it with
+`cargo build --release` first if it does not exist yet (it does not rebuild a
+stale binary). `bin/gdrive-rw -h` or `--help` shows the manpage
+(`st-man gdrive-rw`); the binary itself prints its usage for `-h`, `--help`
+or `help`.
+
+```sh
+gdrive-rw <command> [options]
+```
+
+Data (JSON metadata, downloaded or exported bytes, ids) goes to stdout;
+diagnostics, including which credential was used, go to stderr. JSON is
+pretty-printed.
+
+| Command | Arguments and flags | Output |
+|---|---|---|
+| `list` | `[-q`/`--query EXPR] [--all] [--page-size N] [--order-by S]` | JSON array of files. Without `--all`, one page only (the API's default page size unless `--page-size` is given). `--all` follows every page at page size 1000 and ignores `--page-size` and `--order-by`. `EXPR` uses the Drive search grammar. |
+| `meta` | `<file-id>` | File metadata as JSON. |
+| `download` | `<file-id> [-o`/`--output PATH]` | Raw bytes to stdout; with `-o`, writes `PATH` and prints the path. |
+| `export` | `<file-id> --mime MIME [-o`/`--output PATH]` | Exports a Google-native file to `MIME` (required); output as for `download`. |
+| `upload` | `<local-path> [--name N] [--parent ID] [--mime M]` | Creates a file and prints its JSON. `--name` defaults to the file's basename, `--mime` to `application/octet-stream`. Always uses the resumable protocol, whatever the size. |
+| `update` | `<file-id> <local-path> [--mime M]` | Replaces the file's content in one `uploadType=media` request (the file is read into memory) and prints its JSON. `--mime` defaults to `application/octet-stream`. |
+| `mkdir` | `<name> [--parent ID]` | Creates a folder and prints its JSON. |
+| `mv` | `<file-id> [--to NEW_PARENT] [--from OLD_PARENT]` | Re-parents a file and prints its JSON. At least one of `--to` and `--from` is required. |
+| `patch` | `<file-id> [--name N] [--description D] [--mime M] [--trashed true\|false]` | Patches metadata and prints the JSON. |
+| `rm` | `<file-id>` | Permanently deletes the file (not a move to trash) and prints the id. |
+
+### Credentials
+
+The binary reads credentials from the environment. The first complete set
+wins, in this order:
+
+| Variable | Meaning |
+|---|---|
+| `GDRIVE_SA_KEY` | Path to a service-account JSON key. Checked first. |
+| `GDRIVE_SUBJECT` | With `GDRIVE_SA_KEY` only: the Workspace user to impersonate through domain-wide delegation. |
+| `GDRIVE_CLIENT_ID` | OAuth client id. Used only when all three refresh-token variables are set. |
+| `GDRIVE_CLIENT_SECRET` | OAuth client secret. |
+| `GDRIVE_REFRESH_TOKEN` | OAuth refresh token. |
+| `GDRIVE_TOKEN` | A fixed access token, used when neither of the above is configured. It is not refreshed. |
+
+With none of these set, the command fails as a usage error.
+
+### Exit status
+
+`0` on success; `1` on a runtime or API error (including an unreadable key
+or local file); `2` on bad usage, missing credentials, or when run with no
+arguments (usage goes to stderr).
 
 ## Protocol limits encoded in this crate
 

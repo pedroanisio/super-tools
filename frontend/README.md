@@ -52,10 +52,16 @@ From the **repo root** (so the `frontend` package imports resolve):
 pip install -r frontend/requirements.txt
 python -m frontend.app
 # or:
-flask --app frontend.app run --debug
+flask --app frontend.app run
 ```
 
 Then open http://127.0.0.1:5000.
+
+Debug mode is off by default. It enables the Werkzeug interactive debugger,
+which runs arbitrary code for anyone who can reach the port, so turn it on only
+for a loopback-bound development server: `VAULTS_DEBUG=1 python -m frontend.app`
+(or `flask --app frontend.app run --debug` with the flask CLI, which does not
+read `VAULTS_DEBUG`).
 
 ## Configuration (env vars)
 
@@ -66,6 +72,7 @@ Then open http://127.0.0.1:5000.
 | `VAULTS_TOOL_TIMEOUT` | `300`           | Per-run tool timeout (seconds)   |
 | `SECRET_KEY`       | `dev-change-me`    | Flask session secret             |
 | `PORT`             | `5000`             | Port (when run via `__main__`)   |
+| `VAULTS_DEBUG`     | off                | Debug mode (when run via `__main__`): `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`, case-insensitive; empty means off; any other value exits with an error |
 
 ## Notes
 

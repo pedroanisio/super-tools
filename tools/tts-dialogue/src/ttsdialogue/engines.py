@@ -446,9 +446,12 @@ class ChatterboxEngine(Engine):
             raise DependencyError(
                 "Chatterbox isolated venv not found at "
                 f"{self._py}\n"
-                "Create it with:\n"
-                "  uv venv .venv-chatterbox --python 3.12\n"
-                "  uv pip install --python .venv-chatterbox/bin/python chatterbox-tts\n"
+                "Create it (Python 3.11) with the pinned v3 stack in "
+                "chatterbox-v3-requirements.txt, next to the tool's pyproject.toml:\n"
+                "  uv venv .venv-chatterbox --python 3.11\n"
+                "  uv pip install --python .venv-chatterbox/bin/python "
+                "--extra-index-url https://download.pytorch.org/whl/cpu "
+                "--index-strategy unsafe-best-match -r chatterbox-v3-requirements.txt\n"
                 f"or point at an existing one via --chatterbox-python / "
                 f"${CHATTERBOX_PYTHON_ENV}."
             )

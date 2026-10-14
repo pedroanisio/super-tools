@@ -1,6 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://example.invalid/pdf-extract/extract-report.schema.json",
+  "schemaVersion": "1.0.0",
   "title": "pdf-extract metadata report (default output)",
   "description": "The default `pdf-extract <file.pdf>` JSON output: a DataCite 4.5 resource plus a per-field provenance trail. `--xml` emits the same resource as kernel-4.5 XML instead; `--ingest` emits the larger docray-ingest bundle (which embeds this same resource as its `datacite` member).",
   "type": "object",

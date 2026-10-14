@@ -103,7 +103,7 @@ Run-stamped under `var/out/lexicon-bundle/<run-id>/`:
 | --- | --- |
 | `bundle.json` | the unified lexicon — the file to process as RDF later |
 | `lexicon.csv` | one row per type: `ulid, slug, token, canonical, count, doc_frequency, source_ids, surface_variants` |
-| `provenance.csv` | the full trace table: one row per (type × source) keyed by the elected `ulid`, with `envelope_ulid, source_ulid, surface, count, first_index, positions` |
+| `provenance.csv` | the full trace table: one row per (type × source), keyed by the elected `ulid`: `ulid, token, source_id, envelope_ulid, source_ulid, surface, count, first_index, positions` |
 | `summary.md` | counts, the source table, and the most frequent shared types |
 
 ### A `bundle.json` entry

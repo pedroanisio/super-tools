@@ -28,7 +28,30 @@ or commentary about how the source was processed.
 rdf-article-pdf graph.ttl                      # -> article.pdf beside the graph
 rdf-article-pdf graph.ttl -o out.pdf --save-json
 rdf-article-pdf graph.ttl --model claude-opus-4-8
-rdf-article-pdf                                # defaults to the referenced run
+```
+
+The graph argument is required. A missing graph, or a path that is not an existing
+file, is a usage error (exit 2, `graph not found: PATH`).
+
+## Model output
+
+The model's reply is untrusted. `article.py` parses it into typed dataclasses
+and rejects malformed JSON, unknown or missing fields, wrong types, blank or
+control-character text, fewer or more than 5–8 key facts or timeline entries,
+duplicate key-fact labels, timeline text too long for the drawn diagram, a line
+break in a timeline marker, and section bodies under 350 words (half the lower
+end of the 700–1000 words the brief asks for). A refusal or a reply cut off at
+the token limit is rejected too. On any of these the tool lists each problem on
+stderr, writes no PDF or JSON, and exits with status 3. There is one request
+per run and no retry.
+
+An article of 350 words or more that falls outside 700–1000 is kept: the brief
+says "roughly", so the range is a target rather than a limit. The tool prints
+`rdf-article-pdf: warning: the article has N words …` on stderr and still
+writes the PDF, unshortened.
+
+```sh
+cd tools/rdf-article-pdf && python3 test_article.py   # stdlib only, no network
 ```
 
 ## Install

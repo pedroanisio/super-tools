@@ -13,15 +13,26 @@ Everything in [`bin/`](bin/) is on your `PATH`. A "tool" is just an executable t
 - **Bigger tools** (multi-file, a package, a Cargo crate) live in `tools/<name>/`,
   with a thin launcher in `bin/<name>` that invokes them.
 
-```
+<!-- BEGIN GENERATED: tree (make docs; do not edit by hand) -->
+```text
 super-tools/
-  bin/            # everything here is on PATH — each entry is one tool
-  tools/          # source for multi-file tools; bin/<name> launches them
-  lib/            # optional shared helpers (e.g. common.sh)
-  var/            # ALL ephemeral output — git-ignored, never committed
-  _ingest_bin/    # landing zone: raw drops awaiting refactor into tools
-  setup.sh        # adds bin/ to your PATH (idempotent)
+  bin/                  # everything here is on PATH — each entry is one tool
+  tools/                # source for multi-file tools; bin/<name> launches them
+  lib/                  # shared shell helpers (common.sh: logging, var/ paths, run ids)
+  super_tools/          # Python API for discovering and running tools
+  tests/                # repo unittest suite (make test)
+  scripts/              # repo maintenance scripts (readme_sync.py: make docs)
+  docs/                 # design notes and shared JSON schemas
+  frontend/             # Flask web app for document vaults (see frontend/README.md)
+  var/                  # ALL ephemeral output — git-ignored, never committed
+  _ingest_bin/          # landing zone: raw drops awaiting refactor into tools
+  Makefile              # the gate: make check; make help lists every target
+  setup.sh              # adds bin/ to your PATH, creates .venv with the test deps (idempotent)
+  requirements-dev.txt  # test dependencies of the gate; setup.sh installs them
+  README.md             # this file
+  CLAUDE.md             # binding rules for agents and contributors
 ```
+<!-- END GENERATED: tree -->
 
 There is intentionally **no central dispatcher** — tools don't know about each other.
 
@@ -127,17 +138,27 @@ dependency-free.)
 
 ## Setup
 
-Add `bin/` to your `PATH` once:
+Run once from the root of your clone:
 
 ```sh
-./setup.sh            # appends a guarded block to your shell rc (~/.zshrc)
+./setup.sh            # see below; safe to re-run
 exec $SHELL           # reload, or open a new terminal
 ```
 
-Or do it manually:
+`setup.sh` does two things, each skipped when already done:
+
+- appends a guarded `export PATH=".../bin:$PATH"` line for this clone's `bin/` to
+  `~/.bashrc` when your `$SHELL` is bash, and to `~/.zshrc` for any other shell;
+- creates the repo-root `.venv` the `make` targets run in (`uv venv`, or
+  `python3 -m venv` without uv) and installs
+  [`requirements-dev.txt`](requirements-dev.txt), the test dependencies of
+  `make test`, into it.
+
+Or do it by hand, with your clone's path:
 
 ```sh
-export PATH="$HOME/codebases/super-tools/bin:$PATH"
+export PATH="/path/to/super-tools/bin:$PATH"
+uv venv .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
 ```
 
 ## Adding a tool
@@ -191,11 +212,13 @@ holds space-separated search tags (see "Finding tools" below).
 `st-man` is the repo-wide processor:
 
 ```sh
-st-man                  # whatis-style list of every tool + its summary
-st-man --search webpage # find tools by keyword/tag (apropos over names + KEYWORDS)
-st-man mytool           # render one tool's full manpage (bold headers on a TTY)
-st-man --check          # exit non-zero if any tool lacks a manpage (CI gate)
-st-man --index TOOLS.md # regenerate a Markdown index of all tools
+st-man                   # whatis-style list of every tool + its summary
+st-man --list            # the same list
+st-man --search webpage  # find tools by keyword/tag (apropos over names + KEYWORDS)
+st-man --apropos webpage # the same search
+st-man mytool            # render one tool's full manpage (bold headers on a TTY)
+st-man --check           # exit non-zero if a tool lacks a manpage or --help (make conform runs it)
+st-man --index TOOLS.md  # write a Markdown index of all tools
 ```
 
 It looks for the block in `bin/<tool>` first, then the tool's source under
@@ -214,6 +237,59 @@ st-man --search web capture     # AND-ed: tools matching BOTH terms
 
 Matching is case-insensitive over each tool's name, its one-line summary, and its
 `KEYWORDS`. The generated index (`st-man --index`) carries a keywords column too.
+
+## Tool index
+
+Every tool tracked in `bin/`, with the one-line summary from its manpage
+(`st-man TOOL` renders the full page):
+
+<!-- BEGIN GENERATED: tools (make docs; do not edit by hand) -->
+| tool | summary |
+| --- | --- |
+| `android-nav` | install an Android app and capture all of its navigation |
+| `annotate-html` | render a pos-annotate document as a standalone HTML dashboard |
+| `bundled-pos-annotate` | annotate many doc-envelopes into one merged annotation |
+| `claim-chain` | reconstruct a pos-annotate annotated.json as logic-bound claim chains |
+| `deep-dive` | generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS |
+| `doc-envelope` | ULID-stamp a document and address its paragraphs |
+| `docray-html` | schema-aware renderer for pdf-extract output bundles |
+| `elevenlabs` | the ElevenLabs API: speech, sound effects, music, transcription and voices, with provenance |
+| `extract-url` | extract a URL's readable article text as provenance-stamped plain text |
+| `gdrive-rw` | read and write Google Drive files (Drive API v3) from the CLI |
+| `gh-clone` | clone many GitHub repositories in parallel from a list file |
+| `govern` | run lanes of agent work (videos, software, ops, any process) through checked stages, with few tokens |
+| `karaoke-subs` | word-level karaoke ASS subtitles from audio (faster-whisper) |
+| `lexicon-bundle` | merge many doc-envelope lexicons into one provenance-rich bundle |
+| `lexicon-html` | render a doc-envelope lexicon as a standalone HTML dashboard |
+| `make-video` | render audio + subtitles into a subtitled, audio-reactive video |
+| `media-dl` | download audio/video from YouTube and 1800+ sites (yt-dlp) |
+| `nlp-extract` | extract all POS tags and named entities (NER) from a URL or text |
+| `notebook-dl` | back up Google NotebookLM notebooks (sources, notes, artifacts) to disk |
+| `page-archive` | save a URL's rendered DOM and every asset it loaded, offline |
+| `pdf-extract` | extract DataCite 4.5 metadata & doc-ray content bundles from a PDF |
+| `pdf-ocr` | OCR scanned PDF pages into text + boxes (tesseract or oar-ocr) |
+| `pdf-to-text` | extract a PDF's text to plain text or JSON |
+| `pos-annotate` | add a POS / NER / noun-phrase layer to a doc-envelope document |
+| `pos-to-rdf` | build an RDF graph of a text's content from its POS annotation |
+| `psd-spec-fetch` | extract Adobe's PSD/PSB spec to provenance-stamped Markdown |
+| `rdf-article-pdf` | compose a publication-grade article from a pos-to-rdf graph and render it to PDF |
+| `rdf-prose-pdf` | cherry-pick pos-to-rdf statements into extended prose rendered as PDF |
+| `rdf-to-prose` | render an RDF graph as prose in a self-contained RDFa+JSON-LD HTML document (inverse of txt-to-rdf / pos-to-rdf) |
+| `repo` | repository-maintenance CLI: .repo/ metadata, health, skills, docs, plugins |
+| `snapshot` | capture a complete, high-resolution, full-page image of a URL |
+| `spec-vendor` | vendor a catalog of specifications with SHA-256 provenance |
+| `st-clean` | wipe ephemeral files under var/ |
+| `st-man` | show, search, and process the embedded manpages of super-tools |
+| `st-new` | scaffold a new super-tool |
+| `to-mp3` | convert audio/video files to MP3 (ffmpeg) |
+| `transcribe` | transcribe audio/video to text/SRT/VTT/JSON (faster-whisper, local) |
+| `tts-dialogue` | render a written dialogue into a produced, multi-voice audio program |
+| `txt-to-rdf` | map text (or a URL / file) into a validated RDF knowledge graph |
+| `upscale-video` | upscale a video to a higher resolution (720p → 4K/8K) |
+| `video-analyze` | analyse a video's construction and execution: shots, sound, text, scores |
+| `web-search` | search the web, images, news, or videos via the Brave Search API |
+| `yt-channel-stats` | public stats for any YouTube channel: views, cadence, outliers |
+<!-- END GENERATED: tools -->
 
 ## Python API for third-party code
 
@@ -280,7 +356,8 @@ API guarantees:
 
 ## Checks
 
-One command gates the whole repo — run it before a commit and in CI:
+One command gates the whole repo — run it before every commit (the repo has no CI
+configuration, so nothing runs it for you):
 
 ```sh
 make check        # conform + lint + test (bare `make` does the same)
@@ -290,16 +367,38 @@ It runs three phases and fails on the first problem:
 
 - **conform** — every tool is strict to the concepts above: `st-man --check` (MANPAGE
   block + side-effect-free `--help`), the executable bit + shebang on each `bin/`
-  entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`, and
-  `var/` purity (nothing committed under `var/`).
+  entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`,
+  `var/` purity (nothing committed under `var/`), and this README's generated
+  blocks being current (`make docs` regenerates them).
 - **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass,
   `sh -n` over every launcher, `cargo clippy` for each Rust crate, and `tsc` for each
   `tools/*/tsconfig.json` project (Node runs TypeScript by stripping its types without
   checking them; this step is the check). The step needs each project's pinned
   `tsc`: `make ts-deps` installs them (`npm ci --ignore-scripts --prefix tools/<name>`).
-- **test** — the repo `tests/` unittest suite plus each tool's self-test script.
+- **test** — the repo `tests/` unittest suite (its imports come from
+  `requirements-dev.txt`), each tool's Python self-test script
+  (`tools/*/test_*.py`), the Node suites (`node --test` over
+  `tools/*/test/*.test.ts`), and `cargo test` for each Rust crate.
 
 Single phases: `make conform` / `make lint` / `make test`. Heavier per-tool `pytest`
 suites run via `make test-tools` (`make deps-test` installs pytest first); `make
 check-all` is the gate plus those. `make help` lists everything. The `_ingest_bin/`
 landing zone is exempt by design.
+
+Every target, from the `## target:` comment above it in the Makefile:
+
+<!-- BEGIN GENERATED: make-targets (make docs; do not edit by hand) -->
+| target | what it does |
+| --- | --- |
+| `make check` | the gate (default goal): conform + lint + test |
+| `make check-all` | the gate + the heavier per-tool pytest suites (test-tools) |
+| `make venv` | guard the other targets run first: fail unless .venv exists (./setup.sh creates it) |
+| `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity) and README.md is current |
+| `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
+| `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
+| `make test-tools` | heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |
+| `make deps-test` | install pytest into .venv (for test-tools) |
+| `make ts-deps` | npm ci --ignore-scripts each tools/*/tsconfig.json project (installs the tsc that lint runs) |
+| `make docs` | regenerate README.md's generated blocks (tree, tool index, make targets) |
+| `make help` | list these targets (read from the `## target:` comment above each one) |
+<!-- END GENERATED: make-targets -->

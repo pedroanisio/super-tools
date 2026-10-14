@@ -20,24 +20,30 @@ Pair this output with `make-video --ass <file>` to render the video.
 #     result to `make-video --ass <file>`. Default device is auto (CUDA if
 #     available, else CPU) at int8.
 # OPTIONS
-#     -o, --output OUT.ass     output (default <audio>.karaoke.ass)
+#     -o, --output OUT.ass     output (default: AUDIO with its extension replaced
+#                              by .karaoke.ass)
 #     -m, --model NAME         tiny|base|small|medium|large-v3 (default small)
 #     -l, --language CODE      language code (default: auto)
 #     -d, --device DEV         auto|cpu|cuda (default auto)
 #     -c, --compute-type T     int8|float16|... (default int8)
 #     --font / --font-size     subtitle font family and size
+#                              (default DejaVu Sans, 46)
 #     --width / --height       PlayRes for the ASS (default 1280x720)
 #     --base-color BGR         unsung word color, ASS &HBBGGRR (default white)
 #     --highlight-color BGR    sung-fill color (default orange)
 #     --max-chars N            reflow words into cues this wide (default 42)
-#     --cache PATH             word-timing JSON cache (default <audio>.words.json)
+#     --cache PATH             word-timing JSON cache (default: AUDIO with its
+#                              extension replaced by .words.json); when it
+#                              exists it is used regardless of -m/-l/-d/-c
 #     --no-cache               ignore the cache and re-transcribe
 #     -h, --help               show this manpage
 # EXIT STATUS
-#     0  wrote ass      1  audio not found / missing dependency
+#     0  wrote ass      1  audio not found / missing dependency      2  bad usage
+#     Progress and the written path go to stderr; nothing is printed on stdout.
 # ENVIRONMENT
 #     The launcher adds the venv's bundled NVIDIA libs to LD_LIBRARY_PATH so CUDA
-#     works when present; otherwise runs on CPU.
+#     works when present; otherwise runs on CPU. It runs the tool-local .venv
+#     python when present, else python3.
 # KEYWORDS
 #     karaoke subtitles ass word-level timestamps whisper faster-whisper
 #     highlight lyrics sing-along transcribe audio captions kf

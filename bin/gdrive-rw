@@ -17,14 +17,16 @@
 #     A small, auditable CLI over the gdrive-rw Rust client for Google Drive
 #     (Drive API v3). Reads: list/search, metadata, download, export a
 #     Google-native doc to a concrete MIME type. Writes: create folders,
-#     upload (multipart <=5MB, resumable above), replace content, patch
-#     metadata, move between folders, delete. TLS via rustls; #![forbid(unsafe)].
+#     upload (always the resumable protocol), replace content (one media
+#     request), patch metadata, move between folders, delete. TLS via
+#     rustls; #![forbid(unsafe)].
 #
 #     Data — JSON metadata, downloaded/exported bytes, or created/deleted ids —
 #     goes to stdout; diagnostics to stderr. So `gdrive-rw meta ID | jq` and
 #     `gdrive-rw download ID > file` both work.
 # COMMANDS
-#     list       list/search files; -q is a Drive query, --all paginates fully
+#     list       list/search files; -q is a Drive query; one page unless
+#                --all, which paginates fully and ignores --page-size/--order-by
 #     meta       print a file's metadata as JSON
 #     download   fetch binary content (to -o PATH, else raw bytes to stdout)
 #     export     export a Google Doc/Sheet/Slides to --mime (e.g. application/pdf)
@@ -44,7 +46,8 @@
 #       GDRIVE_TOKEN      a fixed access token (no refresh)
 #     A service account sees only its own Drive plus what is shared with its
 #     client_email — share a folder with it, or use GDRIVE_SUBJECT delegation.
-#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
+#     ST_ROOT, ST_VAR, ST_RUN_ID — exported by the launcher; the binary
+#     does not read them.
 # EXAMPLES
 #     GDRIVE_SA_KEY=sa.json gdrive-rw list -q "trashed = false" --page-size 20
 #     gdrive-rw meta 1AbC... | jq .name

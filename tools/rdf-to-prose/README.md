@@ -13,7 +13,7 @@ a human just reads.
 ```sh
 rdf-to-prose graph.ttl -o prose.html
 rdf-to-prose graph.ttl --by-subject --no-embed > prose.html
-pos-to-rdf annotated.json | rdf-to-prose /dev/stdin -f turtle -o prose.html
+pos-to-rdf annotated.json --stdout | rdf-to-prose /dev/stdin -f turtle -o prose.html
 ```
 
 Run `rdf-to-prose --help` for the full manpage (rendered by `st-man`).

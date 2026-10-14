@@ -32,17 +32,34 @@ ffmpeg: `sudo apt install ffmpeg` (Debian/Ubuntu) or `brew install ffmpeg` (macO
 
 ### Chatterbox (isolated venv)
 
-Chatterbox Multilingual pins its own torch build, which usually conflicts
-with the main environment. Install it in a **separate venv** and point
-ttsdialogue at that interpreter:
+The engine runs Chatterbox v3: Resemble's Brazilian-Portuguese finetune
+(`pt-br`) and the 23-language base model (`base-v3`). Both need the v3
+inference code from Resemble's demo Space, which the worker downloads at a
+pinned revision into its cache and imports from there. The `chatterbox-tts`
+wheel on PyPI is a different codebase and cannot load these checkpoints, so do
+not install it. The Space's exact stack is pinned in
+`chatterbox-v3-requirements.txt` (Python 3.11). Install it in a **separate
+venv** and point ttsdialogue at that interpreter:
 
 ```bash
-uv venv .venv-chatterbox --python 3.12
-uv pip install --python .venv-chatterbox/bin/python chatterbox-tts
+uv python install 3.11
+uv venv .venv-chatterbox --python 3.11
+uv pip install --python .venv-chatterbox/bin/python \
+    --extra-index-url https://download.pytorch.org/whl/cpu \
+    --index-strategy unsafe-best-match -r chatterbox-v3-requirements.txt
+# optional: fetch the weights and the v3 code and check the watermarker
+.venv-chatterbox/bin/python src/ttsdialogue/chatterbox_worker.py cpu --model pt-br --load-only
 
-tts-dialogue episode.txt -e chatterbox -v "host=refs/host.wav" \
+tts-dialogue episode.txt -e chatterbox -l pt -v "host=refs/host.wav" \
     --chatterbox-python .venv-chatterbox/bin/python   # or $TTSDIALOGUE_CHATTERBOX_PYTHON
 ```
+
+On a CUDA host, use the PyTorch `cu128` index instead of the CPU one. The
+worker caches downloads under `~/.cache/ttsdialogue/chatterbox` and passes
+`HF_TOKEN` to Hugging Face when it is set. `--chatterbox-model auto` (the
+default) picks `pt-br` for `--language pt` and `base-v3` otherwise. The Perth
+watermark stays on, and a missing watermarker is an error unless
+`--chatterbox-allow-dummy-watermark` is given.
 
 The engine drives a persistent worker subprocess over stdin/stdout, so the
 model loads once per run regardless of turn count.
@@ -167,12 +184,15 @@ tts-dialogue SCRIPT [-o OUT] [-e xtts|f5|chatterbox] [-v TAG=VOICE]...
     [--gap S] [--same-gap S] [--micro-gap S] [--sound-gap S]
     [--captions FILE.srt|.vtt] [--seed N] [--retries N] [--cache-dir DIR]
     [--pronounce FILE.json] [--strict] [--dry-run] [-q | --debug]
+    [--chatterbox-python PY] [--chatterbox-model auto|pt-br|base-v3]
+    [--chatterbox-allow-dummy-watermark]
 
-tts-dialogue --dsl-help | --list-styles | --list-speakers
+tts-dialogue --dsl-help | --list-styles | --list-speakers | --version
 tts-dialogue --preview-styles VOICE.wav OUTDIR    # audition styles, no model load
 ```
 
-Exit codes: `0` success, `1` runtime failure, `2` usage/configuration error.
+`tts-dialogue --help` lists every flag. Exit codes: `0` success, `1` runtime
+failure, `2` usage/configuration error, `130` interrupted.
 
 ## Development
 

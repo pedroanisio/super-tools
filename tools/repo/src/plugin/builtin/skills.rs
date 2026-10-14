@@ -131,6 +131,9 @@ const BUILTIN_SCHEMAS: &[DefaultAsset] = &[
     },
 ];
 
+/// Starter `.repo/skills.toml` written by `repo skills init`.
+const SKILLS_TOML_TEMPLATE: &str = include_str!("../../../defaults/skills.toml");
+
 struct BinaryAsset {
     filename: &'static str,
     bytes: &'static [u8],
@@ -1110,6 +1113,21 @@ impl SkillsConfig {
     }
 }
 
+#[cfg(test)]
+pub(super) fn builtin_skill_count() -> usize {
+    ALL_SKILL_BUNDLES.len()
+}
+
+#[cfg(test)]
+pub(super) fn builtin_reference_count() -> usize {
+    BUILTIN_REFERENCES.len()
+}
+
+#[cfg(test)]
+pub(super) fn builtin_schema_count() -> usize {
+    BUILTIN_SCHEMAS.len()
+}
+
 // ── Public entry point ──────────────────────────────────────────────
 
 #[must_use]
@@ -1139,7 +1157,12 @@ pub fn run(repo_root: &Path, args: &[&str]) -> i32 {
 }
 
 fn print_help() {
-    println!(
+    println!("{}", help_text());
+}
+
+pub(super) fn help_text() -> String {
+    let skill_count = ALL_SKILL_BUNDLES.len();
+    format!(
         "\
 repo skills — Manage required agent skills
 
@@ -1168,13 +1191,12 @@ in the project's .agents/skills/ directory.
 Run `repo skills fix` to automatically remove entries that cannot be installed
 (missing source field or skill not found at the declared source).
 
-`repo skills deploy` writes all 19 built-in skills directly into ~/.agents/skills/
+`repo skills deploy` writes all {skill_count} built-in skills directly into ~/.agents/skills/
 and creates agent-specific symlinks (e.g. ~/.claude/skills/) for every detected
 agent. No external registry required — the skill content is embedded in the binary.
 
-  --global, -g   Install to ~/.agents/skills/ (default and only scope)
   --force,  -f   Overwrite already-installed skills and existing symlinks"
-    );
+    )
 }
 
 // ── init ────────────────────────────────────────────────────────────
@@ -1186,8 +1208,7 @@ fn write_skills_template(repo_dir: &Path) -> Result<(), RepoError> {
         return Ok(());
     }
 
-    let template = include_str!("../../../defaults/skills.toml");
-    std::fs::write(&toml_path, template).map_err(|e| RepoError::io("write", &toml_path, e))?;
+    std::fs::write(&toml_path, SKILLS_TOML_TEMPLATE).map_err(|e| RepoError::io("write", &toml_path, e))?;
     crate::sout!("  {} wrote .repo/skills.toml", green("ok"));
     Ok(())
 }
@@ -3829,7 +3850,7 @@ mod tests {
             let needle = format!("{expected} skills:");
             assert!(
                 doc.contains(&needle),
-                "crates/repo-cli/README.md does not contain \"{needle}\". \
+                "tools/repo/README.md does not contain \"{needle}\". \
                  Update the skill count to {expected}."
             );
         }
@@ -3839,7 +3860,7 @@ mod tests {
             let doc = include_str!("../../../README.md");
             assert!(
                 doc.contains("repo health fix"),
-                "crates/repo-cli/README.md does not document `repo health fix`. \
+                "tools/repo/README.md does not document `repo health fix`. \
                  Add it to the health command section."
             );
         }
@@ -3849,7 +3870,7 @@ mod tests {
             let doc = include_str!("../../../README.md");
             assert!(
                 doc.contains("repo skills deploy"),
-                "crates/repo-cli/README.md does not document `repo skills deploy`. \
+                "tools/repo/README.md does not document `repo skills deploy`. \
                  Add it to the skills command section."
             );
         }
@@ -3859,7 +3880,7 @@ mod tests {
             let doc = include_str!("../../../README.md");
             assert!(
                 doc.contains("repo plugins info"),
-                "crates/repo-cli/README.md does not document `repo plugins info`. \
+                "tools/repo/README.md does not document `repo plugins info`. \
                  Add it to the plugins command section."
             );
         }
@@ -3901,10 +3922,12 @@ mod tests {
         fn changelog_contains_cargo_version() {
             let changelog = include_str!("../../../CHANGELOG.md");
             let version = env!("CARGO_PKG_VERSION");
+            // A heading, not a substring: `0.4.0` is a substring of `0.4.0-rc-5`.
+            let heading = format!("## [{version}] - ");
             assert!(
-                changelog.contains(version),
-                "CHANGELOG.md does not contain version {version} from Cargo.toml. \
-                 Add a changelog entry for the current version."
+                changelog.lines().any(|l| l.starts_with(&heading)),
+                "CHANGELOG.md has no `{heading}<date>` heading for version {version} \
+                 from Cargo.toml. Add a changelog entry for the current version."
             );
         }
 
@@ -3934,13 +3957,50 @@ mod tests {
 
         #[test]
         fn agents_md_plugin_count_matches_discover_plugins() {
+            let expected = crate::plugin::builtin_plugins().len();
             let agents_md = include_str!("../../../AGENTS.md");
+            let needle = format!("{expected} built-in plugins");
             assert!(
-                agents_md.contains("5 built-in plugins"),
-                "AGENTS.md plugin count does not match discover_plugins() \
-                 (5 built-in: docs, health, skills, prompt, ulid). \
-                 Update the count."
+                agents_md.contains(&needle),
+                "AGENTS.md does not contain \"{needle}\". Update the plugin \
+                 count to match the {expected} plugins builtin_plugins() registers."
             );
+        }
+
+        /// Every flag the `repo skills` help text names must be one clap
+        /// accepts on `repo skills` or one of its subcommands.
+        #[test]
+        fn skills_help_names_only_real_flags() {
+            use clap::CommandFactory;
+
+            let root = crate::cli::Cli::command();
+            let skills = root
+                .find_subcommand("skills")
+                .expect("clap defines `repo skills`");
+            let mut accepted: Vec<String> = vec!["--help".into(), "-h".into()];
+            for arg in root.get_arguments().filter(|a| a.is_global_set()) {
+                accepted.extend(arg.get_long().map(|l| format!("--{l}")));
+            }
+            for cmd in std::iter::once(skills).chain(skills.get_subcommands()) {
+                for arg in cmd.get_arguments() {
+                    accepted.extend(arg.get_long().map(|l| format!("--{l}")));
+                    accepted.extend(arg.get_short().map(|c| format!("-{c}")));
+                }
+            }
+
+            let help = help_text();
+            let named: Vec<&str> = help
+                .split(|c: char| c.is_whitespace() || c == ',' || c == '`')
+                .filter(|t| t.len() > 1 && t.starts_with('-') && t[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '-'))
+                .collect();
+            assert!(named.contains(&"--force"), "help text lists no flags: {named:?}");
+            for flag in named {
+                assert!(
+                    accepted.iter().any(|a| a == flag),
+                    "`repo skills --help` names `{flag}`, which clap does not define \
+                     for `repo skills` or its subcommands"
+                );
+            }
         }
 
         #[test]
@@ -3970,7 +4030,7 @@ mod tests {
             let needle = format!("({expected}:");
             assert!(
                 doc.contains(&needle),
-                "crates/repo-cli/README.md references table does not show \
+                "tools/repo/README.md references table does not show \
                  {expected} references. Update the `.repo/references/` row."
             );
         }
@@ -3982,7 +4042,7 @@ mod tests {
             let needle = format!("({expected}:");
             assert!(
                 doc.contains(&needle),
-                "crates/repo-cli/README.md schemas table does not show \
+                "tools/repo/README.md schemas table does not show \
                  {expected} schemas. Update the `.repo/schemas/` row."
             );
         }
@@ -4371,3 +4431,188 @@ mod tests {
             fs::remove_dir_all(dir).ok();
         }
     }}
+
+/// Whether `repo skills init` writes `name` into `.repo/references/`.
+///
+/// Lets other modules' asset tests resolve `.repo/references/...` mentions
+/// against the table that actually ships them.
+#[cfg(test)]
+pub(crate) fn ships_repo_reference(name: &str) -> bool {
+    BUILTIN_REFERENCES.iter().any(|asset| asset.filename == name)
+}
+
+/// Every embedded default asset, enumerated from the embedding tables above,
+/// is non-empty, complete, newline-terminated, and only points at
+/// `references/...` files that are shipped alongside it.
+#[cfg(test)]
+mod embedded_asset_integrity {
+    use super::*;
+    use crate::plugin::builtin::asset_lint::{
+        RefMention, assert_clean, check_asset, reference_mentions,
+    };
+    use std::io::Read as _;
+
+    /// References a packaged `.skill` archive points at but does not contain.
+    ///
+    /// These archives were packaged without the listed files, and no source
+    /// for them exists in this repository, so they cannot be restored here.
+    /// The list only shrinks: an entry that starts resolving fails the test
+    /// until it is removed, and any unresolved reference not listed fails it.
+    const KNOWN_UNSHIPPED_ZIP_REFERENCES: &[(&str, &str)] = &[
+        ("bsl.skill", "bsl_spec_v0.1.md"),
+        ("conceptual-codebase-analysis.skill", "architecture-map-svg.md"),
+        ("conceptual-codebase-analysis.skill", "ir-schema.md"),
+        ("conceptual-codebase-analysis.skill", "output-schema.ts"),
+        ("conceptual-codebase-analysis.skill", "validation.md"),
+        ("conceptual-codebase-analysis.skill", "worked-example.md"),
+        ("engineering-svg.skill", "conventions.md"),
+        ("formal-completeness-checker.skill", "completeness-methods.md"),
+        ("formal-completeness-checker.skill", "formalization-guide.md"),
+    ];
+
+    /// Every text file a plain bundle deploys, as `(label, content)`.
+    fn plain_bundle_texts(bundle: &SkillBundle) -> Vec<(String, &'static str)> {
+        let SkillSource::Plain(source) = &bundle.source else {
+            return Vec::new();
+        };
+        let mut texts = vec![(source.filename.to_owned(), source.content)];
+        for (dir, files) in [
+            ("references", bundle.references),
+            ("scripts", bundle.scripts),
+            ("examples", bundle.examples),
+        ] {
+            for file in files {
+                texts.push((
+                    format!("{}/{dir}/{}", source.filename, file.filename),
+                    file.content,
+                ));
+            }
+        }
+        texts
+    }
+
+    /// Whether `mention`, found in `content`, resolves in every plain bundle
+    /// that deploys `content`. A bare mention needs at least one such bundle.
+    fn resolves_in_plain_bundles(content: &str, mention: &RefMention) -> bool {
+        match mention {
+            RefMention::Repo(name) => ships_repo_reference(name),
+            RefMention::Bundle(name) => {
+                let shipping: Vec<&SkillBundle> = ALL_SKILL_BUNDLES
+                    .iter()
+                    .filter(|b| plain_bundle_texts(b).iter().any(|(_, c)| *c == content))
+                    .collect();
+                !shipping.is_empty()
+                    && shipping
+                        .iter()
+                        .all(|b| b.references.iter().any(|r| r.filename == name))
+            }
+        }
+    }
+
+    fn check_table(group: &str, assets: &[DefaultAsset], problems: &mut Vec<String>) {
+        for asset in assets {
+            let label = format!("{group}/{}", asset.filename);
+            problems.extend(check_asset(&label, asset.content, &|m| {
+                resolves_in_plain_bundles(asset.content, m)
+            }));
+        }
+    }
+
+    /// Every `.skill` archive embedded anywhere, deduplicated by filename.
+    fn embedded_zips() -> Vec<(&'static str, &'static [u8])> {
+        let mut zips: Vec<(&'static str, &'static [u8])> = BUILTIN_SKILL_ZIPS
+            .iter()
+            .map(|a| (a.filename, a.bytes))
+            .collect();
+        for bundle in ALL_SKILL_BUNDLES {
+            if let SkillSource::Zip { filename, bytes } = bundle.source {
+                if !zips.iter().any(|(f, _)| *f == filename) {
+                    zips.push((filename, bytes));
+                }
+            }
+        }
+        zips
+    }
+
+    #[test]
+    fn plain_tables_are_complete_and_resolve() {
+        let mut problems = Vec::new();
+        check_table("skills", BUILTIN_SKILLS, &mut problems);
+        check_table("references", BUILTIN_REFERENCES, &mut problems);
+        check_table("schemas", BUILTIN_SCHEMAS, &mut problems);
+        problems.extend(check_asset("skills.toml", SKILLS_TOML_TEMPLATE, &|_| false));
+        assert_clean(&problems);
+    }
+
+    #[test]
+    fn plain_bundles_are_complete_and_resolve() {
+        let mut problems = Vec::new();
+        for bundle in ALL_SKILL_BUNDLES {
+            for (label, content) in plain_bundle_texts(bundle) {
+                problems.extend(check_asset(&label, content, &|m| {
+                    resolves_in_plain_bundles(content, m)
+                }));
+            }
+        }
+        assert_clean(&problems);
+    }
+
+    #[test]
+    fn zip_skills_are_complete_and_resolve() {
+        let mut problems = Vec::new();
+        let mut unshipped: Vec<(&str, String)> = Vec::new();
+        for (filename, bytes) in embedded_zips() {
+            let mut archive = match zip::ZipArchive::new(std::io::Cursor::new(bytes)) {
+                Ok(archive) => archive,
+                Err(e) => {
+                    problems.push(format!("{filename}: not a ZIP archive: {e}"));
+                    continue;
+                }
+            };
+            let Some((_, prefix)) = find_skill_md_in_zip(&mut archive) else {
+                problems.push(format!("{filename}: no SKILL.md"));
+                continue;
+            };
+            let entries: Vec<String> = archive.file_names().map(str::to_owned).collect();
+            let ships = |name: &str| entries.contains(&format!("{prefix}references/{name}"));
+            let known = |name: &str| {
+                KNOWN_UNSHIPPED_ZIP_REFERENCES
+                    .iter()
+                    .any(|(z, r)| *z == filename && *r == name)
+            };
+            for entry in entries.iter().filter(|e| !e.ends_with('/')) {
+                let label = format!("{filename}/{entry}");
+                let mut body = String::new();
+                let read = archive
+                    .by_name(entry)
+                    .map_err(|e| e.to_string())
+                    .and_then(|mut f| f.read_to_string(&mut body).map_err(|e| e.to_string()));
+                if let Err(e) = read {
+                    problems.push(format!("{label}: not readable as UTF-8 text: {e}"));
+                    continue;
+                }
+                for mention in reference_mentions(&body) {
+                    if let RefMention::Bundle(name) = mention {
+                        if !ships(&name) {
+                            unshipped.push((filename, name));
+                        }
+                    }
+                }
+                problems.extend(check_asset(&label, &body, &|m| match m {
+                    RefMention::Repo(name) => ships_repo_reference(name),
+                    RefMention::Bundle(name) => ships(name) || known(name),
+                }));
+            }
+        }
+        for (zip_name, reference) in KNOWN_UNSHIPPED_ZIP_REFERENCES {
+            if !unshipped.iter().any(|(z, r)| z == zip_name && r == reference) {
+                problems.push(format!(
+                    "{zip_name}: `references/{reference}` is listed in \
+                     KNOWN_UNSHIPPED_ZIP_REFERENCES but no longer dangles; \
+                     remove it from the list"
+                ));
+            }
+        }
+        assert_clean(&problems);
+    }
+}

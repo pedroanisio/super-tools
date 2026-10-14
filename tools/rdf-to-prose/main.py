@@ -32,8 +32,7 @@ Usage
 """
 # MANPAGE >>>
 # NAME
-#     rdf-to-prose — render an RDF graph as readable prose in a self-contained
-#     RDFa+JSON-LD HTML document (the faithful inverse of txt-to-rdf / pos-to-rdf)
+#     rdf-to-prose — render an RDF graph as prose in a self-contained RDFa+JSON-LD HTML document (inverse of txt-to-rdf / pos-to-rdf)
 # SYNOPSIS
 #     rdf-to-prose INPUT [-o OUT.html] [-f FORMAT] [--no-embed]
 #                  [--narrative | --by-subject]
@@ -64,7 +63,7 @@ Usage
 # EXAMPLES
 #     rdf-to-prose graph.ttl -o prose.html
 #     rdf-to-prose graph.ttl --by-subject --no-embed > prose.html
-#     pos-to-rdf annotated.json | rdf-to-prose /dev/stdin -f turtle -o prose.html
+#     pos-to-rdf annotated.json --stdout | rdf-to-prose /dev/stdin -f turtle -o prose.html
 # EXIT STATUS
 #     0  ok      non-zero  parse/IO error
 # ENVIRONMENT

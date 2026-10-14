@@ -30,8 +30,9 @@
 #     0  ok        1  runtime error (render/OCR failed)        2  bad usage
 # ENVIRONMENT
 #     Requires `pdftoppm` (poppler-utils) for rendering, and `tesseract` for the
-#     tesseract engine. ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher;
-#     rendered PNGs are scratch under var/tmp/pdf-ocr/<run-id>/.
+#     tesseract engine. ST_ROOT, ST_VAR, ST_RUN_ID — exported by the launcher;
+#     the binary reads ST_VAR (default var) and ST_RUN_ID (default run), and
+#     writes rendered PNGs as scratch under $ST_VAR/tmp/pdf-ocr/<run-id>/.
 # EXAMPLES
 #     pdf-ocr scan.pdf                               # tesseract, all pages -> JSON
 #     pdf-ocr scan.pdf --pages 1-5 --dpi 300         # first 5 pages at 300 dpi

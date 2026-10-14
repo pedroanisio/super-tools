@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Persistent Chatterbox v3 synthesis worker.
 
-Runs under the ISOLATED .venv-chatterbox interpreter (Chatterbox pins torch 2.6,
-incompatible with the main venv). ``ChatterboxEngine`` in the main process drives
+Runs under the ISOLATED .venv-chatterbox interpreter (Python 3.11 with the exact pins
+of chatterbox-v3-requirements.txt, kept apart from the main venv's stack).
+``ChatterboxEngine`` in the main process drives
 it over a stdin/stdout line protocol, so the model is loaded once and reused for
 every turn.
 

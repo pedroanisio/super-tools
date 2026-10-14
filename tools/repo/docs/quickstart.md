@@ -31,14 +31,15 @@ If installed:
 repo --help
 ```
 
-If built locally only:
+If built locally only, run it from the super-tools checkout where you built it:
 
 ```bash
-/path/to/repo-source/target/debug/repo --help
+/path/to/super-tools/tools/repo/target/release/repo --help
 ```
 
 You should see the built-in command list:
 
+- `init`
 - `docs`
 - `health`
 - `skills`
@@ -48,6 +49,16 @@ You should see the built-in command list:
 - `completions`
 
 ## Try The Main Flows
+
+### Initialize the repository
+
+```bash
+repo init
+```
+
+Creates the `.repo/` metadata and writes `CLAUDE.md` and `DISCLAIMER.md` if they
+are missing. It runs `repo health init`, `repo skills init`, and
+`repo prompt init`, which you can also run one at a time.
 
 ### Show the repository overview
 
@@ -67,18 +78,6 @@ repo docs
 repo health
 ```
 
-### Initialize prompts
-
-```bash
-repo prompt init
-```
-
-### Initialize skills metadata
-
-```bash
-repo skills init
-```
-
 ### Deploy built-in skills to your AI agents
 
 ```bash
@@ -90,20 +89,25 @@ every detected agent (Claude Code, Codex, etc.).
 
 ## What Gets Created
 
-Some commands create or inspect metadata under your repository's `.repo/` directory:
+`repo init` creates this metadata under your repository's `.repo/` directory:
 
-- `.repo/config.toml`
 - `.repo/health.toml`
 - `.repo/skills.toml`
+- `.repo/skills/`
+- `.repo/references/`
+- `.repo/schemas/`
 - `.repo/prompts/`
-- `.repo/plugins/`
 - `.repo/storage/`
 
-The `docs` command also reads `_docs/` when present.
+Every command except `completions` and `help` creates `.repo/storage/`, where
+plans live. Two optional inputs are never created and are read only when you add
+them: `.repo/config.toml` (configuration, such as `[plugins]`) and
+`.repo/plugins/` (repository-local plugins). The `docs` command also reads
+`_docs/designs/`, `_docs/adrs/`, and `_docs/references/` when present.
 
 ## When Something Looks Wrong
 
 - Run `repo --help` to confirm the installed binary is available.
-- If you built locally, run `/path/to/repo-source/target/debug/repo --help` to confirm the binary is runnable.
+- If you built locally, run `/path/to/super-tools/tools/repo/target/release/repo --help` to confirm the binary is runnable.
 - Run subcommand help directly, for example `repo health --help`.
 - If `health --check-updates` is used, network access is required for registry checks.

@@ -31,17 +31,18 @@ Lengths: --length long (default; samples 40–65 min) | standard (21) |
 
 # MANPAGE >>>
 # NAME
-#     deep-dive — generate a two-host "Audio Overview"-style deep-dive script
-#     from source documents (NotebookLM-style podcast, ready for TTS)
+#     deep-dive — generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS
 # SYNOPSIS
 #     deep-dive SOURCE... [--minutes N] [--min-minutes N]
-#               [--length long|standard|brief] [--minutes N]
+#               [--length long|standard|brief]
 #               [--format deep_dive|brief|debate|critique]
 #               [--fidelity uncanny|sanitized] [--lang en|pt]
 #               [--room podagent|duo|solo] [--model ID] [--critique]
 #               [--plan-candidates N] [--focus TEXT] [--seed N]
-#               [--batch N | --manifest FILE] [--evidence [--evidence-strict]]
-#               [--dry-run] [--outdir DIR]
+#               [--batch N | --manifest FILE] [--ledger PATH]
+#               [--fact-sheet FILE] [--source-chunk-chars N]
+#               [--max-source-chars N [--allow-truncate]]
+#               [--evidence [--evidence-strict]] [--dry-run] [--outdir DIR]
 # DESCRIPTION
 #     Turns one or more source documents (PDF, text, or markdown) into a
 #     beat-planned, two-host podcast "deep dive" script in the style of
@@ -53,19 +54,25 @@ Lengths: --length long (default; samples 40–65 min) | standard (21) |
 #     A cross-run novelty ledger keeps a whole series free of shared surface
 #     fingerprints.
 #
-#     Output is a run-stamped bundle under var/out/deep-dive/<run-id>/:
-#     fact_sheet.md, plan.json, plan_scores.json, script.txt, performed.txt,
-#     tts_script.txt (+ voice_direction.json), lint.json, series_state.json.
-#     The bundle directory is printed on stdout; all diagnostics go to stderr.
+#     Output is a run-stamped bundle under <outdir>/<run-id>/ (outdir
+#     defaults to var/out/deep-dive; with several episodes, each goes to
+#     <outdir>/ep_NNN/<run-id>/): fact_sheet.md, plan_candidates.json,
+#     plan.json, plan_scores.json, script.txt, performed.txt, tts_script.txt
+#     (+ voice_direction.json), lint.json, run.json. The cross-run novelty
+#     ledger series_state.json lives in <outdir> itself, never in a bundle,
+#     next to the append-only runs.jsonl index. The bundle directory is
+#     printed on stdout; all diagnostics go to stderr.
 #     PDFs are read via `pdftotext` (poppler-utils). The run calls the Anthropic
 #     API and can make ~90+ calls for a 60-minute episode; use --dry-run to
 #     write the prompts only (no API calls, no key needed).
 # OPTIONS
 #     --minutes N         exact target length (else --length samples it)
-#     --min-minutes N     hard length floor; append beats until met
+#     --min-minutes N     hard length floor; append up to 8 beats until met
 #                         (0 = derive: deep_dive uses min(target, 40))
-#     --length L          long (40-65 min, default) | standard (21) | brief (6)
-#     --format F          deep_dive (default) | brief | debate | critique
+#     --length L          deep_dive only: long (40-65 min, default) |
+#                         standard (21) | brief (6)
+#     --format F          deep_dive (default) | brief (6 min) | debate (15)
+#                         | critique (30)
 #     --fidelity F        uncanny = grounded realism (default) | sanitized
 #     --lang L            en (default) | pt (Brazilian Portuguese)
 #     --room R            podagent = brief+weave, 3 calls/beat (default);
@@ -75,14 +82,22 @@ Lengths: --length long (default; samples 40–65 min) | standard (21) |
 #     --critique          add the pass-3b showrunner cleanup
 #     --plan-candidates N best-of-N adversarially judged plans (default 3)
 #     --focus TEXT        steer the thesis toward a topic
-#     --seed N            series base seed (reproducible runs)
+#     --seed N            series base seed (reproducible runs; 0 = random)
 #     --batch N           N unique episodes from the same sources
 #     --manifest FILE     one episode per line: "src1,src2[|focus]"
+#     --ledger PATH       novelty ledger (default <outdir>/series_state.json)
+#     --fact-sheet FILE   skip EXTRACT, use this fact sheet; sources optional
+#     --source-chunk-chars N  extraction chunk size per call (default 80000)
+#     --max-source-chars N    source budget, 0 = unlimited (default); over
+#                         budget aborts unless --allow-truncate
+#     --allow-truncate    truncate to the budget, stamping a provenance
+#                         warning into the fact sheet
 #     --evidence          pass 5: grounding lint (coverage, RTM, hallucination
 #                         gates) -> evidence.json, rtm.md
 #     --evidence-strict   exit nonzero if a hallucination gate fails
 #     --dry-run           write prompts only; no API calls
-#     --outdir DIR        override output dir (default var/out/deep-dive/<run-id>)
+#     --outdir DIR        base output dir (default var/out/deep-dive); the
+#                         bundle goes to DIR/<run-id>/
 #     -h, --help          show this manpage
 # EXAMPLES
 #     deep-dive spec.pdf --minutes 60 --critique
@@ -91,10 +106,14 @@ Lengths: --length long (default; samples 40–65 min) | standard (21) |
 #     deep-dive spec.pdf --dry-run            # inspect prompts, spend nothing
 # ENVIRONMENT
 #     ANTHROPIC_API_KEY — required unless --dry-run (env, or repo-root .env
-#     located via ST_ROOT). ST_VAR, ST_RUN_ID, ST_ROOT, ST_LOG_LEVEL are set by
-#     the launcher. DEEPDIVE_LOG_LEVEL / DEEPDIVE_LOG_JSON tune structured logs.
+#     located via ST_ROOT). ST_ROOT, ST_VAR, ST_RUN_ID are set by the
+#     launcher. DEEPDIVE_LOG_LEVEL (else ST_LOG_LEVEL, else INFO) and
+#     DEEPDIVE_LOG_JSON tune structured logs.
 # EXIT STATUS
-#     0  ok      1  missing key/sources, or --evidence-strict gate failed
+#     0  ok
+#     1  missing key/sources, unreadable PDF, source budget exceeded, no
+#        parseable plan, Anthropic API error, or --evidence-strict gate failed
+#     2  argument error
 # KEYWORDS
 #     podcast audio overview deep dive notebooklm tts script two-host dialogue
 #     narration episode series novelty llm anthropic claude extract plan spec
@@ -1601,9 +1620,13 @@ def main():
     ap.add_argument("--batch", type=int, default=1, help="N unique episodes")
     ap.add_argument("--manifest", default="",
                     help='file, one episode per line: "src1,src2[|focus]"')
-    ap.add_argument("--ledger", default="", help="series state path")
+    ap.add_argument("--ledger", default="",
+                    help="cross-run series state (novelty ledger) path "
+                         "(default: <outdir>/series_state.json)")
     ap.add_argument("--outdir", default="",
-                    help="output dir (default: var/out/deep-dive/<run-id>/)")
+                    help="base output dir: bundles go to DIR/<run-id>/ "
+                         "(DIR/ep_NNN/<run-id>/ with several episodes) "
+                         "(default: var/out/deep-dive)")
     ap.add_argument("--seed", type=int, default=0, help="series base seed")
     ap.add_argument("--plan-candidates", type=int, default=3,
                     help="best-of-N adversarially judged plans")

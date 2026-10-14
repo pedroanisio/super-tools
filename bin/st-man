@@ -4,7 +4,7 @@
 #     st-man — show, search, and process the embedded manpages of super-tools
 # SYNOPSIS
 #     st-man [TOOL]
-#     st-man --search TERM...
+#     st-man --search | --apropos TERM...
 #     st-man --list | --check | --index [FILE]
 # DESCRIPTION
 #     Every tool embeds a manpage as a comment block delimited by
@@ -20,6 +20,7 @@
 #     TOOL                render that tool's full manpage
 #     --search TERM...    list tools whose name, summary, or KEYWORDS match every
 #                         TERM (case-insensitive; multiple TERMs are AND-ed)
+#     --apropos TERM...   the same as --search
 #     --check             gate: every tool must have a manpage AND respond to
 #                         --help (manpage-bearing tools are run with --help to
 #                         verify); exits non-zero and lists any that fail
@@ -28,7 +29,7 @@
 #     st-man                    # whatis-style list of all tools
 #     st-man psd-spec-fetch     # full manpage for one tool
 #     st-man --search webpage   # find tools by keyword/tag
-#     st-man --check            # CI gate: every tool is documented
+#     st-man --check            # the gate `make conform` runs: every tool is documented
 #     st-man --index TOOLS.md   # regenerate the tool index
 # EXIT STATUS
 #     0  ok      1  unknown tool / no search match / --check found gaps
