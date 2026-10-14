@@ -154,8 +154,9 @@ test: venv
 	    [ -f "$$m" ] || continue
 	    td=$$(dirname "$$m")
 	    if out=$$( cargo test --manifest-path "$$m" --quiet 2>&1 ); then
-	      sum=$$(printf '%s\n' "$$out" | grep -oE '[0-9]+ passed' | paste -sd+ - | tr -d ' ' || true)
-	      echo "  PASS $$td $${sum:+($$sum passed)}"
+	      sum=$$(printf '%s\n' "$$out" | $(PY) scripts/cargo_test_summary.py) \
+	        || { echo "  FAIL $$td (passed, but its cargo summary is unreadable)"; exit 1; }
+	      echo "  PASS $$td$${sum:+ ($$sum)}"
 	    else
 	      echo "  FAIL $$td"; printf '%s\n' "$$out"; exit 1
 	    fi
