@@ -53,7 +53,7 @@
 # KEYWORDS
 #     pdf-extract docray datacite ingest bundle schema validate jsonschema
 #     html render book metadata provenance report markdown json contract
-#     draft-07 pages images layout-runs word-spans scan-score reconstruct
+#     draft-07 pages images layout-runs word-spans scan-score reconstruct viewer
 # SEE ALSO
 #     pdf-extract - st-man - README.md
 # MANPAGE <<<

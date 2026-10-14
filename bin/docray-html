@@ -1,45 +1,5 @@
 #!/usr/bin/env sh
-# MANPAGE >>>
-# NAME
-#     docray-html — schema-aware renderer for pdf-extract output bundles
-# SYNOPSIS
-#     docray-html <bundle.json|-> [-o OUT|-] [--format html|md|json]
-#                 [--validate] [--strict] [--no-validate] [--schemas DIR]
-# DESCRIPTION
-#     Turns any pdf-extract JSON output into a readable document, using the
-#     pdf-extract JSON Schemas as the source of truth. Auto-detects the output
-#     shape (extract-report, docray-ingest, bare datacite-resource), validates
-#     it against that schema and reports off-contract violations, then renders:
-#     an ingest bundle (with pages) becomes a full HTML book (cover, per-page
-#     reconstruction, auto-detected section TOC, image cards, provenance); a
-#     metadata-only report becomes a compact record card. --format md and json
-#     emit the same content as Markdown or a machine-readable summary.
-#
-#     Data goes to stdout when piped; interactively without -o, output is
-#     written under var/out/docray-html/<run-id>/ and its path logged to stderr.
-# OPTIONS
-#     -o, --output PATH  write here ('-' = stdout); default piped→stdout else var/out
-#     --format FMT       html (default) | md | json
-#     --validate         validate only; print report and exit (0 valid / 1 not)
-#     --strict           in render mode, exit non-zero if the bundle is invalid
-#     --no-validate      skip validation (still detects shape and renders)
-#     --schemas DIR      override the schema directory
-# EXIT STATUS
-#     0  ok    1  invalid bundle (--validate/--strict) or render error    2  bad usage
-# ENVIRONMENT
-#     ST_ROOT, ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
-# EXAMPLES
-#     pdf-extract paper.pdf --ingest | docray-html - -o book.html
-#     docray-html report.json --format md -o -
-#     docray-html bundle.json --validate
-# KEYWORDS
-#     pdf-extract docray datacite ingest bundle schema validate jsonschema html
-#     render book metadata provenance report markdown json contract draft-07
-#     pages images layout-runs word-spans scan-score reconstruct viewer
-# SEE ALSO
-#     pdf-extract - st-man - README.md
-# MANPAGE <<<
-#
+# Manpage: tools/docray-html/main.py (st-man docray-html).
 # Launcher: sets the shared env, then execs the Python tool.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
