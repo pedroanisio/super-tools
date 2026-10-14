@@ -144,6 +144,17 @@ class BacklinksTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("md_links:", err.getvalue())
 
+    def test_root_below_the_top_of_a_checkout_is_a_usage_error(self) -> None:
+        tree = GitTree(self)
+        tree.write("README.md", "# root\n")
+        tree.write("tools/a/README.md", "# a\n\nno link here\n")
+        for check in ("backlinks", "relative"):
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                code = ml.main(["--root", str(tree.root / "tools"), check])
+            self.assertEqual(code, 2, check)
+            self.assertIn("is not the top of a git checkout", err.getvalue())
+
 
 class RelativeLinksTest(unittest.TestCase):
     def tree(self) -> GitTree:

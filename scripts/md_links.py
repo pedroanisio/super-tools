@@ -101,16 +101,24 @@ def extract_links(text: str) -> list[Link]:
     return links
 
 
-def _git_ls_files(root: Path) -> list[str]:
+def _git(root: Path, *args: str) -> bytes:
     try:
-        proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "-z"],
-            check=True,
-            capture_output=True,
-        )
+        proc = subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
     except (OSError, subprocess.CalledProcessError) as exc:
         raise MdLinksError(f"cannot list tracked files under {root}: {exc}") from exc
-    return [p for p in proc.stdout.decode("utf-8").split("\0") if p]
+    return proc.stdout
+
+
+def _git_ls_files(root: Path) -> list[str]:
+    """Tracked files, relative to `root`, which must be the top of its checkout.
+
+    A `root` inside some other checkout would make the root README the wrong file
+    and judge every sub-README's back-link against it.
+    """
+    top = _git(root, "rev-parse", "--show-toplevel").decode("utf-8").strip()
+    if Path(top).resolve() != root.resolve():
+        raise MdLinksError(f"{root} is not the top of a git checkout (the checkout around it is {top})")
+    return [p for p in _git(root, "ls-files", "-z").decode("utf-8").split("\0") if p]
 
 
 def _is_checked(rel: str) -> bool:
