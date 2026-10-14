@@ -105,6 +105,51 @@ fn init_writes_skills_manifest_and_builtin_assets() {
     );
 }
 
+/// Every bare `examples/<file>` path mentioned in `body`, in order.
+fn bare_examples_mentions(body: &str) -> Vec<String> {
+    const DIR: &str = "examples/";
+    body.match_indices(DIR)
+        .filter(|(start, _)| {
+            !body[..*start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
+        })
+        .filter_map(|(start, _)| {
+            let tail = &body[start + DIR.len()..];
+            let len = tail
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+                .unwrap_or(tail.len());
+            let name = tail[..len].trim_end_matches('.');
+            (!name.is_empty()).then(|| format!("{DIR}{name}"))
+        })
+        .collect()
+}
+
+#[test]
+fn init_writes_the_examples_the_installed_behavioral_layer_skill_points_at() {
+    let repo = TempRepo::new("skills-init-examples");
+    let output = run_skills(repo.path(), &["init"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+
+    let skills_dir = repo.path().join(".repo").join("skills");
+    let skill = skills_dir.join("01KM1Z6WK23PJQJ5PM9E9B07BC-behavioral-layer.md");
+    let body = std::fs::read_to_string(&skill).unwrap();
+    let mentions = bare_examples_mentions(&body);
+    assert!(
+        mentions.contains(&"examples/trait-example.md".to_owned())
+            && mentions.contains(&"examples/trait-template.md".to_owned()),
+        "behavioral-layer no longer points at its example and template: {mentions:?}"
+    );
+    for mention in &mentions {
+        let path = skills_dir.join(mention);
+        let content = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("`{mention}` in the installed skill does not resolve to {}: {e}", path.display())
+        });
+        assert!(!content.trim().is_empty(), "{} is empty", path.display());
+    }
+}
+
 #[test]
 fn check_without_manifest_reports_missing_config() {
     let repo = TempRepo::new("skills-check-missing");

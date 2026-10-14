@@ -218,7 +218,7 @@ repo completions bash > repo.bash
     config.toml               # Repo configuration
     health.toml               # Tool versions, constraints, custom checks
     skills.toml               # Required agent skills
-    skills/                   # Built-in skill definitions (from repo skills init)
+    skills/                   # Built-in skill definitions and their examples/ (from repo skills init)
     references/               # Reference documents (from repo skills init)
     schemas/                  # Formal schemas (from repo skills init)
     prompts/                  # Prompt snippets (from repo prompt init)

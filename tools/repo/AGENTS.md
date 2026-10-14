@@ -67,7 +67,7 @@ DISCLAIMER.md           # Epistemic commitments (written if missing)
 .repo/
   health.toml           # Tool versions and custom checks
   skills.toml           # Declared agent skills
-  skills/               # Built-in skill definitions (48 skills)
+  skills/               # Built-in skill definitions (49 entries: 48 skills + examples/)
   references/           # Reference documents (8 files)
   schemas/              # Formal schemas (2 files)
   prompts/              # Reusable prompt snippets (7 prompts)
@@ -458,6 +458,8 @@ prevents ANSI escape codes from contaminating the output.
 ### Skills (48)
 Copied to `.repo/skills/` — agent capability definitions: 10 as single
 Markdown files, 38 extracted from `.skill` bundles into `.repo/skills/<name>/`.
+The examples a single-file skill points at (`examples/<file>`) are written to
+`.repo/skills/examples/`, beside it.
 
 ### References (8)
 Copied to `.repo/references/` — spec documents for schemas and patterns.

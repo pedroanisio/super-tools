@@ -1183,8 +1183,9 @@ OPTIONS:
     -h, --help  Print this help message
 
 Skills are declared in .repo/skills.toml and installed via `npx skills add`.
-The init command also copies built-in skills to .repo/skills/, references to
-.repo/references/, and schemas to .repo/schemas/. Existing files are never
+The init command also copies built-in skills to .repo/skills/ (their worked
+examples to .repo/skills/examples/), references to .repo/references/, and
+schemas to .repo/schemas/. Existing files are never
 overwritten. The check command verifies each declared skill has a SKILL.md
 in the project's .agents/skills/ directory.
 
@@ -1253,6 +1254,24 @@ fn write_builtin_asset_groups(repo_dir: &Path) -> Result<(), RepoError> {
     }
 
     Ok(())
+}
+
+/// Write every plain bundle's `examples` into `skills_dir/examples/`.
+///
+/// `init` installs a plain skill as the single file `skills_dir/<ulid>-<name>.md`,
+/// so a bare `examples/<file>` pointer inside it resolves to
+/// `skills_dir/examples/<file>` — the same relative path `deploy` satisfies
+/// with `~/.agents/skills/<name>/examples/<file>`. Existing files are kept.
+fn write_bundle_examples(skills_dir: &Path) {
+    let mut written = 0u32;
+    for bundle in ALL_SKILL_BUNDLES {
+        if matches!(bundle.source, SkillSource::Plain(_)) {
+            written += write_bundle_subdir(skills_dir, "examples", bundle.examples, false, false);
+        }
+    }
+    if written > 0 {
+        crate::sout!("  {} wrote {written} built-in skill examples", green("ok"));
+    }
 }
 
 fn extract_bundled_skill_zips(skills_dir: &Path) {
@@ -1366,6 +1385,7 @@ fn cmd_init(repo_root: &Path) -> i32 {
         eprintln!("  {} {e}", red("!!"));
         return 1;
     }
+    write_bundle_examples(&repo_dir.join("skills"));
     extract_bundled_skill_zips(&repo_dir.join("skills"));
 
     crate::sout!();
@@ -4532,6 +4552,47 @@ mod embedded_asset_integrity {
             }
         }
         zips
+    }
+
+    /// `skills init` writes every plain bundle's examples into the one
+    /// `.repo/skills/examples/` directory and never overwrites, so two bundles
+    /// shipping the same file name — or a packaged skill extracting into
+    /// `.repo/skills/examples/` — would silently hand one skill the other's file.
+    #[test]
+    fn init_examples_directory_has_one_owner_per_file() {
+        let mut problems = Vec::new();
+        let mut seen: Vec<(&str, &str)> = Vec::new();
+        for bundle in ALL_SKILL_BUNDLES {
+            let SkillSource::Plain(source) = &bundle.source else {
+                continue;
+            };
+            for file in bundle.examples {
+                if let Some((owner, _)) = seen.iter().find(|(_, f)| *f == file.filename) {
+                    problems.push(format!(
+                        "examples/{} is shipped by both {owner} and {}",
+                        file.filename, source.filename
+                    ));
+                }
+                seen.push((source.filename, file.filename));
+            }
+        }
+        for (filename, bytes) in embedded_zips() {
+            let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+                continue;
+            };
+            let Some((skill_md, _)) = find_skill_md_in_zip(&mut archive) else {
+                continue;
+            };
+            let mut body = String::new();
+            if archive
+                .by_name(&skill_md)
+                .is_ok_and(|mut f| f.read_to_string(&mut body).is_ok())
+                && parse_skill_name(&body) == Some("examples")
+            {
+                problems.push(format!("{filename} extracts into .repo/skills/examples/"));
+            }
+        }
+        assert_clean(&problems);
     }
 
     #[test]

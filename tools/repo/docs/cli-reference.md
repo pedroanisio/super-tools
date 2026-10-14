@@ -150,7 +150,7 @@ repo skills --json
 
 ### `repo skills init`
 
-Create `.repo/skills.toml` and copy the built-in assets into `.repo/skills/`, `.repo/references/`, and `.repo/schemas/`. Existing files are not overwritten.
+Create `.repo/skills.toml` and copy the built-in assets into `.repo/skills/`, `.repo/references/`, and `.repo/schemas/`. The worked examples a built-in skill points at land in `.repo/skills/examples/`, beside the skill file. Existing files are not overwritten.
 
 ### `repo skills export`
 
