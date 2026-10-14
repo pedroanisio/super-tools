@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
 
 ### Added
 - **Chatterbox v3 and Resemble's Brazilian-Portuguese finetune.** `--chatterbox-model auto|pt-br|base-v3`
@@ -35,7 +35,7 @@
   `>=11,<19` is reported as `broken` with the reason, fails `--check` whatever the scope, and is reinstalled by
   `deps.py --qa`.
 
-## 0.3.0 — 2026-07-14
+## [0.3.0] - 2026-07-14
 
 The version the package carries (`pyproject.toml`). Adopted into super-tools
 as `tools/tts-dialogue`, with fixes found by reading the code against the
@@ -60,7 +60,7 @@ speech-synthesis literature.
 - A truncated fx-derived cache entry is detected instead of surviving every
   later render.
 
-## 0.2.0 — 2026-07-14
+## [0.2.0] - 2026-07-14
 
 Non-verbal sounds are now *shaped* rather than emitted flat. Grounded in the
 laughter-synthesis literature (Mori 2019, Tits 2020, Xin 2023), which converges
@@ -94,7 +94,7 @@ studies consistently rated robotic — and it is exactly what 0.1.0 produced.
   gain are applied by the shaper, which ramps them. Shaped pieces are cached like
   any other, keyed by the dry audio plus the shape fingerprint.
 
-## 0.1.0 — 2026-07-14
+## [0.1.0] - 2026-07-14
 
 First production release (from the v0 proof of concept).
 
