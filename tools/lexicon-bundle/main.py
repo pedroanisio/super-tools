@@ -71,8 +71,10 @@ from __future__ import annotations
 #     and the token positions — so every entry traces back to where it came from.
 #     The dedup key is the casefolded `token` doc-envelope already mints (it
 #     casefolds within each document), so case is unified corpus-wide by
-#     construction; the single `canonical` surface kept is the one first seen across
-#     the sources, and `surface_variants` records the other casings observed.
+#     construction. The single `canonical` surface kept is the most frequent casing
+#     across the corpus (ties broken by the surface string), so it does not depend
+#     on input order or bundle grouping; `surface_variants` records every casing
+#     observed with its count.
 #
 #     Each FILE may be a pos-annotate / doc-envelope JSON document (lexicon nested
 #     under `envelope`), a raw `doc-envelope --lexicon` document (lexicon at the top
