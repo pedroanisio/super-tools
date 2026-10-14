@@ -12,11 +12,12 @@ fetch fails:
      consent-walled JS SPA, but the API returns clean article JSON).
   2. Generic fetch: requests + a rotating real-browser User-Agent, then
      trafilatura main-content extraction.
-  3. Headless-Chrome render (--dump-dom) for JS-heavy / bot-walled pages, then
-     trafilatura.
-  4. BeautifulSoup fallback: all visible text.
+  3. Headless-Chrome render (Playwright: system Chrome, else bundled Chromium)
+     for JS-heavy / bot-walled pages, then trafilatura.
+Within 2 and 3, a trafilatura result under MIN_CHARS falls back to all visible
+text (BeautifulSoup).
 
-Promotional/affiliate blocks in the extracted body are wrapped in [AD]...[/AD],
+Promotional/affiliate blocks in an MSN article body are wrapped in [AD]...[/AD],
 and every output leads with a PROVENANCE header recording where and how the text
 was obtained (source URL, method, HTTP status, fallbacks tried, SHA-256, ...).
 """
@@ -32,11 +33,14 @@ from __future__ import annotations
 #     Fetches URL and extracts its main readable content (article body) as plain
 #     text, stripping nav/ads/boilerplate via trafilatura. Tries several sources
 #     in order so it succeeds where a plain GET is blocked: the MSN content API
-#     for msn.com articles; a requests fetch with a rotating real-browser
-#     User-Agent; and a headless-Chrome render (--dump-dom) for JS-heavy or
-#     bot-walled pages. Affiliate/sponsored blocks are wrapped in [AD]...[/AD].
-#     Output leads with a PROVENANCE header (source URL, method that succeeded,
-#     HTTP status, fallback chain, char count, SHA-256). The result is written
+#     for msn.com article URLs (/ar-<id>); a requests fetch with a rotating
+#     real-browser User-Agent (up to 3 attempts); and a headless-Chrome render
+#     (Playwright: system Chrome, else its bundled Chromium) for JS-heavy or
+#     bot-walled pages. When trafilatura yields under 200 characters, all
+#     visible text is used; a source still under 200 characters fails over to
+#     the next. Affiliate/sponsored blocks of an MSN article body are wrapped in
+#     [AD]...[/AD]. Output leads with a PROVENANCE header (source URL, method
+#     that succeeded, HTTP status, fallback chain, char count, SHA-256). The result is written
 #     run-stamped under var/out/extract-url/<run-id>/ and the path is printed on
 #     stdout; --stdout prints the text itself instead.
 # OPTIONS
@@ -46,9 +50,12 @@ from __future__ import annotations
 #     --stdout            write the extracted text to stdout (not a file)
 #     -h, --help          show this manpage
 # ENVIRONMENT
-#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+#     ST_ROOT, ST_VAR, ST_RUN_ID — exported by the launcher; ST_VAR and ST_RUN_ID
+#     set the default output directory. ST_LOG_LEVEL (debug|info|warn|error,
+#     default info) sets the stderr log level; the launcher does not set it.
 # EXIT STATUS
-#     0  extracted      2  nothing could be extracted      130  interrupted
+#     0  extracted      2  nothing could be extracted, or bad usage
+#     130  interrupted
 # KEYWORDS
 #     extract article text readable content scrape url web fetch trafilatura
 #     readability boilerplate news msn paywall bot-wall provenance plaintext
