@@ -8,8 +8,8 @@ normalization — with pluggable TTS engines behind a single interface.
 
 This file is the super-tools entry point. The implementation is a real,
 pip-installable library that lives beside it in `src/ttsdialogue/`, and it stays
-that way on purpose: it has 830 tests, a public Python API, and a life outside
-this repo. The tool is a thin skin over its CLI, not a fork of it.
+that way on purpose: it has its own pytest suite, a public Python API, and a life
+outside this repo. The tool is a thin skin over its CLI, not a fork of it.
 """
 
 from __future__ import annotations
@@ -19,8 +19,12 @@ from __future__ import annotations
 #     tts-dialogue — render a written dialogue into a produced, multi-voice audio program
 # SYNOPSIS
 #     tts-dialogue SCRIPT [-o OUT] [-e xtts|f5|chatterbox] [-v TAG=VOICE ...]
-#                  [--captions FILE] [--loudness streaming|r128] [--pacing natural|fixed]
-#                  [--internal-pauses] [--master podcast|dry] [--seed N] [--dsl-help]
+#                  [-l CODE] [--captions FILE] [--loudness streaming|r128]
+#                  [--pacing natural|fixed] [--internal-pauses] [--master podcast|dry]
+#                  [--chatterbox-model auto|pt-br|base-v3] [--seed N] [--qa MODE]
+#                  [--dry-run] [OPTIONS ...]
+#     tts-dialogue --dsl-help | --list-styles | --list-speakers | --version
+#     tts-dialogue --preview-styles WAV OUTDIR
 # DESCRIPTION
 #     Turns a plain-text dialogue script into a finished audio program: one voice
 #     per speaker, expressive delivery, conversational pacing, non-verbal sounds,
@@ -65,32 +69,102 @@ from __future__ import annotations
 #                 languages; the default. Voices may be a built-in speaker name
 #                 ("host=Andrew Chipper") or a path to reference audio.
 #     f5          F5-TTS, zero-shot cloning; needs a reference per speaker.
-#     chatterbox  Chatterbox Multilingual (23 langs incl. pt); clone-only, and it
-#                 pins its own torch, so it runs in a SEPARATE venv that you point
-#                 at with --chatterbox-python.
+#     chatterbox  Chatterbox v3 (23 langs incl. pt); clone-only. It runs in a
+#                 SEPARATE Python 3.11 venv built from chatterbox-v3-requirements.txt
+#                 (see LIBRARY.md), found via --chatterbox-python. --chatterbox-model
+#                 auto (default) uses Resemble's pt-BR finetune for -l pt and the
+#                 23-language base-v3 model otherwise. The Perth watermark stays
+#                 on; a missing watermarker is an error unless
+#                 --chatterbox-allow-dummy-watermark is given.
 #
 #     Engines are optional: the core is dependency-free (stdlib + ffmpeg). Run
 #     `deps.py` to see what is present and install what is not.
 # OPTIONS
+#   Input and output
+#     SCRIPT                a dialogue script ([tag]: lines) or a transcript JSON
+#     --input-format FMT    auto (default; .json is a transcript) | dialogue | json
 #     -o, --output FILE     .wav/.mp3/.m4a/.ogg/.opus  (default: <script>.mp3)
+#     --captions FILE       write speaker-labeled .srt/.vtt aligned to the audio
+#   Engine and voices
 #     -e, --engine NAME     xtts (default) | f5 | chatterbox
 #     -v, --voice TAG=VOICE repeat per speaker; VOICE is a built-in name or a
 #                           reference audio path. Style variants are allowed:
 #                           "host.excited=refs/host_excited.wav"
 #     -l, --language CODE   language code (default: en)
-#     -d, --device DEV      auto | cuda | cpu
-#     --captions FILE       write speaker-labeled .srt/.vtt aligned to the audio
+#     -d, --device DEV      auto (default; cuda if available) | cuda | cpu
+#     --f5-ckpt FILE        F5: custom checkpoint (.safetensors/.pt)
+#     --f5-vocab FILE       F5: custom vocab (default: the architecture's)
+#     --f5-arch ARCH        F5: F5TTS_v1_Base (default) | F5TTS_Base
+#     --ref-language CODE   F5: language hint for transcribing references
+#                           (default: auto-detect)
+#     --chatterbox-python PY
+#                           Chatterbox: interpreter of the isolated venv
+#                           (default: $TTSDIALOGUE_CHATTERBOX_PYTHON, else
+#                           ./.venv-chatterbox/bin/python under the cwd)
+#     --chatterbox-model M  Chatterbox: auto (default) | pt-br | base-v3
+#     --chatterbox-allow-dummy-watermark
+#                           Chatterbox: run WITHOUT the Perth watermark
+#   Pacing and mix
+#     --pacing MODE         natural (default, varied+seeded) | fixed
+#     --gap S               between turns of different speakers (default: 0.35)
+#     --same-gap S          between turns of the same speaker (default: 0.15)
+#     --micro-gap S         between phrases within a turn (default: 0.07)
+#     --sound-gap S         around non-verbal sounds within a turn (default: 0.12)
+#     --gap-jitter X        spread of natural-pacing variation (default: 0.3)
+#     --internal-pauses     also pause WITHIN a turn, at its prosodic boundaries
+#     --internal-pause-scale X
+#                           multiplier on within-turn pauses (default: 1.0)
+#     --no-declick          skip the 8 ms fades at intra-turn joins
+#     --master MODE         podcast (default; de-ess + reflections) | dry
+#     --no-room-tone        leave gaps as digital silence
+#     --room-tone-db DB     level of the room-tone bed (default: -57.0 dBFS)
+#     --no-level-speakers   skip matching speakers to a common level
 #     --loudness TARGET     streaming (-16 LUFS, default) | r128 (-23 LUFS)
 #     --no-normalize        skip loudness normalization entirely
-#     --pacing MODE         natural (default, varied+seeded) | fixed
-#     --internal-pauses     also pause WITHIN a turn, at its prosodic boundaries
-#     --master MODE         podcast (shared space: de-ess + reflections) | dry
-#     --sfx-dir DIR         real recordings for non-verbal sounds (laugh.wav, ...)
+#   Delivery, sounds and text
+#     --speed X             global speech-speed multiplier (default: 1.0)
 #     --styles FILE         JSON of custom styles, merged over the built-ins
+#     --sfx-dir DIR         real recordings for non-verbal sounds (laugh.wav, ...)
+#     --nonverbal MODE      auto (default) | sfx | voice | off
+#     --no-sfx-norm         skip RMS-matching --sfx-dir sounds to speech level
+#     --no-clean            skip typography/markdown cleanup
+#     --pronounce FILE      JSON map of extra spellings, merged over the built-ins
+#     --no-acronyms         do not spell out acronyms (AI -> A.I.)
+#     --no-verbalize        do not rewrite numbers, dates, units, URLs
+#   Reliability and quality
 #     --seed N              reproducible pacing/synthesis
-#     --qa MODE             off | basic (default) | gate | best
+#     --retries N           retries per part on synthesis failure (default: 2)
+#     --cache-dir DIR       persistent piece cache; re-runs synthesize only
+#                           new or changed parts
+#     --qa MODE             off | basic (default) | gate | best (gate and best
+#                           need faster-whisper)
+#     --max-candidates N    takes to try for a suspect part (default: 3)
+#     --scorer MODE         auto (default; asr when available) | duration | asr
+#     --strict              treat script warnings as errors
+#   Logging and standalone modes
+#     -q, --quiet           only warnings and errors on stderr
+#     --debug               verbose debug logging
+#     --dry-run             parse and print the delivery plan, then exit
 #     --dsl-help            print the full script DSL and exit
 #     --list-styles         print the delivery-style table and exit
+#     --preview-styles WAV OUTDIR
+#                           render every style onto WAV into OUTDIR and exit
+#     --list-speakers       list the engine's built-in speakers and exit
+#     --version             print the library version and exit
+#     -h, --help            show this manpage (the launcher runs st-man)
+# ENVIRONMENT
+#     TTSDIALOGUE_CHATTERBOX_PYTHON
+#                           default for --chatterbox-python
+#     HF_TOKEN              passed to the Hugging Face downloads of the
+#                           Chatterbox worker, when set
+# EXIT STATUS
+#     0  success, or a standalone mode finished
+#     1  runtime failure (script not found or unparseable, missing engine
+#        dependency, voice, synthesis or audio/ffmpeg error)
+#     2  usage or configuration error (bad flags or options, no SCRIPT,
+#        --strict script warnings, or the ttsdialogue package cannot be
+#        imported)
+#     130  interrupted
 # CAVEATS
 #     --internal-pauses is OFF by default, and not because the pauses land in the
 #     wrong places — they land where the phonology says they should. It is that
@@ -109,7 +183,6 @@ from __future__ import annotations
 #     tts-dialogue episode.txt --dsl-help                 # the DSL, in full
 # FILES
 #     src/ttsdialogue/   the library (pip-installable; the CLI is a thin wrapper)
-#     demo/episode.txt   a short script exercising most of the DSL
 #     deps.py            idempotent dependency check/installer for this tool
 #     vendor/ffmpeg/     vendored ffmpeg+ffprobe when the system has none
 # KEYWORDS
