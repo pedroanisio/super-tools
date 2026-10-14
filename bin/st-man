@@ -6,6 +6,7 @@
 #     st-man [TOOL]
 #     st-man --search | --apropos TERM...
 #     st-man --list | --check | --index [FILE]
+#     st-man --check-env [TOOL...] | --check-flags [TOOL...]
 # DESCRIPTION
 #     Every tool embeds a manpage as a comment block that opens with a line
 #     holding the word MANPAGE followed by three '>' and closes with a line
@@ -26,14 +27,27 @@
 #                         --help (manpage-bearing tools are run with --help to
 #                         verify); exits non-zero and lists any that fail
 #     --index [FILE]      write a Markdown index of all tools (stdout or FILE)
+#     --check-env [TOOL...]
+#                         gate: every environment variable the tools' code reads
+#                         is named in their ENVIRONMENT section, or allowed with
+#                         a reason in super_tools/doc_coverage.py (all tools, or
+#                         the TOOLs named); variables a tool only sets for its
+#                         children are not inventoried
+#     --check-flags [TOOL...]
+#                         gate: every flag the tools' code defines (argparse,
+#                         clap, match and case arms) is named in SYNOPSIS,
+#                         OPTIONS or COMMANDS, or its file is exempt with a reason
 # EXAMPLES
 #     st-man                    # whatis-style list of all tools
 #     st-man psd-spec-fetch     # full manpage for one tool
 #     st-man --search webpage   # find tools by keyword/tag
 #     st-man --check            # the gate `make conform` runs: every tool is documented
+#     st-man --check-env govern # env vars govern reads vs its ENVIRONMENT section
 #     st-man --index TOOLS.md   # regenerate the tool index
 # EXIT STATUS
-#     0  ok      1  unknown tool / no search match / --check found gaps
+#     0  ok      1  unknown tool / no search match / --check, --check-env or
+#                   --check-flags found gaps
+#     2  --check-env / --check-flags named a tool that does not exist
 # KEYWORDS
 #     manpage man documentation help docs apropos search keywords tags index whatis
 # SEE ALSO
@@ -201,6 +215,10 @@ case "${1:-}" in
   ""|--list) list_all ;;
   --search|--apropos) shift; apropos_tools "$@" ;;
   --check)   check_all ;;
+  --check-env|--check-flags)
+             _which=${1#--check-}; shift
+             _py="$ROOT/.venv/bin/python"; [ -x "$_py" ] || _py=python3
+             PYTHONPATH="$ROOT" exec "$_py" -m super_tools.doc_coverage "$_which" --root "$ROOT" "$@" ;;
   --index)   if [ -n "${2:-}" ]; then index_md > "$2"; log_info "wrote $2"; else index_md; fi ;;
   -h|--help) render_man st-man ;;
   -*)        die "unknown option: $1 (try: st-man --help)" ;;

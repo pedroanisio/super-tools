@@ -366,16 +366,18 @@ make check        # conform + lint + test (bare `make` does the same)
 It runs three phases and fails on the first problem:
 
 - **conform** — every tool is strict to the concepts above: `st-man --check` (MANPAGE
-  block + side-effect-free `--help`), the executable bit + shebang on each `bin/`
-  entry, kebab-case names, a `bin/<name>` launcher for every `tools/<name>`,
-  `var/` purity (nothing committed under `var/`), this README's generated
-  blocks being current (`make docs` regenerates them), a link back to this
-  README from every `README.md` below the root (`scripts/md_links.py backlinks`),
-  every relative link in the tracked Markdown resolving to a tracked file or
-  directory (`scripts/md_links.py relative`), every tracked `CHANGELOG.md` in
-  Keep a Changelog form (`scripts/changelog_check.py`), and docstring coverage
-  per Python package at its floor in `scripts/docstring_floors.json`
-  (`scripts/docstring_ratchet.py`).
+  block + side-effect-free `--help`), `st-man --check-env` (every environment
+  variable a tool reads is in its ENVIRONMENT section) and `st-man --check-flags`
+  (every flag it defines is in its SYNOPSIS, OPTIONS or COMMANDS), the executable
+  bit + shebang on each `bin/` entry, kebab-case names, a `bin/<name>` launcher
+  for every `tools/<name>`, `var/` purity (nothing committed under `var/`), this
+  README's generated blocks being current (`make docs` regenerates them), a link
+  back to this README from every `README.md` below the root
+  (`scripts/md_links.py backlinks`), every relative link in the tracked Markdown
+  resolving to a tracked file or directory (`scripts/md_links.py relative`),
+  every tracked `CHANGELOG.md` in Keep a Changelog form
+  (`scripts/changelog_check.py`), and docstring coverage per Python package at
+  its floor in `scripts/docstring_floors.json` (`scripts/docstring_ratchet.py`).
 - **lint** — `ruff` error classes (syntax + logic), a Python byte-compile pass,
   `sh -n` over every launcher, `cargo clippy` for each Rust crate, and `tsc` for each
   `tools/*/tsconfig.json` project (Node runs TypeScript by stripping its types without
@@ -399,7 +401,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make check` | the gate (default goal): conform + lint + test |
 | `make check-all` | the gate + the heavier per-tool pytest suites (test-tools) |
 | `make venv` | guard the other targets run first: fail unless .venv exists (./setup.sh creates it) |
-| `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, every CHANGELOG.md is well formed and docstring coverage holds its floors |
+| `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, env vars and flags documented, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, every CHANGELOG.md is well formed and docstring coverage holds its floors |
 | `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
 | `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
 | `make test-node` | the node suites (tools/*/test/*.test.ts); a failing suite prints node's failing-tests report |

@@ -38,10 +38,14 @@ check-all: check test-tools
 venv:
 	test -x "$(PY)" || { echo "missing venv at $(PY) — run ./setup.sh (it creates .venv and installs requirements-dev.txt)"; exit 1; }
 
-## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, every CHANGELOG.md is well formed and docstring coverage holds its floors
+## conform: every tool is strict to the super-tools concepts (MANPAGE + --help, env vars and flags documented, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, every CHANGELOG.md is well formed and docstring coverage holds its floors
 conform: venv
 	echo "==> conform: MANPAGE + --help gate (st-man --check)"
 	bin/st-man --check
+	echo "==> conform: every env var a tool reads is in its ENVIRONMENT section (st-man --check-env)"
+	bin/st-man --check-env
+	echo "==> conform: every flag a tool defines is in its SYNOPSIS, OPTIONS or COMMANDS (st-man --check-flags)"
+	bin/st-man --check-flags
 	echo "==> conform: bin/ entries are executable and have a shebang"
 	fail=0
 	for f in bin/*; do
