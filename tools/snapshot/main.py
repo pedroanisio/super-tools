@@ -26,26 +26,35 @@ from __future__ import annotations
 #     snapshot — capture a complete, high-resolution, full-page image of a URL
 # SYNOPSIS
 #     snapshot URL [-o FILE] [--scale N] [--width PX] [--format png|jpeg]
-#                  [--wait-until STATE] [--idle-timeout MS] [--stitch]
-#                  [--neutralize-fixed] [--hide CSS] [--dark] [--viewport-only]
+#                  [--jpeg-quality N] [--wait-until STATE] [--extra-wait MS]
+#                  [--timeout MS] [--idle-timeout MS] [--no-scroll] [--stitch]
+#                  [--neutralize-fixed] [--hide CSS] [--dark] [--user-agent UA]
+#                  [--viewport-only] [--headed]
 # DESCRIPTION
 #     Renders URL in headless Chromium (Playwright) and saves a full-page,
 #     high-DPI screenshot. Auto-scrolls to trigger lazy content; for pages
-#     taller than Chromium's single-shot canvas limit it falls back to a
-#     scroll-and-stitch capture. By default the image lands run-stamped under
-#     var/out/snapshot/<run-id>/; the path is printed on stdout.
+#     taller than 15000 CSS px (under Chromium's ~16384 px single-shot canvas
+#     limit) it falls back to a scroll-and-stitch capture. By default the image
+#     lands run-stamped under var/out/snapshot/<run-id>/; the path is printed
+#     on stdout.
 # OPTIONS
 #     -o, --output FILE   output image path (default under var/out/snapshot/<run-id>/)
 #     --scale N           device scale factor (2 = retina; default 2)
 #     --width PX          viewport width in CSS px (default 1280)
 #     --format png|jpeg   image format (png is lossless; default png)
+#     --jpeg-quality N    JPEG quality 1-100 (default 90)
 #     --wait-until STATE  load|domcontentloaded|networkidle|commit (default networkidle)
+#     --extra-wait MS     settle time after load, for fonts and late JS (default 600)
+#     --timeout MS        navigation timeout (default 60000)
 #     --idle-timeout MS   cap on the load/idle wait before proceeding (default 12000)
-#     --stitch            force scroll-and-stitch (very tall pages)
+#     --no-scroll         disable auto-scroll (no lazy-load triggering)
+#     --stitch            force scroll-and-stitch (auto above 15000 CSS px)
 #     --neutralize-fixed  convert fixed/sticky elements to absolute (stops repeats)
 #     --hide CSS          hide elements before capture (repeatable)
 #     --dark              request the site's dark color scheme
+#     --user-agent UA     override the User-Agent
 #     --viewport-only     capture only the visible viewport
+#     --headed            run with a visible browser window (debugging)
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS

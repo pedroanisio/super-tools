@@ -49,24 +49,32 @@ cleanly); all progress/diagnostics go to **stderr**, gated by `ST_LOG_LEVEL`
 | High resolution | `device_scale_factor` (true retina render, not upscaling) | 1280 width × `--scale 2` = **2560 px** wide |
 | Full page | Chromium `captureBeyondViewport` (`full_page=True`) | Wikipedia article captured at 2560 × **8468 px** |
 | Lazy content | Auto-scroll until `scrollHeight` stops growing | — |
-| Very tall pages | Stitch fallback (scroll + tile + Pillow) past ~16 384 px | Stitch path produces 2560 × 8600 px |
+| Very tall pages | Stitch fallback (scroll + tile + Pillow) when the page is taller than 15 000 CSS px, below Chromium's ~16 384 px single-shot canvas limit | Stitch path produces 2560 × 8600 px |
 
-## Key options
+## Options
 
-- `--scale` — device scale factor. `2` = retina, `3` = sharper/larger files.
-- `--width` — viewport width in CSS pixels (default 1280).
-- `--stitch` — force scroll-and-stitch (auto-engages above ~15 000 px).
-- `--neutralize-fixed` — convert `fixed`/`sticky` elements to `absolute` so
-  headers don't repeat down the page (mandatory inside stitch mode).
-- `--hide "CSS"` — hide elements (cookie banners, modals); repeatable.
-- `--wait-until` — `networkidle` (default) / `load` / `domcontentloaded`.
-- `--idle-timeout` — max ms to wait for `networkidle`/`load` after the DOM is
-  ready before giving up and proceeding (default 12 000). Caps the cost of
-  never-idle sites instead of burning the full `--timeout`.
-- `--dark` — request the site's dark color scheme.
-- `--viewport-only` — capture just the visible viewport.
+| Flag | Default | Meaning |
+|---|---|---|
+| `URL` | (required) | Target URL, including the scheme (`https://`). |
+| `-o`, `--output FILE` | `var/out/snapshot/<run-id>/snapshot.png` | Output image path. |
+| `--width PX` | `1280` | Viewport width in CSS pixels. |
+| `--scale N` | `2.0` | Device scale factor. `2` = retina, `3` = sharper and larger files. |
+| `--format png\|jpeg` | `png` | PNG is lossless (best for text); JPEG is smaller. |
+| `--jpeg-quality N` | `90` | JPEG quality, 1-100. Used only with `--format jpeg`. |
+| `--viewport-only` | off | Capture only the visible viewport instead of the full page. |
+| `--wait-until STATE` | `networkidle` | `load`, `domcontentloaded`, `networkidle` or `commit`. For `load` and `networkidle` the page is first loaded to `domcontentloaded`, then the stronger state is awaited for at most `--idle-timeout`. |
+| `--extra-wait MS` | `600` | Extra settle time after load (fonts, late JS). |
+| `--timeout MS` | `60000` | Navigation timeout. |
+| `--idle-timeout MS` | `12000` | Maximum wait for `load`/`networkidle` after the DOM is ready; on expiry the capture proceeds with a warning. |
+| `--no-scroll` | off | Disable auto-scroll (no lazy-load triggering). |
+| `--neutralize-fixed` | off | Convert `fixed`/`sticky` elements to `absolute` so headers don't repeat down the page. Stitch mode always applies it. |
+| `--hide CSS` | none | Hide matching elements (cookie banners, modals). Repeatable. |
+| `--dark` | off | Request the site's dark color scheme. |
+| `--user-agent UA` | Chromium default | Override the User-Agent. |
+| `--stitch` | off | Force scroll-and-stitch. Without it, a full-page capture switches to stitch automatically when the page is taller than 15 000 CSS px. |
+| `--headed` | off | Run with a visible browser window (debugging). |
 
-`snapshot --help` lists everything.
+`snapshot --help` prints the same list from the argument parser.
 
 ## Honest limitations
 
