@@ -27,6 +27,14 @@
 - The worker loads `chatterbox_models.py` by file path, so the isolated venv no longer needs the package's own
   dependencies. The `READY` line now carries a JSON load report.
 
+### Fixed
+- **`deps.py` no longer reports a faster-whisper that cannot transcribe as `ok`.** With PyAV 19, `import
+  faster_whisper` succeeds but every decode fails (`av.open()` lost `metadata_errors`), and the default `auto`
+  scorer picks ASR whenever faster-whisper is importable. The check now decodes a 0.1 s sample in the tool
+  interpreter and reads the installed av version; an install that fails to decode, lacks av, or has av outside
+  `>=11,<19` is reported as `broken` with the reason, fails `--check` whatever the scope, and is reinstalled by
+  `deps.py --qa`.
+
 ## 0.3.0 — 2026-07-14
 
 The version the package carries (`pyproject.toml`). Adopted into super-tools

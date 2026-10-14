@@ -33,6 +33,7 @@ def _deps() -> ModuleType:
     spec = importlib.util.spec_from_file_location("ttsdialogue_deps", ROOT / "deps.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules["ttsdialogue_deps"] = module  # dataclasses resolve annotations through it
     spec.loader.exec_module(module)
     return module
 

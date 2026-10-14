@@ -13,7 +13,11 @@ The tool has three tiers of dependency, and they fail in very different ways:
           and reports, but cannot synthesize a single word.
 
   qa      faster-whisper, for --qa gate/best (ASR round-trip quality gating).
-          Optional; --qa basic works with nothing extra.
+          Optional; --qa basic works with nothing extra. Checked by decoding a
+          short sample, not just by importing it: with PyAV 19 faster-whisper
+          imports fine and then fails on every file, and the default `auto`
+          scorer uses ASR whenever faster-whisper is importable. An install that
+          cannot decode is reported as BROKEN and fails --check in any scope.
 
 ffmpeg is resolved system-first: if the host has it, that one is used and nothing
 is downloaded. Only when it is absent (and there is no sudo) do we vendor a
@@ -35,15 +39,19 @@ USAGE
 
 EXIT
     0  everything required for the chosen scope is present
-    1  something required is still missing (with guidance printed)
+    1  something required is still missing, or faster-whisper is installed but
+       broken (with guidance printed)
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import re
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -59,9 +67,132 @@ VENDOR = HERE / "vendor" / "ffmpeg"
 XTTS_PACKAGES = ("coqui-tts>=0.24", "transformers>=4.40,<5", "torchaudio", "torchcodec")
 # faster-whisper (1.2.1) calls av.open(metadata_errors=...), which PyAV 19 removed,
 # and declares only av>=11; uncapped, every transcription is a TypeError.
-QA_PACKAGES = ("faster-whisper>=1.0", "av>=11,<19")
+AV_MIN = 11
+AV_FIRST_BROKEN = 19
+AV_RANGE = f"av>={AV_MIN},<{AV_FIRST_BROKEN}"
+QA_PACKAGES = ("faster-whisper>=1.0", AV_RANGE)
 
-OK, MISSING = "ok", "MISSING"
+# Bounds the probe below; importing faster-whisper loads ctranslate2.
+PROBE_TIMEOUT_S = 120
+
+# Run in the tool interpreter. Prints exactly one JSON line with the installed
+# faster-whisper and av versions and the error (if any) from importing
+# faster-whisper and decoding 0.1 s of silence through it — the call that PyAV
+# 19 breaks. find_spec tells "not installed" (null) from "installed but broken".
+QA_PROBE = """
+import io, json, wave
+import importlib.util
+from importlib import metadata
+
+def version(dist):
+    try:
+        return metadata.version(dist)
+    except metadata.PackageNotFoundError:
+        return None
+
+out = {"faster_whisper": None, "av": None, "error": None}
+if importlib.util.find_spec("faster_whisper") is not None:
+    out["faster_whisper"] = version("faster-whisper") or "unknown"
+    out["av"] = version("av")
+    try:
+        import faster_whisper
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\\x00\\x00" * 1600)
+        buf.seek(0)
+        audio = faster_whisper.decode_audio(buf, sampling_rate=16000)
+        if len(audio) == 0:
+            out["error"] = "decoding a 0.1 s sample returned no audio"
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {exc}"
+print(json.dumps(out))
+"""
+PROBE_KEYS = frozenset({"faster_whisper", "av", "error"})
+
+
+class ProbeError(RuntimeError):
+    """The qa probe crashed, timed out, or printed something other than its report."""
+
+
+@dataclass(frozen=True)
+class QaProbe:
+    faster_whisper: str | None  # installed version; None = not installed
+    av: str | None  # installed version; None = not installed
+    error: str | None  # import/decode failure; None = decoded a sample
+
+
+def parse_probe(stdout: str) -> QaProbe:
+    """The probe's report: its last non-empty line, as a JSON object with exactly
+    PROBE_KEYS, each a string or null. Anything else raises ProbeError."""
+    lines = [ln for ln in stdout.splitlines() if ln.strip()]
+    if not lines:
+        raise ProbeError("the qa probe printed nothing")
+    try:
+        data = json.loads(lines[-1])
+    except json.JSONDecodeError as exc:
+        raise ProbeError(f"the qa probe printed non-JSON: {lines[-1][:200]!r}") from exc
+    if not isinstance(data, dict) or set(data) != PROBE_KEYS:
+        raise ProbeError(f"the qa probe printed an unexpected report: {lines[-1][:200]!r}")
+    for key in sorted(PROBE_KEYS):
+        if data[key] is not None and not isinstance(data[key], str):
+            raise ProbeError(f"the qa probe reported a non-string {key}: {data[key]!r}")
+    return QaProbe(
+        faster_whisper=data["faster_whisper"], av=data["av"], error=data["error"]
+    )
+
+
+def probe_qa(python_exe: str | None = None, env: dict[str, str] | None = None) -> QaProbe:
+    """Run QA_PROBE in the tool interpreter (or `python_exe`) and parse its report."""
+    try:
+        proc = subprocess.run(
+            [python_exe or python(), "-c", QA_PROBE],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=PROBE_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ProbeError(f"the qa probe did not finish within {PROBE_TIMEOUT_S}s") from exc
+    if proc.returncode != 0:
+        tail = (proc.stderr.strip().splitlines() or ["no output"])[-1]
+        raise ProbeError(f"the qa probe exited {proc.returncode}: {tail[:200]}")
+    return parse_probe(proc.stdout)
+
+
+def _major(version: str) -> int | None:
+    m = re.match(r"\s*v?(\d+)(?:\.\d+)*", version)
+    return int(m.group(1)) if m else None
+
+
+def qa_health(probe: QaProbe) -> tuple[str, str]:
+    """("ok" | "missing" | "broken", detail). Broken means faster-whisper is
+    installed but transcription cannot work: a failed import/decode, no av, or
+    an av outside AV_RANGE (the range faster-whisper can actually open files
+    with, whatever it declares)."""
+    if probe.faster_whisper is None:
+        return "missing", "only for --qa gate/best"
+    fix = f"faster-whisper needs {AV_RANGE} — run deps.py --qa to reinstall"
+    if probe.error is not None:
+        return "broken", f"cannot decode audio ({probe.error}); {fix}"
+    if probe.av is None:
+        return "broken", f"av is not installed; {fix}"
+    major = _major(probe.av)
+    if major is None:
+        return "broken", f"av version {probe.av!r} is unreadable; {fix}"
+    if not AV_MIN <= major < AV_FIRST_BROKEN:
+        return "broken", f"av {probe.av} installed; {fix}"
+    return "ok", f"{probe.faster_whisper} with av {probe.av}; only for --qa gate/best"
+
+
+def check_qa() -> tuple[str, str]:
+    """qa_health of the tool interpreter; a probe that fails counts as broken."""
+    try:
+        return qa_health(probe_qa())
+    except ProbeError as exc:
+        return "broken", f"{exc}; run deps.py --qa to reinstall"
 
 
 def _c(code: str, s: str) -> str:
@@ -76,6 +207,10 @@ def status(name: str, present: bool, detail: str = "") -> bool:
     mark = _c("32", "  ok  ") if present else _c("31", " miss ")
     log(f"{mark} {name:<22} {detail}")
     return present
+
+
+def status_broken(name: str, detail: str) -> None:
+    log(f"{_c('31', 'broken')} {name:<22} {detail}")
 
 
 def python() -> str:
@@ -183,13 +318,37 @@ def report() -> dict[str, bool]:
     f5 = status("f5 (f5-tts)", has_module("f5_tts"), "clone-only; optional")
     log()
     log("optional")
-    qa = status(
-        "faster-whisper",
-        has_module("faster_whisper"),
-        "only for --qa gate/best",
-    )
+    qa_state, qa_detail = check_qa()
+    if qa_state == "broken":
+        status_broken("faster-whisper", qa_detail)
+    else:
+        status("faster-whisper", qa_state == "ok", qa_detail)
     log()
-    return {"core": ff and fp and pkg, "xtts": xtts, "f5": f5, "qa": qa}
+    return {
+        "core": ff and fp and pkg,
+        "xtts": xtts,
+        "f5": f5,
+        "qa": qa_state == "ok",
+        "qa_broken": qa_state == "broken",
+    }
+
+
+def ready_for(have: dict[str, bool], want_xtts: bool, want_qa: bool) -> bool:
+    """Ready = the scope is present, and nothing installed is broken: the default
+    `auto` scorer uses faster-whisper whenever it is importable, so a broken one
+    breaks plain runs too, not only --qa gate/best."""
+    return (
+        have["core"]
+        and (have["xtts"] or not want_xtts)
+        and (have["qa"] or not want_qa)
+        and not have["qa_broken"]
+    )
+
+
+BROKEN_QA_HINT = (
+    "faster-whisper is installed but cannot decode audio — run deps.py --qa to "
+    f"reinstall it with {AV_RANGE}"
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -215,11 +374,13 @@ def main(argv: list[str] | None = None) -> int:
     have = report()
 
     if check_only:
-        need = have["core"] and (have["xtts"] or not want_xtts) and (have["qa"] or not want_qa)
-        if not need:
-            log(_c("31", "not ready") + " — run deps.py without --check to install")
-        else:
+        need = ready_for(have, want_xtts, want_qa)
+        if need:
             log(_c("32", "ready"))
+        elif have["qa_broken"]:
+            log(_c("31", "not ready") + f" — {BROKEN_QA_HINT}")
+        else:
+            log(_c("31", "not ready") + " — run deps.py without --check to install")
         return 0 if need else 1
 
     if not ensure_venv():
@@ -240,14 +401,22 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if want_qa and not have["qa"]:
-        log("installing faster-whisper ...")
+        if have["qa_broken"]:
+            log(f"faster-whisper is broken — reinstalling it with {AV_RANGE} ...")
+        else:
+            log("installing faster-whisper ...")
         if not pip_install(QA_PACKAGES):
             return 1
 
     log()
     final = report()
-    ready = final["core"] and (final["xtts"] or not want_xtts) and (final["qa"] or not want_qa)
-    log(_c("32", "ready") if ready else _c("31", "still incomplete"))
+    ready = ready_for(final, want_xtts, want_qa)
+    if ready:
+        log(_c("32", "ready"))
+    elif final["qa_broken"]:
+        log(_c("31", "still incomplete") + f" — {BROKEN_QA_HINT}")
+    else:
+        log(_c("31", "still incomplete"))
     return 0 if ready else 1
 
 

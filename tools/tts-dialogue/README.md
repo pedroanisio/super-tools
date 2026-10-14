@@ -88,7 +88,12 @@ reaches the repo.
 `deps.py` also pins what `coqui-tts` needs but does not pull in — `transformers<5`
 (v5 removed an API it still calls) and `torchcodec` (torch ≥2.9 moved audio IO
 there). Both fail at import time with opaque errors; the pins are there so the
-next person does not rediscover them.
+next person does not rediscover them. The same goes for `av<19`: faster-whisper
+1.2.1 calls `av.open(metadata_errors=...)`, which PyAV 19 removed. `deps.py`
+checks faster-whisper by decoding a short sample, not by importing it, so an
+install that imports but cannot transcribe shows as `broken` and fails `--check`
+(the default `auto` scorer would otherwise pick it up); `deps.py --qa` reinstalls
+it with the cap.
 
 ## Caveat: `--internal-pauses`
 
