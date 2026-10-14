@@ -19,7 +19,8 @@ so this works as an incremental backup you can cron.
 # SYNOPSIS
 #     notebook-dl [NOTEBOOK...] [-o DIR] [--list] [--json]
 #                 [--login] [--login-from BROWSER] [--account EMAIL]
-#                 [--no-sources] [--no-notes] [--artifacts] [--chat]
+#                 [--no-sources] [--no-notes] [--artifacts] [--originals]
+#                 [--chat] [--all]
 #                 [-f text|markdown] [-j N] [--force] [-p PROFILE]
 # DESCRIPTION
 #     Mirrors your NotebookLM content to local files. With no NOTEBOOK argument
