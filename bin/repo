@@ -15,20 +15,22 @@
 # DESCRIPTION
 #     A Rust CLI that standardizes repository-local operational metadata and
 #     maintenance workflows. It reads and writes a `.repo/` directory in the
-#     current working tree — `config.toml`, `health.toml`, `skills.toml`,
-#     `prompts/`, `plugins/` — plus an `_docs/` tree for plans, designs, ADRs,
-#     and references. Run it from inside the repository you want to manage.
+#     current working tree — `health.toml`, `skills.toml`, `prompts/`, and
+#     plans in `.repo/storage/`; `config.toml` and `plugins/` are optional
+#     inputs it reads but never creates — and reads designs, ADRs, and
+#     references from `_docs/`. Run it from inside the repository you manage.
 #
 #     Every command supports human-readable terminal output and a `--json`
 #     machine-readable form. Diagnostics go to stderr, data to stdout, so
 #     `repo health --json | jq` and `repo docs plans --json` both pipe cleanly.
 #
-#     Extensibility is through repository-local plugins discovered under
-#     `.repo/plugins/`, on `$REPO_PLUGIN_PATH`, and as `repo-*` executables on
-#     `$PATH`; a discovered `<name>` runs as `repo <name> …`.
+#     Extensibility is through external plugins, discovered in this order:
+#     `.repo/plugins/`, the `extra_paths` of `[plugins]` in `.repo/config.toml`,
+#     `repo-*` executables on `$REPO_PLUGIN_PATH`, then on `$PATH`. The first
+#     source to provide a name wins; a discovered `<name>` runs as `repo <name>`.
 # COMMANDS
 #     init         scaffold .repo/ with all built-in defaults
-#     docs         browse plans, designs, ADRs, and references in _docs/
+#     docs         browse plans (.repo/storage/) and designs, ADRs, references (_docs/)
 #     health       validate installed tools and versions against .repo/health.toml
 #     skills       declare, sync, install, and deploy agent skills
 #     prompt       list and materialize reusable prompt snippets
