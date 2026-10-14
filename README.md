@@ -250,7 +250,7 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 | `annotate-html` | render a pos-annotate document as a standalone HTML dashboard |
 | `bundled-pos-annotate` | annotate many doc-envelopes into one merged annotation |
 | `claim-chain` | reconstruct a pos-annotate annotated.json as logic-bound claim chains |
-| `deep-dive` | generate a two-host "Audio Overview"-style deep-dive script |
+| `deep-dive` | generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS |
 | `doc-envelope` | ULID-stamp a document and address its paragraphs |
 | `docray-html` | schema-aware renderer for pdf-extract output bundles |
 | `elevenlabs` | the ElevenLabs API: speech, sound effects, music, transcription and voices, with provenance |
@@ -274,7 +274,7 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 | `psd-spec-fetch` | extract Adobe's PSD/PSB spec to provenance-stamped Markdown |
 | `rdf-article-pdf` | compose a publication-grade article from a pos-to-rdf graph and render it to PDF |
 | `rdf-prose-pdf` | cherry-pick pos-to-rdf statements into extended prose rendered as PDF |
-| `rdf-to-prose` | render an RDF graph as readable prose in a self-contained |
+| `rdf-to-prose` | render an RDF graph as prose in a self-contained RDFa+JSON-LD HTML document (inverse of txt-to-rdf / pos-to-rdf) |
 | `repo` | repository-maintenance CLI: .repo/ metadata, health, skills, docs, plugins |
 | `snapshot` | capture a complete, high-resolution, full-page image of a URL |
 | `spec-vendor` | vendor a catalog of specifications with SHA-256 provenance |

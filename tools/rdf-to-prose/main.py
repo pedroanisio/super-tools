@@ -32,8 +32,7 @@ Usage
 """
 # MANPAGE >>>
 # NAME
-#     rdf-to-prose — render an RDF graph as readable prose in a self-contained
-#     RDFa+JSON-LD HTML document (the faithful inverse of txt-to-rdf / pos-to-rdf)
+#     rdf-to-prose — render an RDF graph as prose in a self-contained RDFa+JSON-LD HTML document (inverse of txt-to-rdf / pos-to-rdf)
 # SYNOPSIS
 #     rdf-to-prose INPUT [-o OUT.html] [-f FORMAT] [--no-embed]
 #                  [--narrative | --by-subject]

@@ -31,8 +31,7 @@ Lengths: --length long (default; samples 40–65 min) | standard (21) |
 
 # MANPAGE >>>
 # NAME
-#     deep-dive — generate a two-host "Audio Overview"-style deep-dive script
-#     from source documents (NotebookLM-style podcast, ready for TTS)
+#     deep-dive — generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS
 # SYNOPSIS
 #     deep-dive SOURCE... [--minutes N] [--min-minutes N]
 #               [--length long|standard|brief]
