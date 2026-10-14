@@ -113,12 +113,22 @@ One directory per notebook, plus a manifest for the run:
     notebook.json                id, title, created_at, counts
     sources/_index.json          every source's metadata
     sources/01-<slug>.md         each source's FULL TEXT, with a YAML header
-    notes/_index.json            every note's metadata
+    sources/originals/01-<slug>.pdf  original file from the source URL (--originals)
+    notes/_index.json            every note's metadata            (not with --no-notes)
     notes/01-<slug>.md           each note's content
-    chat.md, chat.json           conversation history            (--chat)
+    chat.md, chat.json           conversation history, when there is one (--chat)
     artifacts/_index.json        every artifact's metadata
     artifacts/audio-<slug>.mp3   audio, video, reports, quizzes… (--artifacts)
 ```
+
+Numbered files are zero-padded to at least two digits. `--no-sources` still
+writes `sources/_index.json`. `--originals` saves only sources whose URL starts
+with `http`: a PDF as `.pdf`, a web page as `.html`, any other kind as `.bin`,
+and a YouTube source as a `.url` file holding the link (fetch the media with
+`media-dl`). Artifacts are named `<kind>-<slug>.<ext>`, where the kind is
+`audio`, `video`, `report`, `quiz`, `flashcards`, `mind_map`, `infographic`,
+`slide_deck` or `data_table`; artifacts of any other kind, or not yet
+completed, are skipped.
 
 Exported markdown carries a small YAML front-matter block (title, source id, url,
 kind), so the files drop straight into a vault or a RAG pipeline.
@@ -139,11 +149,43 @@ notebook-dl -o ~/vault/notebooklm     # tomorrow: only the new stuff
 notebook-dl -o ~/vault/notebooklm --force   # redo everything
 ```
 
+## Options
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `NOTEBOOK...` | every notebook | Notebook id prefix or title substring (case-insensitive); repeatable. Also filters `--list`. |
+| `-o`, `--output-dir DIR` | `var/out/notebook-dl/<run-id>` | Output root. |
+| `--list` | off | List notebooks (`<id8>  <created>  <N> src  <title>`) and exit. |
+| `--json` | off | With `--list`, the notebook array as JSON; otherwise the run manifest instead of the path. |
+| `--login` | off | Authenticate with Google, then exit (see Auth). |
+| `--login-from BROWSER` | none | Import the session from this browser instead of launching one; implies `--login`. |
+| `--account EMAIL` | none | With `--login`, which signed-in Google account to import. |
+| `--all` | off | Turns on `--artifacts`, `--originals` and `--chat`. |
+| `--no-sources` | off | Skip source full text (`sources/_index.json` is still written). |
+| `--no-notes` | off | Skip notes entirely. |
+| `--artifacts` | off | Also download generated artifacts. |
+| `--originals` | off | Also re-fetch each URL-backed source's original file. |
+| `--chat` | off | Also save the chat history. |
+| `-f`, `--format FMT` | `markdown` | Source text format: `markdown` or `text`. |
+| `-j`, `--concurrency N` | `8` | Parallel fetches per notebook. |
+| `--force` | off | Re-download files that already exist. |
+| `-p`, `--profile NAME` | notebooklm-py default | Auth profile, for several Google accounts. |
+
+`notebook-dl -h` or `--help` shows the manpage (`st-man notebook-dl`).
+
+With neither `$DISPLAY` nor `$WAYLAND_DISPLAY` set, `--login` looks for a
+signed-in Google account in these browsers, in order: firefox, chrome,
+chromium, brave, edge, vivaldi, opera.
+
 ## Conventions
 
-Follows the repo's rules: diagnostics → stderr (`ST_LOG_LEVEL`), data → stdout
-(the run manifest with `--json`, else the output path), output run-stamped under
-`var/out/notebook-dl/<run-id>/` unless `-o` says otherwise.
+Follows the repo's rules: diagnostics → stderr, data → stdout (the run manifest
+with `--json`, else the output path), output run-stamped under
+`var/out/notebook-dl/<run-id>/` unless `-o` says otherwise. The launcher
+exports `ST_ROOT`, `ST_VAR` and `ST_RUN_ID` and runs
+`tools/notebook-dl/.venv/bin/python` when it exists, else `python3`.
+`ST_LOG_LEVEL` (`debug`, `info`, `warn`, `error`; default `info`) sets the log
+level; the launcher does not set it.
 
 ```sh
 ST_LOG_LEVEL=debug notebook-dl        # verbose
@@ -151,7 +193,18 @@ cd "$(notebook-dl)"                   # stdout is the path it wrote
 notebook-dl --json | jq '.stats'      # machine-readable run summary
 ```
 
-Exit status: `0` ok · `1` error · `2` not authenticated (run `notebook-dl --login`).
+## Exit status
+
+- `0`: the run finished. Individual sources, notes, originals or artifacts that
+  failed are counted in `stats.failed` of the manifest and logged, but do not
+  change the exit status as long as at least one notebook was exported.
+- `1`: `notebooklm-py` is not installed; no notebook is selected; every selected
+  notebook failed; or the run was interrupted.
+- `2`: not authenticated, or the stored session was rejected (run
+  `notebook-dl --login`); `--login` with no display found no signed-in browser;
+  or bad usage.
+- With `--login` or `--login-from`: the exit status of the `notebooklm login`
+  command it runs, or `2` as above.
 
 ## See also
 

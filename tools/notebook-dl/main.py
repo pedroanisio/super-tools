@@ -68,10 +68,11 @@ so this works as an incremental backup you can cron.
 #             notebook.json          id, title, created_at, counts
 #             sources/_index.json    every source's metadata
 #             sources/NNN-<slug>.md  each source's FULL TEXT (front-mattered)
+#             sources/originals/NNN-<slug>.pdf|html|url|bin    (--originals)
 #             notes/_index.json      every note's metadata
 #             notes/NNN-<slug>.md    each note's content
 #             chat.md, chat.json     conversation history      (--chat)
-#             artifacts/…            audio/video/report/quiz…  (--artifacts)
+#             artifacts/<kind>-<slug>.<ext>  audio/video/report… (--artifacts)
 #         <out>/manifest.json        one record per notebook + run stats
 #
 #     Runs are incremental: a file that already exists and is non-empty is left
@@ -106,14 +107,24 @@ so this works as an incremental backup you can cron.
 #                                          # over SSH: import a local session)
 #     notebook-dl --login-from firefox     # headless: take Firefox's session
 #     notebook-dl --list                   # what do I have?
-#     notebook-dl                          # back up everything -> var/out/…
-#     notebook-dl -o ~/vault/notebooklm    # back up everything into a vault
+#     notebook-dl                          # all notebooks, text only -> var/out/…
+#     notebook-dl --all -o ~/vault/notebooklm  # full backup into a vault
 #     notebook-dl "Thesis" --artifacts     # one notebook, with its audio/video
 #     notebook-dl --list --json | jq -r '.[].title'
 # EXIT STATUS
-#     0  ok      1  error      2  not authenticated (run: notebook-dl --login)
+#     0  ok, including runs where some items failed but at least one notebook
+#        was exported (failures are counted in the manifest's stats.failed)
+#     1  notebooklm-py missing, no notebook selected, every notebook failed,
+#        or interrupted
+#     2  not authenticated or session rejected (run: notebook-dl --login),
+#        no signed-in browser found by --login, or bad usage
+#     With --login/--login-from: the exit status of `notebooklm login`.
 # ENVIRONMENT
-#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
+#     ST_ROOT, ST_VAR, ST_RUN_ID — exported by the launcher; ST_VAR and ST_RUN_ID
+#     set the default output directory. ST_LOG_LEVEL (debug|info|warn|error,
+#     default info) sets the stderr log level; the launcher does not set it.
+#     DISPLAY / WAYLAND_DISPLAY — when neither is set, --login imports a session
+#     from a local browser instead of launching one.
 #     Auth/session state lives in ~/.notebooklm/ (managed by notebooklm-py).
 # KEYWORDS
 #     notebooklm notebook google backup export download sources notes archive
