@@ -97,6 +97,18 @@ check("extract: chunk count", len(parts) == 4 and parts[-1][2] == 4)
 check("extract: full coverage", parts[-1][3].endswith("x") and
       sum(1 for _ in parts) == parts[0][2])
 
+# 6) --help states where bundles and the cross-run ledger actually land:
+#    bundles in <outdir>/<run-id>/, series_state.json in <outdir> itself.
+import subprocess
+_help = subprocess.run([sys.executable, str(Path(__file__).parent / "main.py"), "--help"],
+                       capture_output=True, text=True, check=True).stdout
+_help = " ".join(_help.split())
+check("help: --outdir is the base dir, bundles go under <run-id>",
+      "bundles go to DIR/<run-id>/" in _help
+      and "default: var/out/deep-dive/<run-id>/" not in _help)
+check("help: --ledger default is <outdir>/series_state.json",
+      "(default: <outdir>/series_state.json)" in _help)
+
 n_fail = sum(1 for _, c in OK if not c)
 print(f"\n{len(OK) - n_fail}/{len(OK)} passed")
 sys.exit(1 if n_fail else 0)

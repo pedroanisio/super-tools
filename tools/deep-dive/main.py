@@ -1601,9 +1601,13 @@ def main():
     ap.add_argument("--batch", type=int, default=1, help="N unique episodes")
     ap.add_argument("--manifest", default="",
                     help='file, one episode per line: "src1,src2[|focus]"')
-    ap.add_argument("--ledger", default="", help="series state path")
+    ap.add_argument("--ledger", default="",
+                    help="cross-run series state (novelty ledger) path "
+                         "(default: <outdir>/series_state.json)")
     ap.add_argument("--outdir", default="",
-                    help="output dir (default: var/out/deep-dive/<run-id>/)")
+                    help="base output dir: bundles go to DIR/<run-id>/ "
+                         "(DIR/ep_NNN/<run-id>/ with several episodes) "
+                         "(default: var/out/deep-dive)")
     ap.add_argument("--seed", type=int, default=0, help="series base seed")
     ap.add_argument("--plan-candidates", type=int, default=3,
                     help="best-of-N adversarially judged plans")
