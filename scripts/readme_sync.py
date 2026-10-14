@@ -45,7 +45,7 @@ TREE_DESCRIPTIONS: dict[str, str] = {
     "lib/": "shared shell helpers (common.sh: logging, var/ paths, run ids)",
     "super_tools/": "Python API for discovering and running tools",
     "tests/": "repo unittest suite (make test)",
-    "scripts/": "repo maintenance scripts (readme_sync.py: make docs; md_links.py, changelog_check.py: make conform)",
+    "scripts/": "repo maintenance scripts (readme_sync.py: make docs; md_links.py, changelog_check.py, docstring_ratchet.py: make conform)",
     "docs/": "design notes and shared JSON schemas",
     "frontend/": "Flask web app for document vaults (see frontend/README.md)",
     "var/": "ALL ephemeral output — git-ignored, never committed",

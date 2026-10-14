@@ -21,7 +21,7 @@ super-tools/
   lib/                  # shared shell helpers (common.sh: logging, var/ paths, run ids)
   super_tools/          # Python API for discovering and running tools
   tests/                # repo unittest suite (make test)
-  scripts/              # repo maintenance scripts (readme_sync.py: make docs; md_links.py, changelog_check.py: make conform)
+  scripts/              # repo maintenance scripts (readme_sync.py: make docs; md_links.py, changelog_check.py, docstring_ratchet.py: make conform)
   docs/                 # design notes and shared JSON schemas
   frontend/             # Flask web app for document vaults (see frontend/README.md)
   var/                  # ALL ephemeral output — git-ignored, never committed
@@ -396,7 +396,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make check` | the gate (default goal): conform + lint + test |
 | `make check-all` | the gate + the heavier per-tool pytest suites (test-tools) |
 | `make venv` | guard the other targets run first: fail unless .venv exists (./setup.sh creates it) |
-| `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, and every CHANGELOG.md is well formed |
+| `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, every CHANGELOG.md is well formed and docstring coverage holds its floors |
 | `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
 | `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
 | `make test-tools` | heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |

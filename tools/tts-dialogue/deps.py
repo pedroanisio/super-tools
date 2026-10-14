@@ -119,6 +119,8 @@ class ProbeError(RuntimeError):
 
 @dataclass(frozen=True)
 class QaProbe:
+    """What the qa probe found in the venv: the installed faster-whisper and av, and whether a sample decoded."""
+
     faster_whisper: str | None  # installed version; None = not installed
     av: str | None  # installed version; None = not installed
     error: str | None  # import/decode failure; None = decoded a sample
