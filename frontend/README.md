@@ -1,5 +1,7 @@
 # Vaults — Flask webapp
 
+Part of [super-tools](../README.md).
+
 A small Flask app to **CRUDL document vaults** and upload files into them
 (PDF, EPUB, TXT, HTML, Markdown, DOC/DOCX, and more).
 

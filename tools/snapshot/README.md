@@ -13,6 +13,8 @@ verified: ["https://example.com", "https://en.wikipedia.org/wiki/Screenshot"]
 
 # snapshot
 
+Part of [super-tools](../../README.md).
+
 Capture a **complete, high-resolution, full-page** snapshot of any URL.
 
 ## Install

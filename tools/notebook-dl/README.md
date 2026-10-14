@@ -1,5 +1,7 @@
 # notebook-dl
 
+Part of [super-tools](../../README.md).
+
 Back up your **Google NotebookLM** notebooks to local files — source full text,
 notes, chat history, and (opt-in) generated artifacts.
 

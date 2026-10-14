@@ -1,5 +1,7 @@
 # deep-dive
 
+Part of [super-tools](../../README.md).
+
 Generate a two-host **"Audio Overview"-style deep-dive script** (NotebookLM-style
 podcast) from one or more source documents, ready to hand to a dialogue TTS model.
 

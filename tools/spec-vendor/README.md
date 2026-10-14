@@ -1,5 +1,7 @@
 # spec-vendor
 
+Part of [super-tools](../../README.md).
+
 Vendor a **catalog of specifications** into a directory tree, stamping every
 file with SHA-256 provenance so downstream claims are auditable against the
 exact bytes of the spec they encode — with fetch robustness (fallback URLs, a

@@ -13,6 +13,8 @@ verified: ["https://example.com", "https://en.wikipedia.org/wiki/Cat"]
 
 # page-archive
 
+Part of [super-tools](../../README.md).
+
 Save the **fully-rendered DOM** of a URL plus **every asset the browser fetched**
 (CSS, JS, images, fonts), rewritten so the result opens **offline**.
 

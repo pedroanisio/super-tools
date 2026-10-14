@@ -1,5 +1,7 @@
 # karaoke-subs
 
+Part of [super-tools](../../README.md).
+
 Word-level **karaoke ASS** subtitles from audio via faster-whisper — each word
 fills with the highlight color as it's spoken (`\kf`).
 

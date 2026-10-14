@@ -1,5 +1,7 @@
 # nlp-extract
 
+Part of [super-tools](../../README.md).
+
 Extract **all POS tags and named entities (NER)** from a URL — or any text — with spaCy.
 
 It takes the readable text of a page and runs a part-of-speech tagging + named-entity

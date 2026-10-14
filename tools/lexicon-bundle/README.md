@@ -1,5 +1,7 @@
 # lexicon-bundle
 
+Part of [super-tools](../../README.md).
+
 Merge the **type-level lexicons** of many documents into **one unified lexicon** with
 **full provenance** — a single bundled file ready to become RDF later.
 

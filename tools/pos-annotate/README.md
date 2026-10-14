@@ -1,5 +1,7 @@
 # pos-annotate
 
+Part of [super-tools](../../README.md).
+
 Add a **POS / NER / noun-phrase layer** to a [`doc-envelope`](../doc-envelope/) document —
 keeping every paragraph's stable address.
 

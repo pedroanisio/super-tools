@@ -1,5 +1,7 @@
 # transcribe
 
+Part of [super-tools](../../README.md).
+
 Local audio/video → text/SRT/VTT/JSON via **faster-whisper** (no API key, offline).
 
 ```sh

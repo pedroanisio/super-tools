@@ -1,5 +1,7 @@
 # docray-html
 
+Part of [super-tools](../../README.md).
+
 Schema-aware renderer for **pdf-extract** output. Give it any JSON that
 pdf-extract emits and it figures out what the JSON *is* — by reading the
 pdf-extract JSON Schemas as its source of truth — validates it against the

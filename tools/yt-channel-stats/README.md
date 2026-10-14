@@ -1,5 +1,7 @@
 # yt-channel-stats
 
+Part of [super-tools](../../README.md).
+
 Public stats for any YouTube channel via **yt-dlp** — no API key, nothing downloaded.
 
 ```sh

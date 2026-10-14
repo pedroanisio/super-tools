@@ -1,5 +1,7 @@
 # pdf-extract
 
+Part of [super-tools](../../README.md).
+
 Extract bibliographic evidence from a PDF and emit a **formal DataCite
 Metadata Schema 4.5 instance** — kernel XML that validates against the
 official XSD (`schema.datacite.org/meta/kernel-4.5/metadata.xsd`), plus a
