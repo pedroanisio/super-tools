@@ -171,7 +171,7 @@ test-node:
 	echo "==> test: node suites (tools/*/test/*.test.ts)"
 	for d in $$(find tools -maxdepth 2 -type d -name test | sort); do
 	  ls "$$d"/*.test.ts >/dev/null 2>&1 || continue
-	  if out=$$( node --test --disable-warning=ExperimentalWarning "$$d"/*.test.ts 2>&1 ); then
+	  if out=$$( node --test --test-reporter=spec --disable-warning=ExperimentalWarning "$$d"/*.test.ts 2>&1 ); then
 	    echo "  PASS $$d ($$(printf '%s\n' "$$out" | grep -oE '^ℹ pass [0-9]+' | grep -oE '[0-9]+') passed)"
 	  else
 	    echo "  FAIL $$d"
