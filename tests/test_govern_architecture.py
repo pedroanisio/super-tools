@@ -39,8 +39,8 @@ class DocumentTest(unittest.TestCase):
             self.assertIn(heading, doc)
 
     def test_every_front_door_has_an_actor_level_with_it(self):
-        self.assertEqual([c.key for c in ga.DOORS], ["cli", "remote", "events"])
-        self.assertEqual(len(ga.ACTORS), 5)
+        self.assertEqual([c.key for c in ga.DOORS], ["cli", "remote", "events", "peer"])
+        self.assertEqual(len(ga.ACTORS), 6)
 
     def test_every_token_sink_in_the_frame_is_in_the_document(self):
         doc = (ROOT / "tools" / "govern" / "ARCHITECTURE.md").read_text()

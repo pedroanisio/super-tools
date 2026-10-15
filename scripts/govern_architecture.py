@@ -79,11 +79,13 @@ ACTORS = [
          "Follows lanes; signs approvals and instructions. Cannot advance a lane.", OWNER),
     Card("external", "External systems", "CI · providers · adapters",
          "Deliver correlated events to waiting stages.", EXECUTION),
+    Card("peer-host", "Peer host", "NAME@PEER · govern-peer/1",
+         "Signed queue delivery; execution policy stays local.", MODEL),
     Card("runners", "Headless runners", "codex exec · claude -p · grok",
          "One sealed session per queued message.", MODEL),
 ]
 
-# The front doors: every way into govern, each ending in the same lane transactions.
+# The front doors: lane transactions and signed queue delivery.
 DOORS = [
     Card("cli", "govern CLI", "bin/govern → govern.ts",
          "One short process per command: strict flags, lane lock, ledger append.", CONTROL),
@@ -91,6 +93,8 @@ DOORS = [
          "Loopback, else TLS. Token-authenticated reads; actions signed on the phone.", OWNER),
     Card("events", "event-listen  :5001", "event-server.ts",
          "Loopback only. Bearer token, at most 64 KiB of typed JSON, deduplicated by id.", EXECUTION),
+    Card("peer", "peer serve  :5003", "peer.ts · govern-peer/1",
+         "Loopback; tunnel TLS. Ed25519, 256 KiB; local recipient/project grants.", MODEL),
 ]
 
 SUBSYSTEMS = [
@@ -112,8 +116,8 @@ SUBSYSTEMS = [
          "Profiles grant capabilities by side effect: read, write, spend, publish, push.", MODEL),
     Card("conversations", "Conversations", "conversation*.ts (7 modules)",
          "Durable serial turns, streamed events, cancellation, explicit recovery.", MODEL),
-    Card("queue", "Task queue", "queue.ts · replycheck.ts · sessions.ts · grokhome.ts",
-         "One sealed session per message; a reply is filed only when checked.", MODEL),
+    Card("queue", "Task queue", "queue · replycheck · sessions · grokhome · peer",
+         "Checked replies; signed relay between hosts; execution policy stays local.", MODEL),
     Card("gates", "Owner gates", "approval.ts",
          "Sessions work lanes; only words the owner typed approve a gate.", OWNER),
     Card("surfaces", "Owner surfaces and measurement", "desk · remote* · artifacts · usage · tune · decide",
@@ -137,7 +141,7 @@ STATE_TREE = """<workspace>/.govern/
 └─ state/
    ├─ conversations/
    ├─ lane-locks/ locks/
-   ├─ remote/
+   ├─ remote/ peer/
    └─ ledger.jsonl"""
 
 STATE_NOTES = [
@@ -183,8 +187,8 @@ MEASURE = ("Measured, not assumed", "govern ctx · tune · usage",
 SINK = "#F85149"
 
 # How actors and front doors share rows: each actor sits level with its door, so every arrow is a straight run.
-ROW_HEIGHTS: list[float | None] = [190, 190, 272, 226, None]   # None takes what is left
-DOOR_ROWS = {"cli": (0, 1), "remote": (2, 2), "events": (3, 3)}  # door -> first and last row it spans
+ROW_HEIGHTS: list[float | None] = [150, 160, 190, 170, 180, None]   # None takes what is left
+DOOR_ROWS = {"cli": (0, 1), "remote": (2, 2), "events": (3, 3), "peer": (4, 4)}  # door -> first and last row it spans
 # (row, direction, colour, label, label width, dashed); "in": actor -> door, "out": grid -> actor through a row with
 # no door, "both": a pair of arrows between actor and door.
 LINKS = [
@@ -192,11 +196,12 @@ LINKS = [
     (1, "in", CONTROL, "govern <cmd>", 128, False),
     (2, "in", OWNER, "HTTPS", 110, True),
     (3, "in", EXECUTION, "POST", 110, False),
-    (4, "out", MODEL, "dispatch", 130, False),
+    (4, "both", MODEL, "HTTPS", 110, True),
+    (5, "out", MODEL, "dispatch", 130, False),
 ]
-CAPTION_ROW: int | None = 4     # the doors' caption goes in this row of the doors column (None: no caption)
-CARD_SIZES = (32, 26)           # title and body size of actor and door cards
-HEADER_META = "govern.ts + 48 lib modules · 2 servers · no daemon"
+CAPTION_ROW: int | None = None     # the doors' caption goes in this row of the doors column (None: no caption)
+CARD_SIZES = (27, 22)           # title and body size of actor and door cards
+HEADER_META = "govern.ts + 49 lib modules · 3 servers · no daemon"
 TREE_SIZE = 27                  # font size of the state tree
 GRID_ROWS = ["control", "execution", "model work", "hand-off and owner"]   # what each grid row holds
 DRAFT_NOTE: str | None = None   # a banner across the header, for drafts of unmerged work
