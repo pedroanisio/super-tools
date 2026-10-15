@@ -23,6 +23,10 @@ here and a rule stated in any later section.
    *(Feedback is not a source of truth)*
 6. **Conventions** — language, formatting, naming, versioning.
    *(Code quality, Version control, Architecture decisions, Conventions)*
+7. **Agent orchestration** — all agentic work runs through `govern`; Codex
+   is the default agent engine. *(Agent orchestration)*
+8. **Permission outside govern** — operating outside `govern` requires the
+   operator's permission. *(Agent orchestration)*
 
 The sections each rank covers are named in parentheses. Operator-reserved
 paths (see *Agent operating rules*) sit outside this ordering: no rule here,
@@ -294,6 +298,16 @@ Feedback — from the operator, reviewers, or other agents — must be
   unit is not.
 - **Never provide time estimates** (hours/days/weeks). Use complexity:
   XS / S / M / L / XL.
+
+---
+
+## Agent orchestration
+
+- All agentic work runs through `govern`: the work belongs to a govern lane,
+  and work handed to another agent is dispatched through govern (`govern work`,
+  `govern task send`).
+- Codex is the default agent engine.
+- Operating outside `govern` requires the operator's permission.
 
 ---
 
