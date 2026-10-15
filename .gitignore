@@ -58,3 +58,5 @@ generated/doc-hygiene/govern/doc-quarantine.sh
 generated/doc-hygiene/govern/doc-hygiene-report.md
 generated/doc-hygiene/govern/quarantine-manifest.json
 AGENT.md
+
+generated/govern-package/
