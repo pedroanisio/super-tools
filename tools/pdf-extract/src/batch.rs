@@ -100,7 +100,7 @@ fn slice_object<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 /// Cheaply read the `document.scanned` / `document.text_coverage` rollup from a
 /// finished gzip bundle. Bounded: decompresses at most ~16 KiB — the document
 /// core serializes first, so this never touches the (possibly huge) body.
-pub(crate) fn peek_document(gz: &Path) -> Option<DocPeek> {
+fn peek_document(gz: &Path) -> Option<DocPeek> {
     let f = std::fs::File::open(gz).ok()?;
     let mut dec = flate2::read::GzDecoder::new(f);
     let mut buf = Vec::new();
@@ -299,7 +299,7 @@ pub fn run_batch(cfg: BatchConfig) -> std::io::Result<BatchSummary> {
     let mut files: Vec<(PathBuf, u64)> = Vec::new();
     discover(&cfg.input_dir, &mut files)?;
     // LPT: largest first, so the longest jobs never form a tail.
-    files.sort_by(|a, b| b.1.cmp(&a.1));
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
     let total = files.len();
     eprintln!(
         "batch: {total} pdf(s), {} worker(s), timeout {}s, out {}",

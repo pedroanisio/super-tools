@@ -310,9 +310,7 @@ pub fn normalize_doi(raw: &str) -> Option<String> {
 
 // ─── Convenience for provenance rows ─────────────────────────────────
 
-pub fn best<'a>(
-    candidates: &'a [(String, Source, f32)],
-) -> Option<(&'a str, Source, f32)> {
+pub fn best(candidates: &[(String, Source, f32)]) -> Option<(&str, Source, f32)> {
     // Strictly-greater fold: on confidence ties the FIRST occurrence wins
     // (document order — front matter beats reference lists).
     candidates

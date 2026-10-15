@@ -63,7 +63,7 @@ impl TextQuality {
             .fold((0u64, 0u64), |(n, ch), t| (n + 1, ch + t.chars().count() as u64));
         let mean_token_len = if tok_n > 0 { tok_chars as f64 / tok_n as f64 } else { 0.0 };
         let plausible = (total >= 500)
-            .then(|| space_ratio >= 0.05 && mean_token_len <= 20.0);
+            .then_some(space_ratio >= 0.05 && mean_token_len <= 20.0);
         Self { space_ratio, mean_token_len, plausible }
     }
 }

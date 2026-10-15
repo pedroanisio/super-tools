@@ -362,7 +362,7 @@ fn batch_processes_resumes_and_records_failures() {
     assert_eq!(rows.len(), 4);
     let corrupt = rows.iter().find(|r| r["path"].as_str().unwrap().contains("corrupt")).unwrap();
     assert_eq!(corrupt["status"], "failed");
-    assert!(corrupt["err"].as_str().unwrap_or("").len() > 0);
+    assert!(!corrupt["err"].as_str().unwrap_or("").is_empty());
 
     // Resume: everything completed is skipped; the corrupt one fails again.
     let s2 = pdf_extract::batch::run_batch(cfg).unwrap();
