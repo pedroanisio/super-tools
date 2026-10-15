@@ -39,8 +39,20 @@ class DocumentTest(unittest.TestCase):
             self.assertIn(heading, doc)
 
     def test_every_front_door_has_an_actor_level_with_it(self):
-        self.assertEqual([c.key for c in ga.DOORS], ["cli", "remote", "events", "peer"])
-        self.assertEqual(len(ga.ACTORS), 6)
+        self.assertEqual(sorted(ga.DOOR_ROWS), sorted(c.key for c in ga.DOORS))
+        self.assertEqual(sorted(ga.ACTOR_ROWS), sorted(c.key for c in ga.ACTORS))
+        entering = {row for row, kind, *_ in ga.LINKS if kind in ("in", "both")}
+        for key, (first, last) in ga.DOOR_ROWS.items():
+            rows = set(range(first, last + 1))
+            self.assertTrue(rows & entering, f"no actor arrow enters door {key}")
+            self.assertTrue(any(rows & set(range(a, b + 1)) for a, b in ga.ACTOR_ROWS.values()),
+                            f"no actor sits level with door {key}")
+
+    def test_the_dispatch_row_has_no_door_in_its_way(self):
+        door_rows = {r for first, last in ga.DOOR_ROWS.values() for r in range(first, last + 1)}
+        for row, kind, *_ in ga.LINKS:
+            if kind == "out":
+                self.assertNotIn(row, door_rows)
 
     def test_every_token_sink_in_the_frame_is_in_the_document(self):
         doc = (ROOT / "tools" / "govern" / "ARCHITECTURE.md").read_text()

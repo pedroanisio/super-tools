@@ -71,30 +71,32 @@ class Card:
 
 
 ACTORS = [
-    Card("owner", "Owner", "terminal · govern desk",
-         "Decides at gates in their own words; watches the desk.", OWNER),
     Card("session", "Working session", "Claude Code · Codex · Grok",
-         "Works one lane from its brief; SKILL.md is its manual.", CONTROL),
+         "Works one lane from its brief.", CONTROL),
+    Card("owner", "Owner", "terminal · desk · command center",
+         "Decides at gates in their own words; grants peers and mesh joins.", OWNER),
     Card("phone", "Paired phone", "Android app",
-         "Follows lanes; signs approvals and instructions. Cannot advance a lane.", OWNER),
+         "Follows lanes; signs approvals.", OWNER),
     Card("external", "External systems", "CI · providers · adapters",
-         "Deliver correlated events to waiting stages.", EXECUTION),
-    Card("peer-host", "Peer host", "NAME@PEER · govern-peer/1",
-         "Signed queue delivery; execution policy stays local.", MODEL),
+         "Deliver correlated events.", EXECUTION),
+    Card("mesh-hosts", "Mesh hosts", "NAME@HOST · 30-day certificates",
+         "Address agents across hosts; policy and runs stay local.", MODEL),
     Card("runners", "Headless runners", "codex exec · claude -p · grok",
-         "One sealed session per queued message.", MODEL),
+         "One sealed session per message.", MODEL),
 ]
 
-# The front doors: lane transactions and signed queue delivery.
+# The front doors: every way into govern's code.
 DOORS = [
     Card("cli", "govern CLI", "bin/govern → govern.ts",
          "One short process per command: strict flags, lane lock, ledger append.", CONTROL),
+    Card("center", "center serve  :5004", "center.ts · telemetry.ts",
+         "Loopback, bearer token; read-only.", OWNER),
     Card("remote", "remote serve  :5002", "remote*.ts · govern-remote/2",
-         "Loopback, else TLS. Token-authenticated reads; actions signed on the phone.", OWNER),
+         "Loopback, else TLS; signed actions.", OWNER),
     Card("events", "event-listen  :5001", "event-server.ts",
-         "Loopback only. Bearer token, at most 64 KiB of typed JSON, deduplicated by id.", EXECUTION),
-    Card("peer", "peer serve  :5003", "peer.ts · govern-peer/1",
-         "Loopback; tunnel TLS. Ed25519, 256 KiB; local recipient/project grants.", MODEL),
+         "Loopback; bearer token; typed JSON.", EXECUTION),
+    Card("peer", "peer serve  :5003", "peer.ts · mesh.ts · govern-peer/2",
+         "Ed25519-signed deliver, directory, telemetry; mesh join, sync.", MODEL),
 ]
 
 SUBSYSTEMS = [
@@ -116,12 +118,13 @@ SUBSYSTEMS = [
          "Profiles grant capabilities by side effect: read, write, spend, publish, push.", MODEL),
     Card("conversations", "Conversations", "conversation*.ts (7 modules)",
          "Durable serial turns, streamed events, cancellation, explicit recovery.", MODEL),
-    Card("queue", "Task queue", "queue · replycheck · sessions · grokhome · peer",
-         "Checked replies; signed relay between hosts; execution policy stays local.", MODEL),
+    Card("queue", "Task queue", "queue · replycheck · sessions · grokhome · peer-id · peer · mesh · agents · "
+         "telemetry · center",
+         "Checked replies; signed relay across the mesh.", MODEL),
     Card("gates", "Owner gates", "approval.ts",
          "Sessions work lanes; only words the owner typed approve a gate.", OWNER),
     Card("surfaces", "Owner surfaces and measurement", "desk · remote* · artifacts · usage · tune · decide",
-         "The desk, the phone API, artifact digests, tokens per lane and segment.", OWNER),
+         "The desk, the phone API, artifact digests, token usage.", OWNER),
 ]
 
 STATE_TREE = """<workspace>/.govern/
@@ -141,7 +144,15 @@ STATE_TREE = """<workspace>/.govern/
 └─ state/
    ├─ conversations/
    ├─ lane-locks/ locks/
-   ├─ remote/ peer/
+   ├─ remote/
+   ├─ peer/
+   │  ├─ host.json
+   │  ├─ peers.json
+   │  ├─ mesh.json
+   │  ├─ mesh-registrar.json
+   │  ├─ agents.json
+   │  ├─ received.json
+   │  └─ directory.json
    └─ ledger.jsonl"""
 
 STATE_NOTES = [
@@ -187,22 +198,25 @@ MEASURE = ("Measured, not assumed", "govern ctx · tune · usage",
 SINK = "#F85149"
 
 # How actors and front doors share rows: each actor sits level with its door, so every arrow is a straight run.
-ROW_HEIGHTS: list[float | None] = [150, 160, 190, 170, 180, None]   # None takes what is left
-DOOR_ROWS = {"cli": (0, 1), "remote": (2, 2), "events": (3, 3), "peer": (4, 4)}  # door -> first and last row it spans
+ROW_HEIGHTS: list[float | None] = [124, 124, 136, 146, 136, 166, None]   # None takes what is left
+ACTOR_ROWS = {"session": (0, 0), "owner": (1, 2), "phone": (3, 3), "external": (4, 4), "mesh-hosts": (5, 5),
+              "runners": (6, 6)}   # actor -> first and last row it spans
+DOOR_ROWS = {"cli": (0, 1), "center": (2, 2), "remote": (3, 3), "events": (4, 4), "peer": (5, 5)}  # door -> first and last row it spans
 # (row, direction, colour, label, label width, dashed); "in": actor -> door, "out": grid -> actor through a row with
 # no door, "both": a pair of arrows between actor and door.
 LINKS = [
-    (0, "in", OWNER, "commands", 124, False),
-    (1, "in", CONTROL, "govern <cmd>", 128, False),
-    (2, "in", OWNER, "HTTPS", 110, True),
-    (3, "in", EXECUTION, "POST", 110, False),
-    (4, "both", MODEL, "HTTPS", 110, True),
-    (5, "out", MODEL, "dispatch", 130, False),
+    (0, "in", CONTROL, "govern <cmd>", 128, False),
+    (1, "in", OWNER, "commands", 124, False),
+    (2, "in", OWNER, "browser", 110, False),
+    (3, "in", OWNER, "HTTPS", 110, True),
+    (4, "in", EXECUTION, "POST", 110, False),
+    (5, "both", MODEL, "HTTPS", 110, True),
+    (6, "out", MODEL, "dispatch", 130, False),
 ]
 CAPTION_ROW: int | None = None     # the doors' caption goes in this row of the doors column (None: no caption)
-CARD_SIZES = (27, 22)           # title and body size of actor and door cards
-HEADER_META = "govern.ts + 49 lib modules · 3 servers · no daemon"
-TREE_SIZE = 27                  # font size of the state tree
+CARD_SIZES = (26, 21)           # title and body size of actor and door cards
+HEADER_META = "govern.ts + 54 lib modules · 4 servers · no daemon"
+TREE_SIZE = 22                  # font size of the state tree
 GRID_ROWS = ["control", "execution", "model work", "hand-off and owner"]   # what each grid row holds
 DRAFT_NOTE: str | None = None   # a banner across the header, for drafts of unmerged work
 
@@ -345,7 +359,8 @@ def build(font_dir: Path = FONT_DIR) -> object:
     sw = WIDTH - m - sx
 
     # Actors and doors share rows, so every actor sits level with its door.
-    assert len(ROW_HEIGHTS) == len(ACTORS), "one row per actor"
+    assert sorted(ACTOR_ROWS) == sorted(c.key for c in ACTORS), "every actor has rows"
+    assert max(last for _, last in ACTOR_ROWS.values()) == len(ROW_HEIGHTS) - 1, "one height per row"
     fixed = sum(h for h in ROW_HEIGHTS if h is not None)
     rest = body_h - fixed - (len(ROW_HEIGHTS) - 1) * gap
     rows, y = [], body_y
@@ -358,8 +373,10 @@ def build(font_dir: Path = FONT_DIR) -> object:
 
     ts, bs = CARD_SIZES
     d.section(ax, top, aw, "Actors", OWNER)
-    for (ry, rh), c in zip(rows, ACTORS):
-        d.card(ax, ry, aw, rh, c, title_size=ts, body_size=bs)
+    for c in ACTORS:
+        first, last = ACTOR_ROWS[c.key]
+        ay0, ah_ = rows[first][0], rows[last][0] + rows[last][1] - rows[first][0]
+        d.card(ax, ay0, aw, ah_, c, title_size=ts, body_size=bs)
 
     d.section(fx, top, fw, "Front doors", CONTROL)
     door_mid = {}
