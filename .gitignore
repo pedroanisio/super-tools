@@ -53,3 +53,8 @@ generated/doc-hygiene/quarantine-summaries.md
 generated/doc-hygiene/doc-quarantine.sh
 generated/doc-hygiene/doc-hygiene-report.md
 generated/doc-hygiene/quarantine-manifest.json
+generated/doc-hygiene/govern/quarantine-summaries.md
+generated/doc-hygiene/govern/doc-quarantine.sh
+generated/doc-hygiene/govern/doc-hygiene-report.md
+generated/doc-hygiene/govern/quarantine-manifest.json
+AGENT.md
