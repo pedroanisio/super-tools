@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import importlib.util
-import runpy
 import contextlib
+import importlib.util
 import io
-from types import SimpleNamespace
 import json
 import os
-from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 # The repository self-test runner may use a venv without this tool's dependencies.
@@ -29,17 +29,17 @@ import numpy as np  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).parent))
+import measure as M  # noqa: E402
 from measure import (  # noqa: E402
     MeasureError,
+    audio,
+    camera,
+    events,
     measure,
     ocr_tracks,
-    camera,
     overlays,
-    events,
-    audio,
     scene_scores,
 )
-import measure as M  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "video_rea_cli", Path(__file__).parent / "main.py"
@@ -58,7 +58,7 @@ class VideoReaTests(unittest.TestCase):
         self.dir = Path(self.tmp.name)
 
     def clip(self, frames, fps=12):
-        path = self.dir / f'clip-{len(list(self.dir.glob("*.mkv")))}.mkv'
+        path = self.dir / f"clip-{len(list(self.dir.glob('*.mkv')))}.mkv"
         h, w = frames[0].shape[:2]
         p = subprocess.run(
             [
@@ -493,9 +493,10 @@ class VideoReaTests(unittest.TestCase):
         self.assertAlmostEqual(sprites[0]["t0"], 4 / 12, delta=1 / 12)
 
     def test_cli_script_entrypoint(self):
-        with patch.object(
-            sys, "argv", ["video-rea", "--help"]
-        ), contextlib.redirect_stdout(io.StringIO()) as output:
+        with (
+            patch.object(sys, "argv", ["video-rea", "--help"]),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 runpy.run_path(
                     str(Path(__file__).parent / "main.py"), run_name="__main__"

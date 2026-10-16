@@ -7,18 +7,18 @@ No scene, plate, sprite or audio assets are exported by this V1 module.
 from __future__ import annotations
 
 import csv
-from fractions import Fraction
 import io
 import json
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
-from typing import Any
 import uuid
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -592,7 +592,7 @@ def _similarity(
     Feature flow seeds large displacements; normalized photometric Gauss-Newton
     updates keep scale/rotation coupled throughout fitting (no affine projection).
     """
-    matrix = initial.astype(np.float64).copy()
+    matrix: np.ndarray = initial.astype(np.float64).copy()
     points = cv2.goodFeaturesToTrack(
         (reference * 255).astype(np.uint8), 400, 0.01, 7, mask=valid
     )
@@ -677,7 +677,7 @@ def camera(
     valid = cv2.erode(((1 - mask) * 255).astype(np.uint8), np.ones((9, 9), np.uint8))
     keys = [dict(t=times[0], scale=1.0, rotation=0.0, tx=0.0, ty=0.0, correlation=1.0)]
     limits = []
-    last = np.eye(2, 3, dtype=np.float32)
+    last: np.ndarray = np.eye(2, 3, dtype=np.float32)
     for f, t in zip(frames[1:], times[1:]):
         target = cv2.cvtColor(f, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
         try:
@@ -1067,11 +1067,11 @@ def events(
     OCR envelopes are excluded before segmentation. Uniform fills are recovered
     from the current image, so a disappearing strip never becomes the bar box.
     """
-    baseline = frames[0].astype(np.float32)
+    baseline: np.ndarray = frames[0].astype(np.float32)
     # Global plate colour support rejects misregistration of existing photo
     # texture while retaining newly introduced foreground colours.
-    palette = np.zeros((16, 16, 16), np.uint8)
-    bins = (frames[0] // 16).reshape(-1, 3)
+    palette: np.ndarray = np.zeros((16, 16, 16), np.uint8)
+    bins: np.ndarray = (frames[0] // 16).reshape(-1, 3)
     palette[bins[:, 0], bins[:, 1], bins[:, 2]] = 1
     padded = np.pad(palette, 1)
     palette = np.maximum.reduce(
@@ -1106,7 +1106,7 @@ def events(
             ] = 1
     tracks: list[JSON] = []
     for index, (frame, t) in enumerate(zip(frames, times)):
-        f = frame.astype(np.float32)
+        f: np.ndarray = frame.astype(np.float32)
         expected = baseline
         if camera_keys and len(camera_keys) > 1:
             vals = {
@@ -1127,7 +1127,7 @@ def events(
         valid_warp = np.ones((h, w), np.uint8)
         if camera_keys and len(camera_keys) > 1:
             valid_warp = cv2.warpAffine(valid_warp, matrix, (w, h))
-        colour_bins = frame // 16
+        colour_bins: np.ndarray = frame // 16
         novel = (
             palette[colour_bins[:, :, 0], colour_bins[:, :, 1], colour_bins[:, :, 2]]
             == 0
@@ -1677,7 +1677,7 @@ def measure(
         segment["t1"] -= start
     findings.append(sound)
     for i, f in enumerate(findings):
-        f["id"] = f"{f['kind']}-{i+1:04d}"
+        f["id"] = f"{f['kind']}-{i + 1:04d}"
     document = dict(
         schema="video-rea-evidence/1",
         schema_version="1.0.0",

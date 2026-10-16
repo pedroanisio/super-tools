@@ -155,7 +155,7 @@ class V1bTests(unittest.TestCase):
             f = np.full((180, 280, 3), 35, np.uint8)
             cv2.putText(
                 f,
-                f"{8+i*2}.00%",
+                f"{8 + i * 2}.00%",
                 (45, 75),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 1,
@@ -173,12 +173,13 @@ class V1bTests(unittest.TestCase):
             run.calls += 1
             return (
                 "level\tblock_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n"
-                f"5\t1\t1\t1\t45\t50\t150\t30\t99\t{8+idx*12}.00%\n"
+                f"5\t1\t1\t1\t45\t50\t150\t30\t99\t{8 + idx * 12}.00%\n"
             ).encode()
 
         run.calls = 0
-        with patch("measure.shutil.which", return_value="/fake/tesseract"), patch(
-            "measure._run", side_effect=run
+        with (
+            patch("measure.shutil.which", return_value="/fake/tesseract"),
+            patch("measure._run", side_effect=run),
         ):
             ev = M.measure(path, 0, 2.5, "own", self.dir / "out")
         texts = [f for f in ev["findings"] if f["kind"] == "text"]
