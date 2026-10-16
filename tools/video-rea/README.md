@@ -2,7 +2,7 @@
 
 [Back to super-tools](../../README.md)
 
-Measure a local video interval into evidence about its structure. V1 writes
+Measure a local video interval into evidence about its structure. V1b writes
 `evidence.json` and `contact-sheet.png`; it runs on a CPU without a network,
 GPU, API key, or scene renderer.
 
@@ -20,7 +20,7 @@ local venv, falling back to `python3.12`.
 `--rights own|licensed|third-party` is required. Third-party measurements use
 study mode: evidence remains complete, including OCR and the contact sheet,
 but no source-derived scene assets or scene are exported. The contact sheet is
-analysis evidence, not an authoring asset. V1 emits no scene for any rights mode.
+analysis evidence, not an authoring asset. V1b emits no scene for any rights mode.
 The evidence records the rights and the asset policy for downstream consumers.
 
 Outputs default to `generated/video-rea/<random-run-id>/`; `-o DIR` overrides
@@ -32,22 +32,29 @@ syntax errors use argparse's usage message and the same status).
 ## Evidence contract
 
 [JSON Schema 1.0.0](evidence-1.0.0.schema.json) describes the
-`video-rea-evidence/1` envelope. Every finding carries an ID, kind, source-time
-interval, value, method, evidence frame timestamps and metrics, confidence,
-and explicit limitations. All timestamps are source seconds; boxes are
+`video-rea-evidence/1` envelope. Every finding carries an ID, kind, interval-relative
+time range, value, method, evidence frame timestamps and metrics, confidence,
+and explicit limitations. Finding timestamps are frame index / FPS relative to the selected interval.
+The project retains `pts_offset` (stream PTS minus frame / FPS) and
+`source_start_frame`; shot score rows retain original `pts`. The top-level
+`interval` records the requested source interval. Boxes are
 `[x, y, width, height]` in original source pixels. Camera rotation is degrees;
 transforms map the first frame of each shot into a sampled frame, with scale
 about the image origin. Project FPS is an exact rational string.
 
+All frame reads, including source-resolution geometry refinement, use ffmpeg
+raw RGB output rather than OpenCV's codec support. Project evidence metrics
+record `decoder: "ffmpeg"` and `decoded_frames` for the measured interval.
+
 | Kind | Measurement | Limits |
 | --- | --- | --- |
 | project | ffprobe dimensions, rational FPS, media duration and audio streams | Container duration may include padding; requested interval is recorded separately. |
-| shot | ffmpeg scene score for every frame and exact cut PTS; moderate-score sequences and luminance ramps flag possible gradual transitions | Flashes, camera moves and lighting changes can resemble edits. |
-| camera | OpenCV ECC on frames with longest edge <=480 px, overlay mask excluded; affine result projected to similarity; linear/eased key fit and residual | Sampled at 2 fps plus shot endpoints. Parallax and non-similarity motion violate the model. Unconverged frames have no invented transform. |
-| overlay | Stable rectangular edges and temporal attenuation; motion-exposed plate pixels provide least-squares colour/alpha and residual | If no plate is exposed, alpha uses a local texture-statistics estimate with an explicit identifiability limitation. Segmentation favors axis-aligned panels. |
+| shot | Every-frame ffmpeg scene score, plus frame-difference impulses corroborated by similarity displacement or falling correlation; cut metrics retain both signals | Flashes, rapid camera moves and lighting changes can resemble edits. An unobservable camera fit is not evidence of a hidden cut. |
+| camera | Normalized-correlation similarity with four coupled parameters, feature-flow initialization, static and appearing graphics excluded; reference-anchored, correlation-weighted linear/eased key fit and residual | Re-referenced at every cut, sampled at 2 fps plus shot endpoints. Samples retain rotation; composition keyframes set it to zero when every measured rotation is below 0.05 degrees. Parallax and non-similarity motion violate the model. Unconverged frames have no invented transform. |
+| overlay | Stable rectangular edges and temporal attenuation; motion-exposed plate pixels provide display-value robust least-squares colour/alpha, residual and sample count | If no plate is exposed, alpha uses a local texture-statistics estimate with an explicit identifiability limitation. Segmentation favors axis-aligned panels. |
 | text | tesseract TSV at 2 fps in overlay boxes (whole-frame fallback); overlap tracks, numeric counters, box height and colour estimate | OCR and colour can be inaccurate; exact font and sub-sample text-change times are not recovered. |
-| shape | Frame-rate residual regions, uniform-colour occupancy, first observed appearance, bounding boxes and linear growth fit | Events must differ from the shot reference; overlapping regions and registration error can merge/misclassify tracks. |
-| sprite | Other residual components, boxes and first-to-full bounding-box reveal interval | Heuristic structural measurements; no sprite assets are extracted. |
+| shape | Frame-rate connected regions and current-frame fills; source-resolution edge refinement, persistent boxes and piecewise size velocities cover appear, grow and shrink | Solid fills already present at shot start can be tracked. Overlapping regions and registration error can merge/misclassify tracks. |
+| sprite | Camera-compensated residuals with reference-colour support rejected, overlay/text envelopes excluded, and same-stroke fragments merged; per-frame boxes, drift and first sustained size-plateau reveal interval (95% area fallback) | OCR envelopes are excluded before detection. Touching/occluded regions may merge; foreground colours already present in the reference palette can be missed; no sprite assets are extracted. |
 | audio | First audio stream downmixed to 16 kHz mono, RMS/peak dBFS and 20 ms silence windows | RMS is not LUFS; silence means below -45 dBFS for >=100 ms. |
 
 Transcription is optional and strictly offline. Install `faster-whisper` separately
@@ -67,9 +74,18 @@ The `check` target uses the repository's development tools `ruff`, `mypy` and
 target. Coverage gates are 80% for measurements and 60% for the CLI, with branch
 instrumentation enabled. Tests synthesize numpy frames and encode them through
 ffmpeg with lossless FFV1, then measure their known geometry and event timing.
+An AV1 regression uses libsvtav1 when available (another local AV1 encoder
+otherwise), checks the decoded count against ffprobe and an exact-frame cut,
+and exercises source-resolution refinement with OpenCV decoding forbidden.
+It skips only when ffmpeg lists no AV1 encoder.
 OCR protocol tests use a local fake tesseract; transcription tests use a local
 fake model. Real recognition quality requires those optional system/model
 resources and is separate from protocol verification.
 
+V1b regressions include a reframed-photo cut, per-shot rotation handling, a zooming
+plate beneath a translucent panel, shrinking bars, counter churn excluded from
+sprites, and five revealing strokes that drift. These are synthetic checks;
+the argon golden numbers are not verified by this suite.
+
 No scene rendering, authoring, model refinement or acceptance-fixture fetching
-is implemented in V1. Those commands belong to V2–V4.
+is implemented in V1b. Those commands belong to V2–V4.

@@ -1,4 +1,4 @@
-"""Local video measurements with explicit uncertainty and source-time evidence.
+"""Local video measurements with explicit uncertainty and interval-relative evidence.
 
 Camera transforms map the first frame of each shot into the current frame.
 No scene, plate, sprite or audio assets are exported by this V1 module.
@@ -112,6 +112,8 @@ def scene_scores(path: Path, stream: int, start: float, end: float) -> list[JSON
             "1",
             "-i",
             str(path),
+            "-t",
+            str(end + 1),
             "-map",
             f"0:{stream}",
             "-an",
@@ -142,6 +144,7 @@ def scene_scores(path: Path, stream: int, start: float, end: float) -> list[JSON
 def _decode(
     path: Path, stream: JSON, rows: list[JSON]
 ) -> tuple[list[np.ndarray], float]:
+    """Decode every selected frame with ffmpeg, independent of OpenCV codecs."""
     width, height = stream["width"], stream["height"]
     factor = min(1.0, 480 / max(width, height))
     w, h = max(2, round(width * factor)), max(2, round(height * factor))
@@ -163,6 +166,8 @@ def _decode(
             graph,
             "-fps_mode",
             "passthrough",
+            "-frames:v",
+            str(len(rows)),
             "-pix_fmt",
             "rgb24",
             "-f",
@@ -205,15 +210,76 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
     # Stable panel edges survive a median of *signed* spatial derivatives;
     # moving texture cancels. Closing assembles a panel's four edges.
     med = np.median(gray, axis=0).astype(np.uint8)
-    edges = cv2.Canny(med, 25, 65)
+    contrast = float(np.clip(np.percentile(gray, 75) / 128, 0.15, 1))
+    edges = cv2.Canny(med, 25 * contrast, 65 * contrast)
     edges = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     candidates = []
+    strong_rectangles = []
     for c in contours:
         x, y, bw, bh = cv2.boundingRect(c)
         area = cv2.contourArea(c)
         if bw >= 20 and bh >= 15 and bw * bh < h * w * 0.7 and area > bw * bh * 0.65:
             candidates.append([x, y, bw, bh])
+    # Long horizontal boundaries survive photo texture and text interruptions.
+    # Recover the other sides from median vertical derivatives between them.
+    lines = cv2.HoughLinesP(
+        edges,
+        1,
+        np.pi / 180,
+        max(20, w // 10),
+        minLineLength=max(20, w // 3),
+        maxLineGap=10,
+    )
+    # Row derivatives have h-1 entries, so a line on the first or last image
+    # row has no derivative of its own and cannot bound a panel.
+    horizontal = sorted(
+        set(
+            y
+            for y in (
+                int(round((y1 + y2) / 2))
+                for x1, y1, x2, y2 in ([] if lines is None else lines.reshape(-1, 4))
+                if abs(y2 - y1) <= 1
+            )
+            if 1 <= y <= h - 2
+        )
+    )
+    for top in horizontal:
+        for bottom in horizontal:
+            if not 15 < bottom - top < h * 0.7:
+                continue
+            dx = np.median(
+                np.abs(np.diff(med[top + 2 : bottom - 1].astype(float), axis=1)), axis=0
+            )
+            sides = np.flatnonzero(dx > max(5, float(np.median(dx)) * 5))
+            groups = np.split(sides, np.where(np.diff(sides) > 2)[0] + 1)
+            positions = [int(g[np.argmax(dx[g])]) + 1 for g in groups if len(g)]
+            for left, right in zip(positions, positions[1:]):
+                if (
+                    right - left > w * 0.3
+                    and (right - left) * (bottom - top) < h * w * 0.7
+                ):
+                    dy = np.abs(np.diff(med.astype(float), axis=0))
+                    if min(
+                        np.median(dy[top, left:right]),
+                        np.median(dy[bottom, left:right]),
+                    ) > max(3, 12 * contrast):
+                        signed_x = np.diff(med.astype(float), axis=1)
+                        signed_y = np.diff(med.astype(float), axis=0)
+                        top_sign = np.median(signed_y[top, left:right])
+                        bottom_sign = np.median(signed_y[bottom, left:right])
+                        left_sign = np.median(signed_x[top + 2 : bottom - 1, left - 1])
+                        right_sign = np.median(
+                            signed_x[top + 2 : bottom - 1, right - 1]
+                        )
+                        if (
+                            top_sign * bottom_sign < 0
+                            and left_sign * right_sign < 0
+                            and top_sign * left_sign > 0
+                        ):
+                            rectangle = [left, top + 1, right - left, bottom - top]
+                            candidates.append(rectangle)
+                            strong_rectangles.append(rectangle)
     # Temporal contrast provides a second detector when fill edges are weak.
     variation = np.std(gray, axis=0)
     typical = float(np.median(variation))
@@ -233,6 +299,7 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
     result = []
     mask = np.zeros((h, w), np.uint8)
     for box in sorted(candidates, key=lambda b: b[2] * b[3], reverse=True):
+        box = refine_panel(frames[0], box, 2)
         x, y, bw, bh = box
         if np.mean(mask[y : y + bh, x : x + bw]) > 0.5:
             continue
@@ -243,7 +310,7 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
         ring[
             max(0, y - 15) : min(h, y + bh + 15), max(0, x - 15) : min(w, x + bw + 15)
         ] = True
-        ring[y : y + bh, x : x + bw] = False
+        ring[max(0, y - 3) : y + bh + 3, max(0, x - 3) : x + bw + 3] = False
         if inside.sum() < 20 or ring.sum() < 20:
             continue
         lap = np.stack([cv2.Laplacian(g, cv2.CV_32F) for g in gray])
@@ -251,6 +318,27 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
         energy_out = float(np.std(lap[:, ring]))
         alpha = float(np.clip(1 - energy_in / max(energy_out, 0.01), 0, 1))
         if alpha < 0.12:
+            energy_in = float(np.percentile(np.abs(lap[:, inside]), 65))
+            energy_out = float(np.percentile(np.abs(lap[:, ring]), 65))
+            alpha = float(np.clip(1 - energy_in / max(energy_out, 0.01), 0, 1))
+        if alpha < 0.12 and not any(
+            _overlap(box, other) > 0.95
+            and 0.9 < box[2] * box[3] / (other[2] * other[3]) < 1.1
+            for other in strong_rectangles
+        ):
+            continue
+        flat_colours = []
+        for image in a:
+            pixels = image[inside]
+            flat_colours.append(
+                float(
+                    np.max(
+                        np.percentile(pixels, 90, axis=0)
+                        - np.percentile(pixels, 10, axis=0)
+                    )
+                )
+            )
+        if np.median(flat_colours) < 2.5:
             continue
         colour = np.median(a[:, inside], axis=(0, 1))
         outside = np.median(a[:, ring], axis=(0, 1))
@@ -260,6 +348,7 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
                 box=box,
                 fill="solid" if alpha > 0.97 else "translucent",
                 alpha=alpha,
+                plate_samples=0,
                 colour=colour.tolist(),
                 residual=float(
                     np.sqrt(
@@ -283,6 +372,177 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
     return mask, result
 
 
+def camera_exclusions(frames: list[np.ndarray], mask: np.ndarray) -> np.ndarray:
+    """Mask fixed edges and uniform graphics, including late appearances."""
+    a = np.stack(frames).astype(np.float32)
+    gray = a.mean(axis=3)
+    stable = np.ptp(gray, axis=0) < 1.5
+    gradient = np.max(
+        np.stack(
+            [
+                np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0))
+                + np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1))
+                for g in gray
+            ]
+        ),
+        axis=0,
+    )
+    fixed = stable & (gradient > 30)
+    result = mask.copy()
+    result[cv2.dilate(fixed.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0] = 1
+    for f in a:
+        mean = cv2.blur(f, (3, 3))
+        variance = np.maximum(0, cv2.blur(f * f, (3, 3)) - mean * mean).mean(axis=2)
+        flat = (variance < 5) & (np.ptp(f, axis=2) > 25)
+        for box, region in _components(flat, 6):
+            x, y, bw, bh = box
+            pixels = f[region]
+            if bw * bh < mask.size * 0.7 and np.max(np.std(pixels, axis=0)) < 3:
+                result[max(0, y - 4) : y + bh + 4, max(0, x - 4) : x + bw + 4] = 1
+    return result
+
+
+def refine_box(frame: np.ndarray, box: list[int], colour: list[float]) -> list[int]:
+    """Recover solid fill edges from source pixels around the coarse box."""
+    x, y, w, h = box
+    pad = 12
+    x0, y0 = max(0, x - pad), max(0, y - pad)
+    tile = frame[
+        y0 : min(frame.shape[0], y + h + pad), x0 : min(frame.shape[1], x + w + pad)
+    ]
+    selected = np.max(np.abs(tile.astype(float) - np.array(colour)), axis=2) < 16
+    regions = _components(selected, 4)
+    if not regions:
+        return box
+    best = max(regions, key=lambda b: b[1].sum())[0]
+    measured = [best[0] + x0, best[1] + y0, best[2], best[3]]
+    return refine_panel(frame, measured, 3)
+
+
+def refine_panel(frame: np.ndarray, box: list[int], pad: int = 8) -> list[int]:
+    """Locate straight rectangle boundaries by median edge contrast."""
+    x, y, w, h = box
+    gray = frame.astype(float).mean(axis=2)
+    dx = np.abs(np.diff(gray, axis=1))
+    dy = np.abs(np.diff(gray, axis=0))
+
+    def edge(image: np.ndarray, centre: int, lo: int, hi: int, vertical: bool) -> int:
+        a, b = (
+            max(0, centre - pad),
+            min(image.shape[1 if vertical else 0], centre + pad + 1),
+        )
+        tile = image[lo:hi, a:b] if vertical else image[a:b, lo:hi]
+        score = np.median(tile, axis=0 if vertical else 1)
+        return a + int(np.argmax(score)) + 1 if len(score) else centre
+
+    left = edge(dx, x, y + 3, y + h - 3, True)
+    right = edge(dx, x + w, y + 3, y + h - 3, True)
+    top = edge(dy, y, x + 3, x + w - 3, False)
+    bottom = edge(dy, y + h, x + 3, x + w - 3, False)
+    return [left, top, max(1, right - left), max(1, bottom - top)]
+
+
+def source_geometry(
+    path: Path,
+    stream: JSON,
+    rows: list[JSON],
+    factor: float,
+    boxes: list[JSON],
+    shapes: list[JSON],
+    keys: list[JSON],
+) -> None:
+    """Stream source-resolution evidence for edges and motion-exposed plate fits."""
+    if not boxes and not shapes:
+        return
+    times = np.array([r["t"] for r in rows])
+    # Include the exposed reference plus late frames, when zoom reveals most plate.
+    sampled = sorted(
+        set(
+            [0]
+            + list(np.linspace(max(0, len(rows) * 3 // 4), len(rows) - 1, 5, dtype=int))
+        )
+    )
+    shape_keys: dict[int, list[tuple[JSON, JSON]]] = {}
+    for shape in shapes:
+        for key in shape["value"]["keys"]:
+            i = int(np.argmin(np.abs(times - key["t"])))
+            shape_keys.setdefault(i, []).append((key, shape))
+    wanted = sorted(set(sampled if boxes else []) | set(shape_keys))
+    graph = "select='" + "+".join(f"eq(n,{rows[i]['frame']})" for i in wanted) + "'"
+    args = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-threads",
+        "1",
+        "-i",
+        str(path),
+        "-map",
+        f"0:{stream['index']}",
+        "-an",
+        "-vf",
+        graph,
+        "-fps_mode",
+        "passthrough",
+        "-frames:v",
+        str(len(wanted)),
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "rawvideo",
+        "-",
+    ]
+    full_frames: list[np.ndarray] = []
+    full_keys: list[JSON] = []
+    full_boxes = [dict(b, box=[round(v / factor) for v in b["box"]]) for b in boxes]
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        assert proc.stdout is not None
+        count = stream["width"] * stream["height"] * 3
+        for i in wanted:
+            raw = proc.stdout.read(count)
+            if len(raw) != count:
+                raise MeasureError(
+                    "frame_count_mismatch", "Source geometry pass ended early"
+                )
+            pixels: Any = np.frombuffer(raw, np.uint8)
+            frame = pixels.reshape(stream["height"], stream["width"], 3)
+            for key, shape in shape_keys.get(i, []):
+                coarse = [round(v / factor) for v in key["box"]]
+                key["box"] = [
+                    v * factor
+                    for v in refine_box(frame, coarse, shape["value"]["colour"])
+                ]
+            if boxes and i in sampled:
+                if not full_frames:
+                    for box in full_boxes:
+                        box["box"] = refine_panel(
+                            frame, box["box"], max(4, round(3 / factor))
+                        )
+                full_frames.append(frame)
+                k = {
+                    name: float(
+                        np.interp(
+                            rows[i]["t"],
+                            [k["t"] for k in keys],
+                            [k[name] for k in keys],
+                        )
+                    )
+                    for name in ("scale", "rotation", "tx", "ty")
+                }
+                k.update(t=rows[i]["t"], tx=k["tx"] / factor, ty=k["ty"] / factor)
+                full_keys.append(k)
+        error = proc.stderr.read() if proc.stderr else b""
+        if proc.wait():
+            raise MeasureError("decode_failed", error.decode(errors="replace")[-1500:])
+    if boxes:
+        _refine_alpha(full_frames, full_keys, full_boxes)
+        for box, full in zip(boxes, full_boxes):
+            box.update(full)
+            box["box"] = [v * factor for v in full["box"]]
+    for shape in shapes:
+        shape["value"]["size_segments"] = _size_segments(shape["value"]["keys"])
+
+
 def _fit(keys: list[JSON]) -> tuple[list[JSON], JSON]:
     t = np.array([k["t"] for k in keys], dtype=float)
     if len(t) < 2 or t[-1] == t[0]:
@@ -293,10 +553,10 @@ def _fit(keys: list[JSON]) -> tuple[list[JSON], JSON]:
     values = np.array([[k[n] for n in ("scale", "rotation", "tx", "ty")] for k in keys])
     best = None
     for name, x in [("linear", u), ("eased", u * u * (3 - 2 * u))]:
-        regression: Any = np.linalg.lstsq(
-            np.column_stack([np.ones(len(t)), x]), values, rcond=None
-        )
-        coeff = regression[0]
+        weights = np.array([max(0.01, k.get("correlation", 1)) ** 8 for k in keys])
+        slope = np.sum(weights[:, None] * x[:, None] * (values - values[0]), axis=0)
+        slope /= max(float(np.sum(weights * x * x)), 1e-12)
+        coeff = np.stack([values[0], slope])
         residual = values - np.column_stack([np.ones(len(t)), x]) @ coeff
         score = float(
             np.mean(residual[:, 2:] ** 2) + 10000 * np.mean(residual[:, :2] ** 2)
@@ -324,54 +584,180 @@ def _fit(keys: list[JSON]) -> tuple[list[JSON], JSON]:
     )
 
 
+def _similarity(
+    reference: np.ndarray, target: np.ndarray, valid: np.ndarray, initial: np.ndarray
+) -> tuple[float, np.ndarray]:
+    """Maximize normalized correlation with four similarity parameters.
+
+    Feature flow seeds large displacements; normalized photometric Gauss-Newton
+    updates keep scale/rotation coupled throughout fitting (no affine projection).
+    """
+    matrix = initial.astype(np.float64).copy()
+    points = cv2.goodFeaturesToTrack(
+        (reference * 255).astype(np.uint8), 400, 0.01, 7, mask=valid
+    )
+    if points is not None and len(points) >= 6:
+        moved, status, _ = cv2.calcOpticalFlowPyrLK(
+            (reference * 255).astype(np.uint8),
+            (target * 255).astype(np.uint8),
+            points,
+            None,
+        )
+        good = status.ravel() == 1
+        if good.sum() >= 6:
+            estimate, inliers = cv2.estimateAffinePartial2D(
+                points[good], moved[good], method=cv2.RANSAC, ransacReprojThreshold=1.5
+            )
+            if estimate is not None and inliers.sum() >= 6:
+                matrix = estimate
+    yy, xx = np.mgrid[: reference.shape[0], : reference.shape[1]].astype(np.float32)
+    stride = max(1, math.ceil(math.sqrt(reference.size / 16000)))
+    selected = (
+        (valid > 0) & (xx.astype(int) % stride == 0) & (yy.astype(int) % stride == 0)
+    )
+    x, y = xx[selected], yy[selected]
+    r = reference[selected].astype(float)
+    gx = cv2.Sobel(target, cv2.CV_32F, 1, 0, ksize=3) / 8
+    gy = cv2.Sobel(target, cv2.CV_32F, 0, 1, ksize=3) / 8
+    corr = 0.0
+    for _ in range(50):
+        mx = (matrix[0, 0] * x + matrix[0, 1] * y + matrix[0, 2]).astype(np.float32)
+        my = (matrix[1, 0] * x + matrix[1, 1] * y + matrix[1, 2]).astype(np.float32)
+        inside = (
+            (mx > 3)
+            & (my > 3)
+            & (mx < target.shape[1] - 4)
+            & (my < target.shape[0] - 4)
+        )
+        inside &= (
+            cv2.remap(valid, mx[:, None], my[:, None], cv2.INTER_NEAREST).ravel() > 0
+        )
+        if inside.sum() < 30 or np.std(r[inside]) < 0.001:
+            raise cv2.error("Unobservable similarity")
+
+        def sample(image: np.ndarray) -> np.ndarray:
+            return (
+                cv2.remap(image, mx[:, None], my[:, None], cv2.INTER_LINEAR)
+                .ravel()[inside]
+                .astype(float)
+            )
+
+        observed = sample(target)
+        ref = r[inside]
+        if observed.std() < 0.001:
+            raise cv2.error("Unobservable similarity")
+        gain = ref.std() / observed.std()
+        residual = ref - ref.mean() - gain * (observed - observed.mean())
+        dx, dy = sample(gx) * gain, sample(gy) * gain
+        ix, iy = x[inside], y[inside]
+        jac = np.column_stack(
+            (dx * ix + dy * iy, -dx * iy + dy * ix, dx, dy, observed, np.ones(len(ref)))
+        )
+        weights = np.minimum(1.0, 0.04 / np.maximum(np.abs(residual), 1e-6))
+        gram = np.einsum("ni,nj,n->ij", jac, jac, weights)
+        rhs = np.einsum("ni,n,n->i", jac, residual, weights)
+        try:
+            delta = np.linalg.solve(gram, rhs)
+        except np.linalg.LinAlgError as exc:
+            raise cv2.error("Singular similarity fit") from exc
+        matrix += np.array(
+            [[delta[0], -delta[1], delta[2]], [delta[1], delta[0], delta[3]]]
+        )
+        corr = float(np.corrcoef(ref, observed)[0, 1])
+        if np.linalg.norm(delta[:4]) < 0.0001:
+            break
+    return corr, matrix.astype(np.float32)
+
+
 def camera(
     frames: list[np.ndarray], times: list[float], mask: np.ndarray
 ) -> tuple[list[JSON], JSON, list[str]]:
-    """Estimate an ECC similarity transform, excluding static overlay pixels."""
+    """Fit a free-rotation ECC similarity relative to this shot's first frame."""
     reference = cv2.cvtColor(frames[0], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
-    valid = ((1 - mask) * 255).astype(np.uint8)
-    valid = cv2.erode(valid, np.ones((9, 9), np.uint8))
+    valid = cv2.erode(((1 - mask) * 255).astype(np.uint8), np.ones((9, 9), np.uint8))
     keys = [dict(t=times[0], scale=1.0, rotation=0.0, tx=0.0, ty=0.0, correlation=1.0)]
     limits = []
-    last: Any = np.eye(2, 3, dtype=np.float32)
+    last = np.eye(2, 3, dtype=np.float32)
     for f, t in zip(frames[1:], times[1:]):
         target = cv2.cvtColor(f, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
         try:
-            corr, affine = cv2.findTransformECC(
-                reference,
-                target,
-                last.copy(),
-                cv2.MOTION_AFFINE,
-                (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 100, 1e-6),
-                valid,
-                5,
-            )
-            # Project the affine result to the closest orientation-preserving similarity.
-            aa = (affine[0, 0] + affine[1, 1]) / 2
-            bb = (affine[1, 0] - affine[0, 1]) / 2
-            similarity = np.float32([[aa, -bb, affine[0, 2]], [bb, aa, affine[1, 2]]])
-            last = similarity
-            scale = float(math.hypot(aa, bb))
+            corr, last = _similarity(reference, target, valid, last)
+            aa, bb = float(last[0, 0]), float(last[1, 0])
             keys.append(
                 dict(
                     t=t,
-                    scale=scale,
-                    rotation=float(math.degrees(math.atan2(bb, aa))),
+                    scale=math.hypot(aa, bb),
+                    rotation=math.degrees(math.atan2(bb, aa)),
                     tx=float(last[0, 2]),
                     ty=float(last[1, 2]),
-                    correlation=float(corr),
+                    correlation=corr,
                 )
             )
         except cv2.error:
-            # An unobservable frame must not acquire fabricated motion keys.
             limits.append(
                 f"ECC did not converge at {t:.6f}s; no transform estimated for this frame."
             )
     fitted, metric = _fit(keys)
+    small_rotation = all(abs(k["rotation"]) < 0.05 for k in keys)
+    if small_rotation:
+        for key in fitted:
+            key["rotation"] = 0.0
     metric.update(
-        keyframes=fitted, estimated_frames=len(keys), requested_frames=len(frames)
+        keyframes=fitted,
+        estimated_frames=len(keys),
+        requested_frames=len(frames),
+        rotation_dropped=small_rotation,
+        rotation_threshold_degrees=0.05,
     )
     return keys, metric, limits
+
+
+def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
+    """Require both a frame-difference impulse and a camera-motion discontinuity."""
+    differences = np.array(
+        [0.0]
+        + [
+            float(np.mean(np.abs(b.astype(float) - a)))
+            for a, b in zip(frames, frames[1:])
+        ]
+    )
+    result = {}
+    for i in range(1, len(frames)):
+        neighbours = np.concatenate(
+            (differences[max(1, i - 6) : i], differences[i + 1 : i + 7])
+        )
+        typical = float(np.median(neighbours)) if len(neighbours) else 0.0
+        jump = differences[i] / max(typical, 0.25)
+        if rows[i]["score"] < 0.3 and (jump < 4 or differences[i] < 4):
+            continue
+        prev = cv2.cvtColor(frames[i - 1], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+        curr = cv2.cvtColor(frames[i], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+        distance = 0.0
+        correlation: float | None = None
+        try:
+            correlation, matrix = _similarity(
+                prev,
+                curr,
+                np.full(prev.shape, 255, np.uint8),
+                np.eye(2, 3, dtype=np.float32),
+            )
+            h, w = prev.shape
+            pts = np.array([[0, w, w, 0], [0, 0, h, h], [1, 1, 1, 1]])
+            distance = float(np.median(np.linalg.norm(matrix @ pts - pts[:2], axis=0)))
+        except cv2.error:
+            pass
+        if rows[i]["score"] >= 0.3 or (
+            jump >= 4
+            and (distance > 4 or (correlation is not None and correlation < 0.75))
+        ):
+            result[i] = dict(
+                scene_score=rows[i]["score"],
+                difference=float(differences[i]),
+                difference_jump=jump,
+                transform_jump_px=distance,
+                correlation=correlation,
+            )
+    return result
 
 
 def _refine_alpha(
@@ -400,7 +786,7 @@ def _refine_alpha(
         x, y, bw, bh = box["box"]
         observed = []
         plates = []
-        yy, xx = np.mgrid[y + 3 : y + bh - 3, x + 3 : x + bw - 3]
+        yy, xx = np.mgrid[y : y + bh, x : x + bw]
         points = np.stack([xx.ravel(), yy.ravel(), np.ones(xx.size)])
         for i in range(0, len(frames), max(1, len(frames) // 8)):
             for j in (0, len(frames) - 1):
@@ -413,28 +799,23 @@ def _refine_alpha(
                     & (my >= 1)
                     & (mx < w - 2)
                     & (my < h - 2)
-                    & (
-                        (mx < x - 2)
-                        | (mx > x + bw + 2)
-                        | (my < y - 2)
-                        | (my > y + bh + 2)
-                    )
+                    & ((mx < x - 1) | (mx > x + bw) | (my < y - 1) | (my > y + bh))
                 )
                 # Exclude all other detected overlay boxes too.
                 for other in boxes:
                     ox, oy, ow, oh = other["box"]
                     valid &= ~(
-                        (mx >= ox - 2)
-                        & (mx <= ox + ow + 2)
-                        & (my >= oy - 2)
-                        & (my <= oy + oh + 2)
+                        (mx >= ox - 1)
+                        & (mx <= ox + ow)
+                        & (my >= oy - 1)
+                        & (my <= oy + oh)
                     )
                 if valid.sum() < 10:
                     continue
                 plate = cv2.remap(
                     frames[j].astype(np.float32),
-                    mx.reshape(-1, 1),
-                    my.reshape(-1, 1),
+                    mx.reshape(xx.shape),
+                    my.reshape(yy.shape),
                     cv2.INTER_LINEAR,
                 ).reshape(-1, 3)
                 observed.append(
@@ -445,20 +826,31 @@ def _refine_alpha(
             continue
         obs = np.concatenate(observed)
         plate = np.concatenate(plates)
-        centered = plate - plate.mean(axis=0)
-        beta = float(
-            np.sum(centered * (obs - obs.mean(axis=0))) / max(np.sum(centered**2), 1)
-        )
-        if 0 <= beta <= 1 and np.std(plate) > 3:
-            intercept = obs.mean(axis=0) - beta * plate.mean(axis=0)
+        weights: Any = np.ones(len(plate))
+        beta = 0.5
+        intercept = np.zeros(3)
+        for _ in range(12):
+            mean_plate = np.average(plate, axis=0, weights=weights)
+            mean_obs = np.average(obs, axis=0, weights=weights)
+            centered = plate - mean_plate
+            beta = float(
+                np.sum(weights[:, None] * centered * (obs - mean_obs))
+                / max(np.sum(weights[:, None] * centered**2), 1)
+            )
+            intercept = mean_obs - beta * mean_plate
+            errors = np.max(np.abs(obs - (beta * plate + intercept)), axis=1)
+            weights = np.minimum(1, 2 / np.maximum(errors, 1e-6)) ** 2
+        if 0 <= beta <= 1 and np.std(plate) > 1:
             alpha = 1 - beta
             box.update(
                 alpha=alpha,
+                plate_samples=len(obs),
                 colour=np.clip(intercept / max(alpha, 0.001), 0, 255).tolist(),
                 residual=float(
                     np.sqrt(np.mean((obs - (beta * plate + intercept)) ** 2))
                 ),
-                alpha_method="least squares against motion-exposed plate",
+                alpha_method="robust least squares against motion-exposed plate",
+                plate_inliers=int(np.sum(weights > 0.25)),
                 limitations=[
                     "Plate regression uses only pixels exposed outside every overlay in another frame; interpolation and registration affect alpha."
                 ],
@@ -566,24 +958,155 @@ def ocr_tracks(
     return tracks, dict(status="ok", samples_per_second=2)
 
 
+def _size_segments(keys: list[JSON]) -> list[JSON]:
+    """Fit stationary and changing size phases without averaging away onset."""
+    if len(keys) < 2:
+        return []
+    times = np.array([k["t"] for k in keys])
+    boxes = np.array([k["box"] for k in keys], dtype=float)
+    changing = np.any(np.diff(boxes[:, 2:], axis=0) != 0, axis=1)
+    boundaries = (
+        [0]
+        + [i for i in range(1, len(changing)) if changing[i] != changing[i - 1]]
+        + [len(keys) - 1]
+    )
+    result = []
+    for a, b in zip(boundaries, boundaries[1:]):
+        t = times[a : b + 1] - times[a]
+        design = np.column_stack([np.ones(len(t)), t])
+        regression: Any = np.linalg.lstsq(design, boxes[a : b + 1], rcond=None)
+        coeff = regression[0]
+        result.append(
+            dict(
+                t0=float(times[a]),
+                t1=float(times[b]),
+                velocity_px_s=coeff[1].tolist(),
+                residual_px=float(
+                    np.sqrt(np.mean((design @ coeff - boxes[a : b + 1]) ** 2))
+                ),
+            )
+        )
+    return result
+
+
+def _merge_strokes(tracks: list[JSON]) -> list[JSON]:
+    """Join colour-consistent fragments whose reveal envelopes touch."""
+
+    def envelope(track: JSON) -> list[int]:
+        boxes = np.array([k["box"] for k in track["value"]["keys"]])
+        lo = boxes[:, :2].min(axis=0)
+        hi = (boxes[:, :2] + boxes[:, 2:]).max(axis=0)
+        return [int(lo[0]), int(lo[1]), int(hi[0] - lo[0]), int(hi[1] - lo[1])]
+
+    result: list[JSON] = []
+    for track in tracks:
+        if track["kind"] != "sprite":
+            result.append(track)
+            continue
+        pending = track
+        changed = True
+        while changed:
+            changed = False
+            a = envelope(pending)
+            for i, other in enumerate(result):
+                if other["kind"] != "sprite":
+                    continue
+                if (
+                    np.linalg.norm(
+                        np.array(other["value"]["colour"]) - pending["value"]["colour"]
+                    )
+                    > 75
+                ):
+                    continue
+                b = envelope(other)
+                if (
+                    _overlap(
+                        [a[0] - 4, a[1] - 4, a[2] + 8, a[3] + 8],
+                        [b[0] - 4, b[1] - 4, b[2] + 8, b[3] + 8],
+                    )
+                    == 0
+                ):
+                    continue
+                merged: dict[float, list[int]] = {}
+                for key in other["value"]["keys"] + pending["value"]["keys"]:
+                    t, box = key["t"], key["box"]
+                    if t in merged:
+                        old = merged[t]
+                        left, top = min(old[0], box[0]), min(old[1], box[1])
+                        merged[t] = [
+                            left,
+                            top,
+                            max(old[0] + old[2], box[0] + box[2]) - left,
+                            max(old[1] + old[3], box[1] + box[3]) - top,
+                        ]
+                    else:
+                        merged[t] = box
+                pending["value"]["keys"] = [
+                    dict(t=t, box=box) for t, box in sorted(merged.items())
+                ]
+                pending["t0"] = min(pending["t0"], other["t0"])
+                pending["t1"] = max(pending["t1"], other["t1"])
+                pending["evidence"]["frames"] = sorted(merged)
+                result.pop(i)
+                changed = True
+                break
+        result.append(pending)
+    return result
+
+
 def events(
     frames: list[np.ndarray],
     times: list[float],
     mask: np.ndarray,
     camera_keys: list[JSON] | None = None,
+    texts: list[JSON] | None = None,
+    excluded_regions: list[list[int]] | None = None,
 ) -> tuple[list[JSON], list[JSON]]:
-    """Track new uniform regions at frame rate; distinguish filled shapes/strokes.
+    """Track connected foreground regions, retaining identity through size/drift.
 
-    Compensate background motion and preserve static-overlay coordinates.
-    Colour variance and occupancy separate filled shapes from textured sprites.
-    Tracks use overlap, retaining the first decoded appearance timestamp.
+    OCR envelopes are excluded before segmentation. Uniform fills are recovered
+    from the current image, so a disappearing strip never becomes the bar box.
     """
     baseline = frames[0].astype(np.float32)
+    # Global plate colour support rejects misregistration of existing photo
+    # texture while retaining newly introduced foreground colours.
+    palette = np.zeros((16, 16, 16), np.uint8)
+    bins = (frames[0] // 16).reshape(-1, 3)
+    palette[bins[:, 0], bins[:, 1], bins[:, 2]] = 1
+    padded = np.pad(palette, 1)
+    palette = np.maximum.reduce(
+        [
+            padded[i : i + 16, j : j + 16, k : k + 16]
+            for i in range(3)
+            for j in range(3)
+            for k in range(3)
+        ]
+    )
+    h, w = baseline.shape[:2]
+    excluded = np.zeros((h, w), np.uint8)
+    overlay_excluded = np.zeros((h, w), np.uint8)
+    for x, y, bw, bh in excluded_regions or []:
+        overlay_excluded[max(0, y - 1) : y + bh + 1, max(0, x - 1) : x + bw + 1] = 1
+    # OCR can be unavailable. Stable, bright glyphs still have a measurable
+    # screen-space envelope; suppress that envelope without inventing text.
+    sample_frames = np.stack(frames[:: max(1, len(frames) // 12)]).astype(np.float32)
+    gray = sample_frames.mean(axis=3)
+    bright = (gray[0] > 130) & (np.ptp(sample_frames[0], axis=2) < 40)
+    detail = gray[0] - cv2.GaussianBlur(gray[0], (9, 9), 0)
+    glyph = (np.ptp(gray, axis=0) < 5) & bright & (detail > 10)
+    lines = cv2.dilate(glyph.astype(np.uint8), np.ones((3, 13), np.uint8))
+    for (x, y, bw, bh), region in _components(lines, 20):
+        if bw > 30 and 2 < bh < 20:
+            excluded[max(0, y - 3) : y + bh + 3, max(0, x - 3) : x + bw + 3] = 1
+    for text in texts or []:
+        for key in text["value"]["keys"]:
+            x, y, bw, bh = key["box"]
+            excluded[
+                max(0, y - 3) : min(h, y + bh + 3), max(0, x - 3) : min(w, x + bw + 3)
+            ] = 1
     tracks: list[JSON] = []
-    for frame, t in zip(frames[1:], times[1:]):
+    for index, (frame, t) in enumerate(zip(frames, times)):
         f = frame.astype(np.float32)
-        mean = cv2.blur(f, (3, 3))
-        var = np.maximum(0, cv2.blur(f * f, (3, 3)) - mean * mean).mean(axis=2)
         expected = baseline
         if camera_keys and len(camera_keys) > 1:
             vals = {
@@ -595,122 +1118,203 @@ def events(
                 for name in ("scale", "rotation", "tx", "ty")
             }
             angle = math.radians(vals["rotation"])
-            scale = vals["scale"]
-            matrix = np.float32(
-                [
-                    [scale * math.cos(angle), -scale * math.sin(angle), vals["tx"]],
-                    [scale * math.sin(angle), scale * math.cos(angle), vals["ty"]],
-                ]
-            )
+            aa, bb = vals["scale"] * math.cos(angle), vals["scale"] * math.sin(angle)
+            matrix = np.float32([[aa, -bb, vals["tx"]], [bb, aa, vals["ty"]]])
             warped = cv2.warpAffine(
-                baseline,
-                matrix,
-                (frame.shape[1], frame.shape[0]),
-                borderMode=cv2.BORDER_REFLECT,
+                baseline, matrix, (w, h), borderMode=cv2.BORDER_REFLECT
             )
             expected = np.where(mask[:, :, None] > 0, baseline, warped)
-        diff = np.max(np.abs(f - expected), axis=2) > 25
-        changed = diff.astype(np.uint8)
-        changed = cv2.dilate(changed, np.ones((3, 3), np.uint8))
-        for box, component in _components(changed, 8):
-            x, y, w, h = box
-            if w * h > frame.shape[0] * frame.shape[1] * 0.65:
+        valid_warp = np.ones((h, w), np.uint8)
+        if camera_keys and len(camera_keys) > 1:
+            valid_warp = cv2.warpAffine(valid_warp, matrix, (w, h))
+        colour_bins = frame // 16
+        novel = (
+            palette[colour_bins[:, :, 0], colour_bins[:, :, 1], colour_bins[:, :, 2]]
+            == 0
+        )
+        allowed = (excluded == 0) & (
+            (overlay_excluded == 0) | (novel & (np.ptp(f, axis=2) > 50))
+        )
+        changed = (
+            (np.max(np.abs(f - expected), axis=2) > 25)
+            & allowed
+            & (valid_warp > 0)
+            & novel
+        )
+        seeds = _components(
+            cv2.morphologyEx(
+                changed.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)
+            ),
+            4,
+        )
+        # Carry each observed colour forward to measure shrink as well as growth.
+        colours = [
+            (np.array(tr["value"]["colour"]), tr["value"]["keys"][-1]["box"])
+            for tr in tracks
+            if t - tr["t1"] < 0.6 and tr["evidence"]["metric"].get("uniform", 0) > 0.7
+        ]
+        if index == 0:
+            mean = cv2.blur(f, (3, 3))
+            variance = np.maximum(0, cv2.blur(f * f, (3, 3)) - mean * mean).mean(axis=2)
+            for _, region in _components((variance < 1) & allowed, 64):
+                colour = np.median(f[region], axis=0)
+                if float(np.max(np.std(f[region], axis=0))) < 1:
+                    colours.append((colour, [0, 0, w, h]))
+        for colour, prior_box in colours:
+            coloured = (np.max(np.abs(f - colour), axis=2) < 8) & allowed
+            seeds += [
+                (box, region)
+                for box, region in _components(coloured, 4)
+                if box[2] * box[3] < h * w * 0.65 and _overlap(prior_box, box) > 0.1
+            ]
+        detections: list[JSON] = []
+        for box, component in seeds:
+            x, y, bw, bh = box
+            if bw * bh > h * w * 0.65:
                 continue
-            pixels = frame[component]
-            colour = np.median(pixels, axis=0)
-            # Filled occupancy distinguishes rectangles/bars from irregular strokes.
-            fill = float(component.sum() / (w * h))
-            uniform = float(np.mean(var[component] < 6))
-            kind = "shape" if fill > 0.78 and uniform > 0.35 else "sprite"
-            initial_box = None
-            if kind == "shape":
-                # A growth residual contains only the added strip. Recover the
-                # entire connected same-colour fill in the observed frame.
-                coloured = np.max(np.abs(f - colour), axis=2) < 8
-                candidates = [
-                    (int(np.sum(region & component)), candidate)
-                    for candidate, region in _components(coloured, 8)
-                ]
-                if candidates:
-                    count, full_box = max(candidates, key=lambda item: item[0])
-                    if count:
-                        box = full_box
-                if box[2] * box[3] > frame.shape[0] * frame.shape[1] * 0.65:
-                    continue
-                original = np.max(np.abs(baseline - colour), axis=2) < 8
-                prior = [
-                    candidate
-                    for candidate, _ in _components(original, 8)
-                    if _overlap(candidate, box) > 0.5
-                ]
-                if prior:
-                    initial_box = max(
-                        prior, key=lambda candidate: _overlap(candidate, box)
-                    )
-            track = next(
-                (
-                    v
-                    for v in tracks
-                    if _overlap(v["value"]["keys"][-1]["box"], box) > 0.2
-                    and np.linalg.norm(np.array(v["value"]["colour"]) - colour) < 30
-                ),
-                None,
+            pixels = (
+                f[component & changed] if np.any(component & changed) else f[component]
             )
-            if track is None:
+            colour = np.median(pixels, axis=0)
+            uniform = float(np.mean(np.max(np.abs(pixels - colour), axis=1) < 8))
+            if uniform > 0.85:
+                coloured = (np.max(np.abs(f - colour), axis=2) < 8) & allowed
+                matches = [
+                    (int(np.sum(region & component)), candidate, region)
+                    for candidate, region in _components(coloured, 4)
+                ]
+                if matches:
+                    count, box, component = max(matches, key=lambda item: item[0])
+                    if not count:
+                        continue
+            x, y, bw, bh = box
+            if bw * bh > h * w * 0.65:
+                continue
+            fill = float(component.sum() / (bw * bh))
+            kind = "shape" if uniform > 0.85 and fill > 0.85 else "sprite"
+            if kind == "shape" and (
+                min(bw, bh) < 3 or bw * bh < 20 or max(bw, bh) > 30 * min(bw, bh)
+            ):
+                continue
+            if index == 0 and (kind != "shape" or bw * bh < 64):
+                continue
+            if any(
+                _overlap(d["box"], box) > 0.8
+                and np.linalg.norm(d["colour"] - colour) < 30
+                for d in detections
+            ):
+                continue
+            detections.append(
+                dict(box=box, colour=colour, kind=kind, fill=fill, uniform=uniform)
+            )
+        # A changing bar edge belongs to its already observed solid rectangle.
+        detections.sort(
+            key=lambda d: (d["kind"] != "shape", -d["box"][2] * d["box"][3])
+        )
+        accepted: list[JSON] = []
+        for detection in detections:
+            if any(
+                d["kind"] == "shape"
+                and _overlap(
+                    [
+                        d["box"][0] - 3,
+                        d["box"][1] - 3,
+                        d["box"][2] + 6,
+                        d["box"][3] + 6,
+                    ],
+                    detection["box"],
+                )
+                > 0.15
+                for d in accepted
+            ):
+                continue
+            accepted.append(detection)
+        used: set[int] = set()
+        for detection in accepted:
+            box, colour = detection["box"], detection["colour"]
+            candidates = [
+                (_overlap(tr["value"]["keys"][-1]["box"], box), i, tr)
+                for i, tr in enumerate(tracks)
+                if i not in used
+                and t - tr["t1"] < 0.6
+                and np.linalg.norm(np.array(tr["value"]["colour"]) - colour) < 35
+            ]
+            match = max(candidates, key=lambda item: item[0]) if candidates else None
+            if match and match[0] > 0.15:
+                _, track_index, track = match
+                # Identity and kind survive a partial residual at a changing edge.
+            else:
+                track_index = len(tracks)
                 track = _finding(
-                    kind,
+                    detection["kind"],
                     t,
                     t,
                     dict(keys=[], colour=colour.tolist(), appear_time=t),
-                    "frame-rate foreground colour/occupancy components",
+                    "connected foreground colour tracks; OCR excluded; motion compensated",
                     [],
                     {},
                     0.65,
                     [
-                        "New regions must contrast with the shot reference; textured or overlapping events can be missed.",
-                        "Appearance is bounded by decoded frame timestamps; reveal interval follows bounding-box growth.",
+                        "Overlapping or occluded regions can merge; colour and connectivity determine identity.",
+                        "Appearance and reveal are bounded by decoded frame timestamps.",
+                        "Foreground colours already present in the reference palette can be missed; nearby same-colour strokes can merge.",
                     ],
                 )
                 tracks.append(track)
-                if initial_box is not None:
-                    track["t0"] = times[0]
-                    track["value"]["appear_time"] = times[0]
-                    track["value"]["keys"].append(dict(t=times[0], box=initial_box))
-                    track["evidence"]["frames"].append(times[0])
-            if track["value"]["keys"] and track["value"]["keys"][-1] == dict(
-                t=t, box=box
-            ):
-                continue
-            key = dict(t=t, box=box)
-            track["value"]["keys"].append(key)
+            used.add(track_index)
+            track["value"]["keys"].append(dict(t=t, box=box))
             track["t1"] = t
             track["evidence"]["frames"].append(t)
-            track["evidence"]["metric"]["occupancy"] = fill
-    for tr in tracks:
-        keys = tr["value"]["keys"]
-        final = keys[-1]["box"][2:]
-        reveal = next(k["t"] for k in keys if k["box"][2:] == final)
-        tr["value"]["reveal_interval"] = [tr["t0"], reveal]
-        tr["value"]["growth_keys"] = keys
+            track["evidence"]["metric"]["occupancy"] = detection["fill"]
+            track["evidence"]["metric"]["uniform"] = detection["uniform"]
+    tracks = _merge_strokes(tracks)
+    for track in tracks:
+        keys = track["value"]["keys"]
+        areas = np.array([k["box"][2] * k["box"][3] for k in keys])
+        reveal = next(
+            k["t"] for k, area in zip(keys, areas) if area >= areas.max() * 0.95
+        )
+        if track["kind"] == "sprite":
+            # Completion is the first sustained size plateau. A later one-pixel
+            # drift or zoom must not move a completed reveal several seconds.
+            for i, key in enumerate(keys):
+                window = [k for k in keys[i:] if k["t"] - key["t"] <= 0.35]
+                if len(window) >= 3 and window[-1]["t"] - key["t"] >= 0.28:
+                    sizes = np.array([k["box"][2:] for k in window])
+                    if np.max(np.ptp(sizes, axis=0)) <= 2:
+                        reveal = key["t"]
+                        break
+            track["evidence"]["metric"]["reveal_method"] = (
+                "first size plateau >=0.28s within 2 analysis pixels"
+            )
+
+        track["value"].update(
+            appear_time=track["t0"],
+            reveal_interval=[track["t0"], reveal],
+            growth_keys=keys,
+            size_segments=_size_segments(keys),
+        )
         if len(keys) > 1:
-            grow_times = np.array([k["t"] for k in keys])
-            u = (grow_times - grow_times[0]) / max(grow_times[-1] - grow_times[0], 1e-9)
+            ts = np.array([k["t"] for k in keys])
             sizes = np.array([k["box"] for k in keys])
-            regression: Any = np.linalg.lstsq(
-                np.column_stack([np.ones(len(u)), u]), sizes, rcond=None
-            )
+            design = np.column_stack([np.ones(len(ts)), ts - ts[0]])
+            regression: Any = np.linalg.lstsq(design, sizes, rcond=None)
             coeff = regression[0]
-            predictions = np.column_stack([np.ones(len(u)), u]) @ coeff
-            tr["value"]["growth_keys"] = [
-                dict(t=float(grow_times[0]), box=coeff[0].tolist()),
-                dict(t=float(grow_times[-1]), box=(coeff[0] + coeff[1]).tolist()),
+            track["value"]["growth_keys"] = [
+                dict(t=float(ts[0]), box=coeff[0].tolist()),
+                dict(
+                    t=float(ts[-1]),
+                    box=(coeff[0] + coeff[1] * (ts[-1] - ts[0])).tolist(),
+                ),
             ]
-            tr["evidence"]["metric"]["growth_fit_residual_px"] = float(
-                np.sqrt(np.mean((predictions - sizes) ** 2))
+            track["evidence"]["metric"].update(
+                growth_fit_residual_px=float(
+                    np.sqrt(np.mean((design @ coeff - sizes) ** 2))
+                ),
+                growth_interpolation="linear",
             )
-            tr["evidence"]["metric"]["growth_interpolation"] = "linear"
-    return [v for v in tracks if v["kind"] == "shape"], [
-        v for v in tracks if v["kind"] == "sprite"
+    return [tr for tr in tracks if tr["kind"] == "shape"], [
+        tr for tr in tracks if tr["kind"] == "sprite"
     ]
 
 
@@ -848,6 +1452,9 @@ def _rescale(findings: list[JSON], factor: float) -> None:
                 key["box"] = [round(x / factor) for x in key["box"]]
             if "size_px" in key:
                 key["size_px"] /= factor
+        for segment in v.get("size_segments", []):
+            segment["velocity_px_s"] = [x / factor for x in segment["velocity_px_s"]]
+            segment["residual_px"] /= factor
         if v.get("growth_keys") is not v.get("keys"):
             for key in v.get("growth_keys", []):
                 key["box"] = [x / factor for x in key["box"]]
@@ -893,6 +1500,10 @@ def measure(
     end = min(total, start + duration)
     rows = scene_scores(Path(path), stream["index"], start, end)
     frames, factor = _decode(Path(path), stream, rows)
+    pts_offset = rows[0]["t"] - rows[0]["frame"] / float(rate)
+    for i, row in enumerate(rows):
+        row["pts"] = row["t"]
+        row["t"] = i / float(rate)
     times = [v["t"] for v in rows]
     out = (
         Path(output)
@@ -907,9 +1518,11 @@ def measure(
     findings = [
         _finding(
             "project",
-            start,
-            end,
+            0,
+            end - start,
             dict(
+                pts_offset=pts_offset,
+                source_start_frame=rows[0]["frame"],
                 width=stream["width"],
                 height=stream["height"],
                 fps=fps,
@@ -917,18 +1530,15 @@ def measure(
                 interval_duration=end - start,
                 audio_streams=audio_streams,
             ),
-            "ffprobe stream and format JSON",
+            "ffprobe stream and format JSON; ffmpeg raw RGB frame decoding",
             [],
-            {},
+            dict(decoded_frames=len(frames), decoder="ffmpeg"),
             1.0,
             ["Container duration may include audio padding."],
         )
     ]
-    boundaries = (
-        [0]
-        + [i for i, v in enumerate(rows) if i > 0 and v["score"] >= 0.3]
-        + [len(rows)]
-    )
+    breaks = cut_breaks(frames, rows)
+    boundaries = [0] + sorted(breaks) + [len(rows)]
     statuses = []
     scratch_root = Path(__file__).resolve().parents[2] / "_tmp"
     scratch_root.mkdir(exist_ok=True)
@@ -936,8 +1546,8 @@ def measure(
         for a, b in zip(boundaries, boundaries[1:]):
             shot_frames = frames[a:b]
             shot_times = times[a:b]
-            t0 = start if a == 0 else times[a]
-            t1 = times[b] if b < len(times) else end
+            t0 = times[a]
+            t1 = times[b] if b < len(times) else end - start
             gradual = []
             begin = None
             for i in range(a, b + 1):
@@ -974,9 +1584,13 @@ def measure(
                     t0,
                     t1,
                     dict(start_frame=rows[a]["frame"], gradual_transitions=gradual),
-                    "ffmpeg lavfi.scene_score every frame; hard cut >=0.30; sustained luminance ramps",
+                    "ffmpeg scene score >=0.30 or difference impulse with similarity break; sustained luminance ramps",
                     shot_times,
-                    dict(scores=rows[a:b], cut_threshold=0.3),
+                    dict(
+                        scores=rows[a:b],
+                        cut_threshold=0.3,
+                        cut_evidence=breaks.get(a, {}),
+                    ),
                     0.95,
                     [
                         "Scene score can confuse flashes or rapid camera motion with cuts; gradual flags are heuristic."
@@ -996,9 +1610,19 @@ def measure(
             sf = [shot_frames[i] for i in sample]
             st = [shot_times[i] for i in sample]
             mask, boxes = overlays(sf)
-            keys, metric, limits = camera(sf, st, mask)
+            camera_mask = camera_exclusions(sf, mask)
+            keys, metric, limits = camera(sf, st, camera_mask)
             _refine_alpha(sf, keys, boxes)
-            shapes, sprites = events(shot_frames, shot_times, mask, keys)
+            texts, status = ocr_tracks(sf, st, [v["box"] for v in boxes], Path(tmp))
+            shapes, sprites = events(
+                shot_frames,
+                shot_times,
+                mask,
+                keys,
+                texts,
+                [box["box"] for box in boxes],
+            )
+            source_geometry(Path(path), stream, rows[a:b], factor, boxes, shapes, keys)
             for k in keys:
                 k["tx"] /= factor
                 k["ty"] /= factor
@@ -1012,7 +1636,7 @@ def measure(
                     t0,
                     t1,
                     dict(samples=keys, keyframes=metric.pop("keyframes")),
-                    "OpenCV ECC affine projected to similarity; static-overlay mask excluded",
+                    "normalized-correlation similarity with free rotation; static-overlay mask excluded",
                     st,
                     metric,
                     0.85 if not limits else 0.2,
@@ -1038,12 +1662,20 @@ def measure(
                         box["limitations"],
                     )
                 )
-            texts, status = ocr_tracks(sf, st, [v["box"] for v in boxes], Path(tmp))
             statuses.append(dict(t0=t0, t1=t1, **status))
             regions += texts + shapes + sprites
             _rescale(regions, factor)
             findings += regions
-    findings.append(audio(Path(path), start, end - start, audio_streams, asr_model))
+    # Audio decoding uses source time; all evidence times use the interval clock.
+    sound = audio(Path(path), start, end - start, audio_streams, asr_model)
+    sound["t0"], sound["t1"] = 0, end - start
+    for silence in sound["value"].get("silences", []):
+        silence["t0"] -= start
+        silence["t1"] -= start
+    for segment in sound["value"]["transcript"].get("segments", []):
+        segment["t0"] -= start
+        segment["t1"] -= start
+    findings.append(sound)
     for i, f in enumerate(findings):
         f["id"] = f"{f['kind']}-{i+1:04d}"
     document = dict(

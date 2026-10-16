@@ -11,7 +11,8 @@
 #     camera similarity transforms, static overlays, OCR/counters, new shapes,
 #     sprites, loudness, silence and optional offline transcription. Writes
 #     evidence.json (video-rea-evidence/1, version 1.0.0) and contact-sheet.png.
-#     Times are source seconds, boxes are source pixels. No scene is emitted.
+#     Finding times are interval-relative frame/FPS; project keeps the PTS offset.
+#     Boxes are source pixels. No scene is emitted.
 #     Requires ffmpeg, ffprobe, numpy, OpenCV and Pillow. Tesseract is optional;
 #     absent OCR is explicitly reported. CPU only; no network or API calls.
 # OPTIONS

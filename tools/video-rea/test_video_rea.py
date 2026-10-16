@@ -120,6 +120,24 @@ class VideoReaTests(unittest.TestCase):
         self.assertIn("residual", match)
         self.assertIn("fit_residual_px", metric)
 
+    def test_overlay_edges_on_frame_border_do_not_index_past_derivatives(self):
+        # A bright band that runs to the last image row puts a Hough line on
+        # row h-1 while a panel supplies vertical sides. Spatial derivatives
+        # have h-1 rows, so border rows must be rejected, never indexed.
+        rng = np.random.default_rng(3)
+        bg = rng.integers(30, 50, (240, 320, 3), dtype=np.uint8)
+        frames = []
+        for i in range(6):
+            f = bg.copy()
+            f[100:200, 40:280] = 200
+            f[238:240, :] = 230
+            frames.append(np.clip(f.astype(int) + i, 0, 255).astype(np.uint8))
+        masks, boxes = overlays(frames)
+        self.assertEqual(masks.shape, (240, 320))
+        for box in boxes:
+            x, y, w, h = box["box"]
+            self.assertLessEqual(y + h, 239)
+
     def test_measure_project_schema_permissions_and_contact(self):
         video = self.clip(self.motion_frames())
         out = self.dir / "out"
@@ -163,7 +181,7 @@ class VideoReaTests(unittest.TestCase):
         ev = measure(self.clip(frames), 0.25, 1.5, "licensed", self.dir / "out")
         shots = [f for f in ev["findings"] if f["kind"] == "shot"]
         self.assertEqual(len(shots), 2)
-        self.assertAlmostEqual(shots[1]["t0"], 0.75, places=5)
+        self.assertAlmostEqual(shots[1]["t0"], 0.5, places=5)
         self.assertEqual(shots[1]["value"]["start_frame"], 9)
 
     def test_growing_bar_appear_frame(self):
