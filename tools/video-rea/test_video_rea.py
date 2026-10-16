@@ -120,6 +120,42 @@ class VideoReaTests(unittest.TestCase):
         self.assertIn("residual", match)
         self.assertIn("fit_residual_px", metric)
 
+    def indexed_clip(self, count):
+        frames = []
+        for i in range(count):
+            f = np.zeros((36, 64, 3), np.uint8)
+            f[:, :, 0] = i % 256
+            f[:, :, 1] = i // 256
+            frames.append(f)
+        return self.clip(frames, fps=30)
+
+    def test_select_expression_collapses_runs_into_between_terms(self):
+        self.assertEqual(M._select_expression([4]), "eq(n,4)")
+        self.assertEqual(
+            M._select_expression([0, 5, 6, 7, 9, 10]),
+            "eq(n,0)+between(n,5,7)+between(n,9,10)",
+        )
+
+    def test_selected_frames_decode_beyond_the_ffmpeg_expression_term_limit(self):
+        # ffmpeg's expression parser rejects a sum of more than ~100 terms, so
+        # 130 isolated frames must be fetched over several decoder passes.
+        path = self.indexed_clip(262)
+        _, stream = M._probe(path)
+        wanted = list(range(0, 260, 2))
+        got = list(M.decode_selected(path, stream, wanted))
+        self.assertEqual([n for n, _ in got], wanted)
+        for n, frame in got:
+            self.assertEqual(frame.shape, (36, 64, 3))
+            self.assertEqual((int(frame[0, 0, 1]) << 8) + int(frame[0, 0, 0]), n)
+
+    def test_selected_frames_past_the_end_raise_a_typed_error(self):
+        path = self.indexed_clip(12)
+        _, stream = M._probe(path)
+        with self.assertRaises(MeasureError) as ctx:
+            list(M.decode_selected(path, stream, [3, 40]))
+        self.assertEqual(ctx.exception.code, "frame_count_mismatch")
+        self.assertIn("40", str(ctx.exception))
+
     def test_overlay_edges_on_frame_border_do_not_index_past_derivatives(self):
         # A bright band that runs to the last image row puts a Hough line on
         # row h-1 while a panel supplies vertical sides. Spatial derivatives

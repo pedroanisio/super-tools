@@ -18,7 +18,7 @@ import tempfile
 import uuid
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import cv2
 import numpy as np
@@ -442,6 +442,95 @@ def refine_panel(frame: np.ndarray, box: list[int], pad: int = 8) -> list[int]:
     return [left, top, max(1, right - left), max(1, bottom - top)]
 
 
+SELECT_TERMS_PER_PASS = 40
+"""ffmpeg's expression parser rejects sums of roughly a hundred terms."""
+
+
+def _select_expression(frames: list[int]) -> str:
+    """Build a select expression from sorted frame numbers, one term per run."""
+    terms: list[list[int]] = []
+    for n in frames:
+        if terms and n == terms[-1][1] + 1:
+            terms[-1][1] = n
+        else:
+            terms.append([n, n])
+    return "+".join(f"eq(n,{a})" if a == b else f"between(n,{a},{b})" for a, b in terms)
+
+
+def decode_selected(
+    path: Path, stream: JSON, frames: list[int]
+) -> Iterator[tuple[int, np.ndarray]]:
+    """Yield (frame number, source-resolution RGB frame) for the given frames.
+
+    Frame numbers are sorted and deduplicated. The selection is split so that
+    no decoder pass carries more than SELECT_TERMS_PER_PASS terms, and a pass
+    that returns fewer frames than requested is a typed failure that names the
+    first missing frame and quotes ffmpeg's own message.
+    """
+    width, height = stream["width"], stream["height"]
+    count = width * height * 3
+    wanted = sorted(set(frames))
+    pending = wanted
+    while pending:
+        terms: list[list[int]] = []
+        for n in pending:
+            if terms and n == terms[-1][1] + 1:
+                terms[-1][1] = n
+            elif len(terms) == SELECT_TERMS_PER_PASS:
+                break
+            else:
+                terms.append([n, n])
+        batch = [n for n in pending if n <= terms[-1][1]]
+        pending = pending[len(batch) :]
+        args = [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-i",
+            str(path),
+            "-map",
+            f"0:{stream['index']}",
+            "-an",
+            "-vf",
+            "select='" + _select_expression(batch) + "'",
+            "-fps_mode",
+            "passthrough",
+            "-frames:v",
+            str(len(batch)),
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+        try:
+            proc = subprocess.Popen(
+                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+        except OSError as exc:
+            raise MeasureError("dependency_missing", f"{args[0]}: {exc}") from exc
+        with proc:
+            assert proc.stdout is not None and proc.stderr is not None
+            for n in batch:
+                raw = proc.stdout.read(count)
+                if len(raw) != count:
+                    proc.stdout.close()
+                    error = proc.stderr.read().decode(errors="replace")[-1500:]
+                    proc.wait()
+                    raise MeasureError(
+                        "frame_count_mismatch",
+                        f"Source geometry pass ended before frame {n}: "
+                        + (error.strip() or "no ffmpeg diagnostic"),
+                    )
+                pixels: Any = np.frombuffer(raw, np.uint8)
+                yield n, pixels.reshape(height, width, 3)
+            tail = proc.stderr.read().decode(errors="replace")[-1500:]
+            if proc.wait():
+                raise MeasureError("decode_failed", tail)
+
+
 def source_geometry(
     path: Path,
     stream: JSON,
@@ -468,72 +557,38 @@ def source_geometry(
             i = int(np.argmin(np.abs(times - key["t"])))
             shape_keys.setdefault(i, []).append((key, shape))
     wanted = sorted(set(sampled if boxes else []) | set(shape_keys))
-    graph = "select='" + "+".join(f"eq(n,{rows[i]['frame']})" for i in wanted) + "'"
-    args = [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-threads",
-        "1",
-        "-i",
-        str(path),
-        "-map",
-        f"0:{stream['index']}",
-        "-an",
-        "-vf",
-        graph,
-        "-fps_mode",
-        "passthrough",
-        "-frames:v",
-        str(len(wanted)),
-        "-pix_fmt",
-        "rgb24",
-        "-f",
-        "rawvideo",
-        "-",
-    ]
     full_frames: list[np.ndarray] = []
     full_keys: list[JSON] = []
     full_boxes = [dict(b, box=[round(v / factor) for v in b["box"]]) for b in boxes]
-    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-        assert proc.stdout is not None
-        count = stream["width"] * stream["height"] * 3
-        for i in wanted:
-            raw = proc.stdout.read(count)
-            if len(raw) != count:
-                raise MeasureError(
-                    "frame_count_mismatch", "Source geometry pass ended early"
-                )
-            pixels: Any = np.frombuffer(raw, np.uint8)
-            frame = pixels.reshape(stream["height"], stream["width"], 3)
-            for key, shape in shape_keys.get(i, []):
-                coarse = [round(v / factor) for v in key["box"]]
-                key["box"] = [
-                    v * factor
-                    for v in refine_box(frame, coarse, shape["value"]["colour"])
-                ]
-            if boxes and i in sampled:
-                if not full_frames:
-                    for box in full_boxes:
-                        box["box"] = refine_panel(
-                            frame, box["box"], max(4, round(3 / factor))
-                        )
-                full_frames.append(frame)
-                k = {
-                    name: float(
-                        np.interp(
-                            rows[i]["t"],
-                            [k["t"] for k in keys],
-                            [k[name] for k in keys],
-                        )
+    by_frame = {rows[i]["frame"]: i for i in wanted}
+    for number, frame in decode_selected(
+        path, stream, [rows[i]["frame"] for i in wanted]
+    ):
+        i = by_frame[number]
+        for key, shape in shape_keys.get(i, []):
+            coarse = [round(v / factor) for v in key["box"]]
+            key["box"] = [
+                v * factor for v in refine_box(frame, coarse, shape["value"]["colour"])
+            ]
+        if boxes and i in sampled:
+            if not full_frames:
+                for box in full_boxes:
+                    box["box"] = refine_panel(
+                        frame, box["box"], max(4, round(3 / factor))
                     )
-                    for name in ("scale", "rotation", "tx", "ty")
-                }
-                k.update(t=rows[i]["t"], tx=k["tx"] / factor, ty=k["ty"] / factor)
-                full_keys.append(k)
-        error = proc.stderr.read() if proc.stderr else b""
-        if proc.wait():
-            raise MeasureError("decode_failed", error.decode(errors="replace")[-1500:])
+            full_frames.append(frame)
+            k = {
+                name: float(
+                    np.interp(
+                        rows[i]["t"],
+                        [k["t"] for k in keys],
+                        [k[name] for k in keys],
+                    )
+                )
+                for name in ("scale", "rotation", "tx", "ty")
+            }
+            k.update(t=rows[i]["t"], tx=k["tx"] / factor, ty=k["ty"] / factor)
+            full_keys.append(k)
     if boxes:
         _refine_alpha(full_frames, full_keys, full_boxes)
         for box, full in zip(boxes, full_boxes):
