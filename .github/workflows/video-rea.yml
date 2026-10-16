@@ -1,0 +1,20 @@
+name: video-rea
+on:
+  push:
+    paths: ['tools/video-rea/**', 'bin/video-rea', '.github/workflows/video-rea.yml']
+  pull_request:
+    paths: ['tools/video-rea/**', 'bin/video-rea', '.github/workflows/video-rea.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m venv tools/video-rea/.venv
+      - run: tools/video-rea/.venv/bin/python -m pip install -r tools/video-rea/requirements.txt ruff mypy coverage
+      - run: make -C tools/video-rea check

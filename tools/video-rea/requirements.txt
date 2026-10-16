@@ -1,0 +1,5 @@
+numpy>=1.26,<3                 # frame arrays, regression, PCM statistics
+opencv-python-headless>=4.9,<6 # ECC registration, components and image morphology
+pillow>=10,<13                 # contact-sheet composition and OCR crop encoding
+# Optional, install only for offline transcription with --asr-model DIR:
+# faster-whisper>=1.1,<2       # CPU transcription; requires an already local model

@@ -297,6 +297,7 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 | `txt-to-rdf` | map text (or a URL / file) into a validated RDF knowledge graph |
 | `upscale-video` | upscale a video to a higher resolution (720p → 4K/8K) |
 | `video-analyze` | analyse a video's construction and execution: shots, sound, text, scores |
+| `video-rea` | measure a video into evidence with confidence and limitations |
 | `web-search` | search the web, images, news, or videos via the Brave Search API |
 | `yt-channel-stats` | public stats for any YouTube channel: views, cadence, outliers |
 <!-- END GENERATED: tools -->

@@ -1,0 +1,348 @@
+{
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "video-rea-evidence/1"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "rights": {
+      "enum": [
+        "own",
+        "licensed",
+        "third-party"
+      ]
+    },
+    "source": {
+      "type": "string"
+    },
+    "interval": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "number"
+        },
+        "end": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "study",
+            "recreation"
+          ]
+        },
+        "source_assets_allowed": {
+          "type": "boolean"
+        },
+        "scene_emitted": {
+          "const": false
+        },
+        "contact_sheet": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "source_assets_allowed",
+        "scene_emitted",
+        "contact_sheet"
+      ],
+      "additionalProperties": false
+    },
+    "stages": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/finding"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "rights",
+    "source",
+    "interval",
+    "policy",
+    "stages",
+    "findings"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:video-rea:evidence:1.0.0",
+  "title": "video-rea-evidence/1",
+  "x-generated-by": "Codex (GPT-6)",
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "project",
+            "shot",
+            "camera",
+            "overlay",
+            "text",
+            "shape",
+            "sprite",
+            "audio"
+          ]
+        },
+        "t0": {
+          "type": "number"
+        },
+        "t1": {
+          "type": "number"
+        },
+        "value": {
+          "type": "object"
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "frames": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "metric": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "frames",
+            "metric"
+          ],
+          "additionalProperties": false
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "t0",
+        "t1",
+        "value",
+        "method",
+        "evidence",
+        "confidence",
+        "limitations"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "project"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "width",
+                  "height",
+                  "fps",
+                  "duration",
+                  "audio_streams"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "shot"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "start_frame",
+                  "gradual_transitions"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "camera"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "samples",
+                  "keyframes"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "overlay"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "box",
+                  "alpha",
+                  "colour",
+                  "residual"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "box",
+                  "type",
+                  "keys"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "shape"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "keys",
+                  "appear_time",
+                  "growth_keys"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "sprite"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "keys",
+                  "appear_time",
+                  "reveal_interval"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "audio"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "required": [
+                  "streams",
+                  "transcript"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "box": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "minItems": 4,
+      "maxItems": 4
+    }
+  }
+}
