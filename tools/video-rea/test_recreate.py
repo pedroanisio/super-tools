@@ -22,6 +22,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -408,7 +409,7 @@ class AnalysisTests(Base):
         self.assertGreater(ssim_gray(traced, image[..., :3]), 0.9)
         self.assertEqual(R.vectorize(np.zeros((4, 4, 4), np.uint8)), [])
 
-    def test_procedural_background_fits_a_gradient_and_residual_cells(self):
+    def test_procedural_background_fits_a_gradient_and_vectorizes_the_rest(self):
         frame = np.zeros((36, 64, 3), np.uint8)
         frame[..., 0] = np.linspace(20, 220, 36)[:, None]
         frame[..., 1] = 40
@@ -417,18 +418,47 @@ class AnalysisTests(Base):
         self.assertEqual(fit.axis, "y")
         self.assertGreaterEqual(len(fit.stops), 2)
         self.assertLess(fit.stops[0][1][0], fit.stops[-1][1][0])
-        self.assertEqual(fit.cells, [])
+        self.assertEqual(fit.layers, [])
+        self.assertEqual(fit.scale, 1)
         blocked = frame.copy()
         blocked[8:20, 30:50] = (250, 250, 250)
         fit = R.procedural_background(blocked)
-        self.assertTrue(fit.cells)
-        self.assertLessEqual(len(fit.cells), R.MOSAIC_COLS * R.MOSAIC_ROWS)
-        self.assertTrue(
-            all(30 <= c.box.x < 50 and 8 <= c.box.y < 20 for c in fit.cells), fit.cells
-        )
-        self.assertGreater(ssim_gray(R.render_background(fit, 64, 36), blocked), 0.8)
+        self.assertTrue(fit.layers)
+        self.assertLessEqual(len(fit.layers), R.BACKGROUND_COLOURS)
+        for layer in fit.layers:
+            self.assertGreater(min(layer.colour), 200, layer.colour)
+            for polygon in R._subpaths(layer.path):
+                self.assertTrue(
+                    (polygon[:, 0] >= 29).all() and (polygon[:, 0] <= 51).all()
+                )
+                self.assertTrue(
+                    (polygon[:, 1] >= 7).all() and (polygon[:, 1] <= 21).all()
+                )
+        self.assertGreater(ssim_gray(R.render_background(fit, 64, 36), blocked), 0.9)
         horizontal = np.ascontiguousarray(np.transpose(frame, (1, 0, 2)))
         self.assertEqual(R.procedural_background(horizontal).axis, "x")
+        # A photographic frame is traced at a bounded resolution, speckle-free,
+        # into at most BACKGROUND_COLOURS layers that still resemble it.
+        rng = np.random.default_rng(7)
+        smooth = cv2.GaussianBlur(
+            rng.random((540, 960, 3)).astype(np.float32), (0, 0), 16
+        )
+        smooth = (smooth - smooth.min()) / (smooth.max() - smooth.min())
+        photo = np.clip(smooth * 255 + rng.normal(0, 6, smooth.shape), 0, 255).astype(
+            np.uint8
+        )
+        fit = R.procedural_background(photo)
+        self.assertEqual(fit.scale, 2)
+        self.assertLessEqual(len(fit.layers), R.BACKGROUND_COLOURS)
+
+        def mae(a: np.ndarray, b: np.ndarray) -> float:
+            return float(np.abs(a.astype(np.float32) - b.astype(np.float32)).mean())
+
+        flat = np.full_like(photo, photo.mean(axis=(0, 1)).astype(np.uint8))
+        self.assertLess(
+            mae(R.render_background(fit, 960, 540), photo), 0.6 * mae(flat, photo)
+        )
+        self.assertLess(sum(len(layer.path) for layer in fit.layers), 400_000)
 
     def test_ssim_and_camera_helpers(self):
         a = np.random.default_rng(3).integers(0, 255, (36, 64, 3), np.uint8)
@@ -477,6 +507,12 @@ class FontTests(Base):
         self.assertEqual([(f.path.name, f.weight) for f in fonts], [("B.ttf", 100)])
         with patch.object(R.shutil, "which", return_value=None):
             self.assertEqual(font_candidates(), [])
+
+    def test_text_with_control_characters_is_not_plausible(self):
+        box = R.Box(0, 0, 40, 10)
+        self.assertTrue(R.plausible_text("hello", box))
+        for junk in ("ab\tcd", "ab\ncd", "ab\x00cd", "level\tconf\ttext\n5\t96"):
+            self.assertFalse(R.plausible_text(junk, box), repr(junk))
 
     def test_text_colour_corrects_a_measurement_that_names_the_surround(self):
         crop = np.full((30, 90, 3), (235, 235, 235), np.uint8)
@@ -578,11 +614,27 @@ class AuthorTests(Base):
         self.assertIn('text="YO"', xml)
         self.assertIn('fill="#c80a0a80"', xml)
         self.assertEqual([p.elements for p in plan.shots], [4, 3])
-        self.assertEqual(len(author.font_matches), 2)
+        self.assertEqual(len(author.font_matches), 1, "one font per text track")
+        self.assertEqual(author.font_matches[0]["runs"], 2)
         self.assertEqual(author.raster_assets, 0)
         self.assertFalse(list((self.dir / "out").glob("assets/*.png")))
         self.assertEqual(
             stat.S_IMODE((self.dir / "out/assets/audio.wav").stat().st_mode), 0o600
+        )
+
+    def test_background_fit_excludes_every_measured_element(self):
+        # The gradient medians and the traced residual must not see panels,
+        # shapes or sprites of the shot, or a bar authored as a shape is also
+        # baked into the background paint (argon shot 2 came out purple to
+        # orange). Every key box of every track inside the shot is excluded.
+        ev = R.load_evidence(self.write_evidence(evidence_document()))
+        first = [[b.x, b.y, b.w, b.h] for b in R.background_exclusions(ev, ev.shots[0])]
+        second = [
+            [b.x, b.y, b.w, b.h] for b in R.background_exclusions(ev, ev.shots[1])
+        ]
+        self.assertEqual(first, [[2, 2, 20, 10]])
+        self.assertEqual(
+            second, [[10, 10, 5, 5], [10, 10, 20, 12], [30, 10, 8, 8], [40, 12, 8, 8]]
         )
 
     def test_raster_opt_in_restores_cut_out_sprites(self):
@@ -621,7 +673,7 @@ class AuthorTests(Base):
         self.assertEqual(author.font_matches, [])
         self.assertFalse(list((self.dir / "out").glob("assets/*.png")))
 
-    def test_textured_background_is_a_gradient_paint_with_residual_cells(self):
+    def test_textured_background_is_a_gradient_paint_with_vector_layers(self):
         frame = np.zeros((36, 64, 3), np.uint8)
         frame[..., 0] = np.linspace(20, 220, 36)[:, None]
         frame[..., 2] = np.linspace(220, 20, 36)[:, None]
@@ -638,11 +690,136 @@ class AuthorTests(Base):
         xml = author.build(plan).decode()
         self.assertNotIn("photographic background plate", xml)
         self.assertNotIn("<image", xml)
+        self.assertNotIn("background cell", xml)
         self.assertIn("<linearGradient", xml)
         self.assertIn('fill="url(#s1-bg-paint)"', xml)
-        self.assertIn("background cell", xml)
+        self.assertIn('id="s1-bg-layer1"', xml)
+        self.assertIn('name="background layer"', xml)
         self.assertIn('font="sans-serif"', xml)
         self.assertEqual(author.raster_assets, 0)
+
+    def text_scene(
+        self, keys: list[tuple[float, str]], rights: str = "own", fps: int = 12
+    ) -> tuple[str, R.Author]:
+        frames = [np.full((36, 64, 3), (120, 120, 120), np.uint8)] * (2 * fps)
+        source = self.clip(frames, fps=fps)
+        document = evidence_document(rights=rights, source=str(source))
+        document["findings"][0]["value"]["fps"] = f"{fps}/1"
+        track = document["findings"][5]
+        assert track["kind"] == "text"
+        track["value"]["keys"] = [
+            dict(t=t, text=text, box=[4, 20, 30, 10], colour=[255, 255, 255])
+            for t, text in keys
+        ]
+        ev = load_evidence(self.write_evidence(document))
+        author = R.Author(ev, self.dir / "out", fonts=[])
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        return author.build(plan).decode(), author
+
+    def layers(self, xml: str, prefix: str) -> list[tuple[str, float, float]]:
+        found = []
+        for line in xml.splitlines():
+            if f'id="{prefix}' not in line or "start=" not in line:
+                continue
+            if "<layer " not in line and "text envelope" not in line:
+                continue
+            ident = line.split('id="')[1].split('"')[0]
+            start = float(line.split('start="')[1].split('"')[0])
+            end = float(line.split('end="')[1].split('"')[0])
+            found.append((ident, start, end))
+        return found
+
+    def test_text_runs_merge_ocr_variants_and_never_overlap(self):
+        keys = [(0.0, "HI THERE"), (0.25, "HI"), (0.5, "HI THERE"), (0.75, "YO")]
+        for rights in ("own", "third-party"):
+            xml, author = self.text_scene(keys, rights=rights)
+            runs = self.layers(xml, "s1-text1-")
+            self.assertEqual(
+                [(start, end) for _, start, end in runs],
+                [(0.0, 0.75), (0.75, 1.0)],
+                runs,
+            )
+            if rights == "own":
+                self.assertIn('text="HI THERE"', xml)
+                self.assertIn('text="YO"', xml)
+                self.assertNotIn('text="HI"', xml)
+                self.assertEqual(
+                    len(
+                        {
+                            (m["family"], m["weight"], m["size"])
+                            for m in author.font_matches
+                        }
+                    ),
+                    1,
+                    author.font_matches,
+                )
+
+    def test_track_font_comes_from_the_best_scoring_key(self):
+        # OCR reports HELLO from 0.5 s, but the glyphs are only drawn from 1 s:
+        # the font must be matched where there is type to compare, not on the
+        # first or longest key.
+        source = self.clip(self.motion_graphics(), audio=False)
+        document = evidence_document(rights="own", source=str(source))
+        document["findings"][0]["value"].update(width=640, height=360, duration=3.0)
+        document["interval"]["end"] = 3.0
+        document["findings"][1]["t1"] = 2.0
+        document["findings"][2].update(t0=2.0, t1=3.0)
+        document["findings"][3]["t1"] = 2.0
+        document["findings"][3]["value"]["keyframes"][1]["t"] = 2.0
+        document["findings"][4]["t1"] = 2.0
+        track = document["findings"][5]
+        track.update(t0=0.5, t1=2.0)
+        box = [56, 196, 200, 60]
+        track["value"]["box"] = box
+        track["value"]["keys"] = [
+            dict(t=t, text="HELLO", box=box, colour=[20, 20, 20])
+            for t in (0.5, 1.0, 1.5)
+        ]
+        for finding in document["findings"][6:8]:
+            finding.update(t0=2.0, t1=2.5)
+            for key in finding["value"]["keys"]:
+                key["t"] = 2.0 if key["t"] < 1.5 else 2.5
+        ev = load_evidence(self.write_evidence(document))
+        fonts = [
+            f
+            for f in font_candidates()
+            if f.family == "DejaVu Sans" and f.weight in (400, 700)
+        ]
+        author = R.Author(ev, self.dir / "out", fonts=fonts)
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        author.build(plan)
+        (match,) = author.font_matches
+        self.assertEqual((match["family"], match["weight"]), ("DejaVu Sans", 700))
+        self.assertAlmostEqual(match["size"], 48, delta=4)
+        self.assertEqual(match["probed"], 3, "three distinct instants probed")
+
+    def test_counter_text_is_interpolated_per_frame_within_a_bound(self):
+        keys = [(0.0, "0.00%"), (0.5, "6.00%"), (1.0, "6.00%")]
+        xml, _ = self.text_scene(keys)
+        for value in range(7):
+            self.assertIn(f'text="{value}.00%"', xml)
+        self.assertNotIn('text="6.50%"', xml)
+        runs = self.layers(xml, "s1-text1-")
+        self.assertEqual(len(runs), 7)
+        for (_, start, end), (_, next_start, _) in zip(runs, runs[1:]):
+            self.assertAlmostEqual(end, next_start, places=4)
+        self.assertAlmostEqual(runs[3][1], 0.25, places=4)
+        self.assertAlmostEqual(runs[3][2], 1 / 3, places=4)
+        self.assertEqual((runs[-1][1], runs[-1][2]), (0.5, 1.0))
+        with patch.object(R, "MAX_TEXT_LAYERS", 4):
+            xml, _ = self.text_scene(keys)
+        self.assertEqual(len(self.layers(xml, "s1-text1-")), 4)
+        for value in (0, 2, 4, 6):
+            self.assertIn(f'text="{value}.00%"', xml)
+        self.assertNotIn('text="1.00%"', xml)
 
     def test_textured_background_becomes_a_plate_only_with_raster_opt_in(self):
         source = self.clip(
@@ -858,6 +1035,37 @@ class PipelineTests(Base):
         self.assertEqual(
             V.pair_cuts([1.0], []), [dict(source=1.0, render=None, delta=None)]
         )
+
+    def test_flashes_are_not_cuts(self) -> None:
+        # A crossing after which the previous view is back within the window
+        # is a flash, and so is any crossing inside that window (the pulse's
+        # way out, when ffmpeg scores it at all); every other crossing is a
+        # cut. Measure applies the same rule, so verify must not count what
+        # measure rightly left out of the shot list.
+        flashes = {12.633, 13.833}
+        returns = flashes.__contains__
+        self.assertEqual(
+            V.collapse_flashes(
+                [0.583, 0.6, 2.2, 12.633, 12.683, 13.833, 13.883, 13.917, 13.967, 14.3],
+                returns,
+                1 / 60,
+            ),
+            [0.583, 2.2, 14.3],
+        )
+        self.assertEqual(V.collapse_flashes([], returns, 1 / 60), [])
+
+    def test_measured_cuts_drop_a_lighting_flash_but_keep_a_colour_cut(self) -> None:
+        # Blue, one white frame, blue again, then a cut to orange. The white
+        # frame is a flash (the view returns); blue to orange is a cut even
+        # though both views are flat and grey-SSIM would call them alike.
+        blue = np.full((36, 64, 3), (30, 60, 200), np.uint8)
+        white = np.full((36, 64, 3), 255, np.uint8)
+        orange = np.full((36, 64, 3), (240, 120, 30), np.uint8)
+        frames = [blue] * 6 + [white] + [blue] * 5 + [orange] * 12
+        clip = self.clip(frames, fps=12)
+        raw = V.cuts(clip, 0.0, 2.0)
+        self.assertEqual(raw, [0.5, 1.0])
+        self.assertEqual(V.measured_cuts(clip, 0.0, 2.0, 1 / 12), [1.0])
 
     @unittest.skipUnless(
         ENGINE and HAS_SDK and HAS_OCR,

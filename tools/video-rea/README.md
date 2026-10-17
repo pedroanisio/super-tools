@@ -34,9 +34,10 @@ moving sprites, loudness, silence and (offline, optional) a transcript.
 
 `recreate` authors the scene with the `sr_core` SDK and nothing in it is a
 copy of the source: flat backgrounds and panels become shapes, a textured
-background becomes a fitted linear gradient paint plus residual colour cells
-on a 16×9 grid, OCR text becomes text assets in the best matching installed
-font (glyph-mask comparison over every fontconfig family, with the measured
+background becomes a fitted linear gradient paint plus traced colour layers
+(k-means posterization at reduced resolution, contours as path shapes), OCR
+text becomes text assets in one font per text track (glyph-mask comparison
+over every fontconfig family at several probed instants, with the measured
 colour corrected against the surround), moving regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
@@ -52,7 +53,8 @@ clipped footage; the report then counts every raster asset and says
 encode result.
 
 `verify` is independent of `recreate`: ffmpeg SSIM and PSNR over the interval,
-per-shot SSIM, cut pairing, ebur128 loudness of both files, a side-by-side
+per-shot SSIM, cut pairing (a lighting flash whose view returns within 0.2 s
+is not a cut in either file), ebur128 loudness of both files, a side-by-side
 `compare.mp4` and a `compare-sheet.png`.
 
 `rev` runs measure, recreate, verify and the MCX export in process and writes

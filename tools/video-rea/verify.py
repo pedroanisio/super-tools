@@ -9,11 +9,15 @@ per-second contact sheet are written for a human to look at.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from measure import MeasureError, scene_scores
 from recreate import (
@@ -27,6 +31,8 @@ from recreate import (
 
 JSON = dict[str, Any]
 CUT_THRESHOLD = 0.3
+FLASH_WINDOW = 0.2
+FLASH_MAE = 12.0
 
 
 def _ffmpeg_log(args: list[str]) -> str:
@@ -80,6 +86,58 @@ def cuts(path: Path, start: float, end: float) -> list[float]:
         raise RecreateError("verify_failed", f"cut detection failed: {exc}") from exc
     first = rows[0]["t"] if rows else start
     return [round(r["t"] - first, 3) for r in rows[1:] if r["score"] >= CUT_THRESHOLD]
+
+
+def collapse_flashes(
+    instants: list[float],
+    returns: Callable[[float], bool],
+    frame_seconds: float,
+    window: float = FLASH_WINDOW,
+) -> list[float]:
+    """A threshold crossing after which the previous view comes back within `window` is a flash.
+
+    A lighting pulse or a colour card crosses the scene threshold on the way in
+    and, if ffmpeg's change-of-difference score catches it, on the way out;
+    measure absorbs such views into a flash transition rather than a cut, so
+    verify applies the same rule to the source and the render before pairing
+    cuts. `returns(t)` says whether the view just before instant `t` is seen
+    again within `window` seconds after it. A flash and every crossing inside
+    its window are dropped. Any other crossing is a cut, and crossings within
+    three frames of it belong to the same cut (a transition spread over two
+    frames scores twice).
+    """
+    kept: list[float] = []
+    until = -math.inf
+    for t in sorted(instants):
+        if t <= until:
+            continue
+        if returns(t):
+            until = t + window
+            continue
+        kept.append(t)
+        until = t + 3 * frame_seconds
+    return kept
+
+
+def measured_cuts(
+    path: Path, start: float, end: float, frame_seconds: float
+) -> list[float]:
+    """Interval-relative cuts of PATH with lighting flashes removed."""
+
+    def returns(t: float) -> bool:
+        before: np.ndarray = frame_at(path, start + t - 1.5 * frame_seconds).astype(
+            float
+        )
+        probes = np.arange(
+            1.5 * frame_seconds, max(FLASH_WINDOW, 2 * frame_seconds), frame_seconds
+        )
+        return any(
+            float(np.abs(before - frame_at(path, start + t + dt).astype(float)).mean())
+            <= FLASH_MAE
+            for dt in probes
+        )
+
+    return collapse_flashes(cuts(path, start, end), returns, frame_seconds)
 
 
 def pair_cuts(source_cuts: list[float], render_cuts: list[float]) -> list[JSON]:
@@ -190,8 +248,8 @@ def verify(
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     out_dir.chmod(0o700)
     ssim, psnr = quality(ev.source, ev.start, ev.duration, render)
-    source_cuts = cuts(ev.source, ev.start, ev.end)
-    render_cuts = cuts(render, 0.0, ev.duration)
+    source_cuts = measured_cuts(ev.source, ev.start, ev.end, ev.frame_seconds)
+    render_cuts = measured_cuts(render, 0.0, ev.duration, ev.frame_seconds)
     pairs = pair_cuts(source_cuts, render_cuts)
     deltas = [abs(p["delta"]) for p in pairs if p["delta"] is not None]
     shots = per_shot(ev, render)

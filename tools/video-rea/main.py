@@ -18,10 +18,13 @@
 #     sprites, loudness, silence and optional offline transcription.
 #     recreate authors recreate.scene.xml with the sr_core SDK from that evidence
 #     as a fully procedural scene: flat backgrounds and panels as shapes,
-#     textured backgrounds as a fitted gradient paint plus residual cells, OCR
-#     text as text assets in the best matching installed font, moving regions
-#     as vectorized sprites (traced colour layers as path shapes), camera
-#     motion as keyframes; encodes it with scene-render and scores every shot
+#     textured backgrounds as a fitted gradient paint plus traced colour layers
+#     (path shapes vectorized at reduced resolution), OCR text as text assets
+#     in one font per track (the best match over several probed instants, OCR
+#     variants of one caption merged, numeric counters interpolated per frame),
+#     moving regions as vectorized sprites (traced colour layers as path
+#     shapes), camera motion as keyframes; encodes it with scene-render and
+#     scores every shot
 #     against the source. No pixel of the source enters the scene; a shot that
 #     misses --fidelity is reported in recreation.json, not replaced. Only
 #     --allow-raster restores cut-out sprites and the per-shot fallback to a
@@ -30,7 +33,8 @@
 #     also exports recreate.mcx.json, the scene as a Motion Composition
 #     Exchange (MCX 1.0.0) document validated against the bundled schema.
 #     verify measures a render against the source interval: SSIM, PSNR,
-#     per-shot SSIM, cut pairing, loudness, compare.mp4 and compare-sheet.png.
+#     per-shot SSIM, cut pairing (a lighting flash whose view returns within
+#     0.2 s is not a cut), loudness, compare.mp4 and compare-sheet.png.
 #     mcx re-exports recreate.mcx.json from a finished directory, adding
 #     verify.json's numbers as observations on the hashed render.
 #     rev runs measure, recreate, verify and mcx into one directory and writes

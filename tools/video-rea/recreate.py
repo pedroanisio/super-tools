@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -44,10 +45,11 @@ MAX_SPRITE_COLOURS = 3
 TRACE_SCALE = 4
 PATH_EPSILON = 0.01
 GRADIENT_STOPS = 6
-MOSAIC_COLS = 16
-MOSAIC_ROWS = 9
-CELL_DISTANCE = 24.0
-CELL_FRACTION = 0.2
+BACKGROUND_DISTANCE = 24.0
+BACKGROUND_COLOURS = 12
+BACKGROUND_TRACE_HEIGHT = 270
+MAX_TEXT_LAYERS = 400
+FONT_PROBE_KEYS = 3
 FONT_FAMILIES = (
     "Inter",
     "Roboto",
@@ -675,33 +677,36 @@ def _subpaths(path: str) -> list[np.ndarray]:
     return polygons
 
 
-def rasterize(layers: list[VectorLayer], width: int, height: int) -> np.ndarray:
+def rasterize(
+    layers: list[VectorLayer], width: int, height: int, scale: float = 1.0
+) -> np.ndarray:
     """Paint traced layers onto black at 1/16 px precision, the way the engine will."""
     canvas: np.ndarray = np.zeros((height, width, 3), np.uint8)
-    for layer in layers:
-        polygons = [  # OpenCV samples pixel centres at integer coordinates
-            np.round((poly - 0.5) * 16).astype(np.int32)
-            for poly in _subpaths(layer.path)
-        ]
-        cv2.fillPoly(canvas, polygons, layer.colour, lineType=cv2.LINE_8, shift=4)
+    _paint(canvas, layers, scale)
     return canvas
 
 
-@dataclass(frozen=True)
-class Cell:
-    """A background region the fitted gradient misses, painted as a flat rectangle."""
-
-    box: Box
-    colour: tuple[int, int, int]
+def _paint(canvas: np.ndarray, layers: list[VectorLayer], scale: float) -> None:
+    for layer in layers:
+        polygons = [  # OpenCV samples pixel centres at integer coordinates
+            np.round((poly * scale - 0.5) * 16).astype(np.int32)
+            for poly in _subpaths(layer.path)
+        ]
+        cv2.fillPoly(canvas, polygons, layer.colour, lineType=cv2.LINE_8, shift=4)
 
 
 @dataclass
 class BackgroundFit:
-    """A linear gradient along one axis plus the residual cells it does not explain."""
+    """A linear gradient along one axis plus traced colour layers for what it misses.
+
+    The layers are traced at 1/scale resolution (about BACKGROUND_TRACE_HEIGHT
+    rows), so their paths are in reduced pixels and the author scales them up.
+    """
 
     axis: str
     stops: list[tuple[float, tuple[int, int, int]]]
-    cells: list[Cell]
+    layers: list[VectorLayer]
+    scale: int = 1
 
 
 def _gradient_image(fit: BackgroundFit, width: int, height: int) -> np.ndarray:
@@ -719,10 +724,63 @@ def _gradient_image(fit: BackgroundFit, width: int, height: int) -> np.ndarray:
     return np.broadcast_to(ramp[None, :, :], (height, width, 3))
 
 
+def posterize(frame: np.ndarray, mask: np.ndarray, colours: int) -> list[VectorLayer]:
+    """Trace the masked pixels of a frame into at most `colours` flat, speckle-free layers."""
+    pixels = frame[mask].astype(np.float32)
+    if len(pixels) == 0:
+        return []
+    distinct = len(np.unique((pixels // 32).astype(np.int32), axis=0))
+    k = max(1, min(colours, distinct, len(pixels)))
+    labels: np.ndarray = np.zeros(len(pixels), np.int32)
+    if k > 1:
+        cv2.setRNGSeed(0)
+        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5)
+        _, found, _ = cv2.kmeans(pixels, k, None, criteria, 3, cv2.KMEANS_PP_CENTERS)
+        labels = found.reshape(-1)
+    label_image = np.full(frame.shape[:2], 255, np.uint8)
+    label_image[mask] = labels
+    if min(label_image.shape) >= 3:
+        # A median over the label field removes single-pixel speckle, which
+        # would otherwise become hundreds of tiny subpaths.
+        label_image = cv2.medianBlur(label_image, 3)
+    layers = []
+    for cluster in range(k):
+        cluster_mask = label_image == cluster
+        if not cluster_mask.any():
+            continue
+        path = _trace(cluster_mask)
+        if not path:
+            continue
+        colour = tuple(int(round(v)) for v in frame[cluster_mask].mean(axis=0))
+        layers.append(VectorLayer(path, colour, int(cluster_mask.sum())))  # type: ignore[arg-type]
+    return sorted(layers, key=lambda layer: -layer.area)
+
+
+def background_exclusions(ev: Evidence, shot: Shot) -> list[Box]:
+    """Every measured element of the shot, so the background fit never sees it.
+
+    Panels, shapes and sprites are authored on top of the background; a bar
+    that also reaches the gradient medians or the traced residual is painted
+    twice and tints the background around it. Every key box of every track
+    inside the shot is excluded, not only the box at the reference frame.
+    """
+    inside = lambda t0: shot.t0 - 1e-6 <= t0 < shot.t1  # noqa: E731
+    boxes = [o.box for o in ev.overlays if inside(o.t0)]
+    for track in ev.tracks:
+        if inside(track.t0):
+            boxes.extend(key.box for key in track.keys)
+    return boxes
+
+
 def procedural_background(
     frame: np.ndarray, exclude: list[Box] | None = None
 ) -> BackgroundFit:
-    """Fit a one-axis gradient to the frame's medians and collect the cells it misses."""
+    """Fit a one-axis gradient to the frame's medians and trace what it misses.
+
+    The residual (pixels farther than BACKGROUND_DISTANCE from the gradient) is
+    posterized into at most BACKGROUND_COLOURS traced layers at a bounded
+    resolution, so a photograph becomes a vector poster rather than a mosaic.
+    """
     h, w = frame.shape[:2]
     keep = np.ones((h, w), bool)
     for b in exclude or []:
@@ -744,47 +802,30 @@ def procedural_background(
         band = profile[max(0, lo) : min(len(profile), max(hi, lo + 1))]
         colour = tuple(int(round(v)) for v in np.clip(band.mean(axis=0), 0, 255))
         stops.append((round(i / (GRADIENT_STOPS - 1), 4), colour))
-    fit = BackgroundFit(axis, stops, [])  # type: ignore[arg-type]
+    scale = max(1, int(round(h / BACKGROUND_TRACE_HEIGHT)))
+    fit = BackgroundFit(axis, stops, [], scale)  # type: ignore[arg-type]
     predicted = _gradient_image(fit, w, h)
     distance = np.abs(frame.astype(np.float32) - predicted).max(axis=2)
-    deviating = (distance > CELL_DISTANCE) & keep
-    for row in range(MOSAIC_ROWS):
-        for col in range(MOSAIC_COLS):
-            y0, y1 = (
-                row * h // MOSAIC_ROWS,
-                max((row + 1) * h // MOSAIC_ROWS, row * h // MOSAIC_ROWS + 1),
-            )
-            x0, x1 = (
-                col * w // MOSAIC_COLS,
-                max((col + 1) * w // MOSAIC_COLS, col * w // MOSAIC_COLS + 1),
-            )
-            cell = deviating[y0:y1, x0:x1]
-            if cell.mean() < CELL_FRACTION:
-                continue
-            ys, xs = np.nonzero(cell)
-            colour = tuple(
-                int(round(v)) for v in frame[y0:y1, x0:x1][cell].mean(axis=0)
-            )
-            fit.cells.append(
-                Cell(
-                    Box(
-                        float(x0 + xs.min()),
-                        float(y0 + ys.min()),
-                        float(xs.max() - xs.min() + 1),
-                        float(ys.max() - ys.min() + 1),
-                    ),
-                    colour,  # type: ignore[arg-type]
-                )
-            )
+    deviating = (distance > BACKGROUND_DISTANCE) & keep
+    if scale > 1:
+        size = (w // scale, h // scale)
+        small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+        mask = (
+            cv2.resize(deviating.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+            >= 0.5
+        )
+    else:
+        small, mask = frame, deviating
+    fit.layers = posterize(small, mask, BACKGROUND_COLOURS)
     return fit
 
 
 def render_background(fit: BackgroundFit, width: int, height: int) -> np.ndarray:
-    """The fitted gradient with its cells painted, for previews and tests."""
-    canvas = np.array(_gradient_image(fit, width, height)).round().astype(np.uint8)
-    for cell in fit.cells:
-        b = cell.box
-        canvas[int(b.y) : int(b.y + b.h), int(b.x) : int(b.x + b.w)] = cell.colour
+    """The fitted gradient with its traced layers painted, for previews and tests."""
+    canvas = np.ascontiguousarray(
+        np.array(_gradient_image(fit, width, height)).round().astype(np.uint8)
+    )
+    _paint(canvas, fit.layers, float(fit.scale))
     return canvas
 
 
@@ -893,9 +934,12 @@ def render_text(font: FontFile, text: str, size: float) -> np.ndarray:
 def plausible_text(text: str, box: Box) -> bool:
     """Whether an OCR key can be a real caption rather than a glyph-shaped artefact.
 
-    Two or more alphanumerics including a vowel or digit, in a box at least as
-    wide as tall and tall enough to set type in.
+    Printable characters only, two or more alphanumerics including a vowel or
+    digit, in a box at least as wide as tall and tall enough to set type in.
     """
+    if not text.isprintable():
+        # Tabs, newlines and control characters are OCR tooling output, not type.
+        return False
     alnum = [c for c in text if c.isalnum()]
     if len(alnum) < 2 or box.h < MIN_TEXT_HEIGHT or box.w < box.h:
         return False
@@ -1049,6 +1093,127 @@ def plate_fidelity(
     return float(np.mean(still)), float(np.mean(moved))
 
 
+# --------------------------------------------------------------------------- text runs
+
+
+@dataclass(frozen=True)
+class TextRun:
+    """One string shown over [t0, t1) at a box: what a text layer is authored from."""
+
+    t0: float
+    t1: float
+    text: str
+    box: Box
+
+
+COUNTER_RE = re.compile(
+    r"^(?P<prefix>[^\d]*)(?P<number>\d[\d,]*(?:\.(?P<decimals>\d+))?)(?P<suffix>[^\d]*)$"
+)
+
+
+def _words(text: str) -> set[str]:
+    return set(text.split())
+
+
+def counter_values(
+    keys: tuple[TextKey, ...],
+) -> tuple[list[float], str, str, int, bool] | None:
+    """The numbers of a counter track with their shared prefix, suffix, decimals and grouping.
+
+    None unless every key is one number in the same prefix and suffix, at
+    least two distinct values appear and they change monotonically.
+    """
+    values, decimals, affixes, grouped = [], set(), set(), False
+    for key in keys:
+        m = COUNTER_RE.match(key.text.strip())
+        if m is None:
+            return None
+        number = m.group("number")
+        grouped = grouped or "," in number
+        try:
+            values.append(float(number.replace(",", "")))
+        except ValueError:
+            return None
+        decimals.add(len(m.group("decimals") or ""))
+        affixes.add((m.group("prefix"), m.group("suffix")))
+    if len(decimals) != 1 or len(affixes) != 1 or len(set(values)) < 2:
+        return None
+    steps = [b - a for a, b in zip(values, values[1:])]
+    if not (all(d >= 0 for d in steps) or all(d <= 0 for d in steps)):
+        return None
+    ((prefix, suffix),) = affixes
+    return values, prefix, suffix, decimals.pop(), grouped
+
+
+def _format_counter(
+    value: float, prefix: str, suffix: str, decimals: int, grouped: bool
+) -> str:
+    body = f"{value:,.{decimals}f}" if grouped else f"{value:.{decimals}f}"
+    return f"{prefix}{body}{suffix}"
+
+
+def text_runs(track: TextTrack, frame_seconds: float) -> list[TextRun]:
+    """Author-ready runs of a text track: merged OCR variants, or an interpolated counter.
+
+    Keys whose words are a subset of a neighbouring key's words are dropouts of
+    the same caption and join its run under the longest reading. A counter
+    track (one number per key, changing monotonically) is interpolated per
+    source frame between its keys; the number of runs is bounded by
+    MAX_TEXT_LAYERS, thinning evenly when the frames exceed it.
+    """
+    keys = tuple(k for k in track.keys if k.text.strip())
+    if not keys:
+        return []
+    counter = counter_values(keys)
+    if counter is not None:
+        values, prefix, suffix, decimals, grouped = counter
+        runs: list[TextRun] = []
+        for i, key in enumerate(keys):
+            if i + 1 < len(keys) and values[i + 1] != values[i]:
+                nxt = keys[i + 1]
+                frames = max(1, int(round((nxt.t - key.t) / frame_seconds)))
+                for f in range(frames):
+                    t = key.t + f * frame_seconds
+                    value = values[i] + (values[i + 1] - values[i]) * f / frames
+                    runs.append(
+                        TextRun(
+                            t,
+                            min(t + frame_seconds, nxt.t),
+                            _format_counter(value, prefix, suffix, decimals, grouped),
+                            key.box,
+                        )
+                    )
+            else:
+                text = _format_counter(values[i], prefix, suffix, decimals, grouped)
+                if runs and runs[-1].text == text:
+                    runs[-1] = TextRun(runs[-1].t0, track.t1, text, runs[-1].box)
+                else:
+                    end = keys[i + 1].t if i + 1 < len(keys) else track.t1
+                    runs.append(TextRun(key.t, end, text, key.box))
+        if len(runs) > MAX_TEXT_LAYERS:
+            stride = math.ceil(len(runs) / MAX_TEXT_LAYERS)
+            kept = runs[::stride]
+            runs = [
+                TextRun(a.t0, b.t0, a.text, a.box) for a, b in zip(kept, kept[1:])
+            ] + [TextRun(kept[-1].t0, runs[-1].t1, kept[-1].text, kept[-1].box)]
+        return runs
+    groups: list[list[TextKey]] = []
+    for key in keys:
+        if groups:
+            canon = max(groups[-1], key=lambda k: len(k.text.strip()))
+            a, b = _words(key.text), _words(canon.text)
+            if a <= b or b <= a:
+                groups[-1].append(key)
+                continue
+        groups.append([key])
+    runs = []
+    for g, group in enumerate(groups):
+        canon = max(group, key=lambda k: len(k.text.strip()))
+        end = groups[g + 1][0].t if g + 1 < len(groups) else track.t1
+        runs.append(TextRun(group[0].t, end, canon.text.strip(), canon.box))
+    return runs
+
+
 # --------------------------------------------------------------------------- authoring
 
 
@@ -1057,10 +1222,18 @@ def _hex(colour: tuple[int, int, int], alpha: float | None = None) -> str:
     return rgb if alpha is None else rgb + "%02x" % int(round(alpha * 255))
 
 
-def _snap(t0: float, t1: float, shot: Shot) -> tuple[float, float]:
-    if t0 - shot.t0 < SNAP_SECONDS:
+def _snap(
+    t0: float, t1: float, shot: Shot, head: bool = True, tail: bool = True
+) -> tuple[float, float]:
+    """Clamp an interval to its shot, pulling an edge near a cut onto the cut.
+
+    Measurement samples lag a cut by up to SNAP_SECONDS, so an element seen
+    just after one starts at it. `head`/`tail` are false for a boundary
+    between two runs of one track, which is a real change, not a lag.
+    """
+    if head and t0 - shot.t0 < SNAP_SECONDS:
         t0 = shot.t0
-    if shot.t1 - t1 < SNAP_SECONDS:
+    if tail and shot.t1 - t1 < SNAP_SECONDS:
         t1 = shot.t1
     return max(t0, shot.t0), min(max(t1, t0 + 1e-3), shot.t1)
 
@@ -1313,7 +1486,7 @@ class Author:
             self._camera(parent, shot)
         count = 0
         bg = p.background
-        exclude = [o.box for o in ev.overlays if shot.t0 - 1e-6 <= o.t0 < shot.t1]
+        exclude = background_exclusions(ev, shot)
         if bg.flat or ev.rights == "third-party":
             parent.add_shape(
                 id=f"{prefix}-bg",
@@ -1455,7 +1628,7 @@ class Author:
     def _gradient(
         self, parent: Any, shot: Shot, prefix: str, exclude: list[Box]
     ) -> int:
-        """A textured background as a fitted gradient paint plus its residual cells."""
+        """A textured background as a fitted gradient paint plus traced colour layers."""
         ev = self.ev
         fit = procedural_background(self.frame(shot.t0), exclude)
         vector = (
@@ -1480,20 +1653,37 @@ class Author:
             start=round(shot.t0, 4),
             end=round(shot.t1, 4),
         )
-        for i, cell in enumerate(fit.cells):
-            parent.add_shape(
-                id=f"{prefix}-bgcell{i + 1}",
-                name="background cell",
-                shape="rect",
-                x=cell.box.x,
-                y=cell.box.y,
-                width=cell.box.w,
-                height=cell.box.h,
-                fill=_hex(cell.colour),
+        if not fit.layers:
+            return 1
+        width, height = ev.width // fit.scale, ev.height // fit.scale
+        group = parent.add_group(
+            id=f"{prefix}-bg-layers",
+            name="background layers (traced at reduced resolution)",
+            start=round(shot.t0, 4),
+            end=round(shot.t1, 4),
+            x=0,
+            y=0,
+            anchorX=0,
+            anchorY=0,
+            scaleX=fit.scale,
+            scaleY=fit.scale,
+        )
+        for i, layer in enumerate(fit.layers):
+            group.add_shape(
+                id=f"{prefix}-bg-layer{i + 1}",
+                name="background layer",
+                shape="path",
+                path=layer.path,
+                fillRule="evenodd",
+                x=0,
+                y=0,
+                width=width,
+                height=height,
+                fill=_hex(layer.colour),
                 start=round(shot.t0, 4),
                 end=round(shot.t1, 4),
             )
-        return 1 + len(fit.cells)
+        return 1 + len(fit.layers)
 
     def _vector_sprite(
         self,
@@ -1552,27 +1742,50 @@ class Author:
         _animate(group, "scaleX", [(k.t, k.box.w / width) for k in keys])
         _animate(group, "scaleY", [(k.t, k.box.h / height) for k in keys])
 
+    def _track_font(
+        self, track: TextTrack
+    ) -> tuple[str, tuple[int, int, int], FontMatch, int]:
+        """One font for a track: the best match over up to FONT_PROBE_KEYS instants.
+
+        OCR can report a string before its glyphs are fully drawn, or from a
+        clipped box, so the longest readings at distinct instants are probed
+        and the best-scoring match wins.
+        """
+        candidates = sorted(track.keys, key=lambda k: (-len(k.text.strip()), k.t))
+        chosen: list[TextKey] = []
+        for key in candidates:
+            if all(abs(key.t - c.t) > 1e-6 for c in chosen):
+                chosen.append(key)
+            if len(chosen) == FONT_PROBE_KEYS:
+                break
+        best: tuple[str, tuple[int, int, int], FontMatch] | None = None
+        for key in chosen:
+            frame = self.frame(key.t)
+            crop = frame[
+                max(0, int(key.box.y) - 2) : int(key.box.y + key.box.h) + 2,
+                max(0, int(key.box.x) - 2) : int(key.box.x + key.box.w) + 2,
+            ]
+            colour = text_colour(crop, track.colour)
+            match = match_font(crop, key.text.strip(), colour, self.fonts)
+            if best is None or match.score > best[2].score:
+                best = (key.text.strip(), colour, match)
+        assert best is not None  # a track has at least one key
+        return best[0], best[1], best[2], len(chosen)
+
     def _text(
         self, assets: Any, parent: Any, shot: Shot, track: TextTrack, ident: str
     ) -> int:
-        runs: list[list[TextKey]] = []
-        for key in track.keys:
-            if runs and runs[-1][-1].text == key.text:
-                runs[-1].append(key)
-            else:
-                runs.append([key])
+        runs = text_runs(track, self.ev.frame_seconds)
+        if not runs:
+            return 0
         count = 0
-        for r, run in enumerate(runs):
-            key = run[0]
-            text = key.text.strip()
-            if not text:
-                continue
-            t0 = key.t
-            t1 = runs[r + 1][0].t if r + 1 < len(runs) else track.t1
-            t0, t1 = _snap(t0, t1, shot)
-            box = key.box
-            if self.ev.rights == "third-party":
-                # Study mode: the words are source text, so only their envelope is authored.
+        if self.ev.rights == "third-party":
+            # Study mode: the words are source text, so only their envelope is authored.
+            for r, run in enumerate(runs):
+                t0, t1 = _snap(
+                    run.t0, run.t1, shot, head=r == 0, tail=r == len(runs) - 1
+                )
+                box = run.box
                 parent.add_shape(
                     id=f"{ident}-{r + 1}",
                     name="text envelope (study mode: no source text)",
@@ -1586,26 +1799,27 @@ class Author:
                     end=round(t1, 4),
                 )
                 count += 1
-                continue
-            frame = self.frame(key.t)
-            x0, y0 = max(0, int(box.x) - 2), max(0, int(box.y) - 2)
-            crop = frame[y0 : int(box.y + box.h) + 2, x0 : int(box.x + box.w) + 2]
-            colour = text_colour(crop, track.colour)
-            match = match_font(crop, text, colour, self.fonts)
-            self.font_matches.append(
-                dict(
-                    id=f"{ident}-{r + 1}",
-                    text=text,
-                    family=match.font.family if match.font else None,
-                    weight=match.font.weight if match.font else None,
-                    size=match.size,
-                    score=match.score,
-                    colour=list(colour),
-                )
+            return count
+        ref_text, colour, match, probed = self._track_font(track)
+        self.font_matches.append(
+            dict(
+                id=ident,
+                text=ref_text,
+                runs=len(runs),
+                probed=probed,
+                family=match.font.family if match.font else None,
+                weight=match.font.weight if match.font else None,
+                size=match.size,
+                score=match.score,
+                colour=list(colour),
             )
+        )
+        for r, run in enumerate(runs):
+            t0, t1 = _snap(run.t0, run.t1, shot, head=r == 0, tail=r == len(runs) - 1)
+            box = run.box
             attrs: JSON = dict(
                 id=f"{ident}-{r + 1}",
-                text=text,
+                text=run.text,
                 width=int(math.ceil(box.w + 16)),
                 height=int(math.ceil(max(box.h * 2, match.size * 1.5))),
                 size=round(match.size, 2),
@@ -1625,12 +1839,12 @@ class Author:
             assets.add_text(**attrs)
             parent.add_layer(
                 id=f"{ident}-{r + 1}-layer",
-                name=f"text {text[:24]!r}",
+                name=f"text {run.text[:24]!r}",
                 asset=f"{ident}-{r + 1}",
                 start=round(t0, 4),
                 end=round(t1, 4),
-                x=round(x0 + match.origin_x, 2),
-                y=round(y0 + match.origin_y, 2),
+                x=round(max(0, int(box.x) - 2) + match.origin_x, 2),
+                y=round(max(0, int(box.y) - 2) + match.origin_y, 2),
                 anchorX=0,
                 anchorY=0,
             )
