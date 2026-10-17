@@ -1,4 +1,4 @@
-"""Model Context Protocol surface for video-rea: the same five commands as tools.
+"""Model Context Protocol surface for video-rea: the five pipeline commands as tools.
 
 Each tool returns the command's JSON result, or an {"error": {code, message}}
 object for a typed failure, so a client never has to parse prose. The server
@@ -12,7 +12,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from mcx import export_mcx
+from mcx import TOOL_VERSION, export_mcx
 from measure import MeasureError, measure
 from recreate import RecreateError, recreate
 from verify import verify
@@ -21,9 +21,11 @@ JSON = dict[str, Any]
 
 server = MCPServer(
     "video-rea",
+    version=TOOL_VERSION,
     instructions=(
         "Reverse engineer a video interval into a procedural scene-render scene. "
-        "Call rev for the whole pipeline, or measure, recreate, verify and mcx separately. "
+        "Call rev_video for the whole pipeline, or measure_video, recreate_scene, verify_render and export_mcx_document in turn. "
+        "The recreation is fully procedural (no source pixels) unless allow_raster is true. "
         "Rights must be declared: own, licensed or third-party (third-party exports no source pixels)."
     ),
 )
@@ -64,8 +66,9 @@ def recreate_scene(
     source: str | None = None,
     engine: str | None = None,
     fidelity: float = 0.95,
+    allow_raster: bool = False,
 ) -> JSON:
-    """Author recreate.scene.xml from evidence.json, encode it and record per-shot decisions in recreation.json."""
+    """Author recreate.scene.xml from evidence.json as a fully procedural scene (no source pixels unless allow_raster), encode it and record per-shot decisions in recreation.json."""
     return _guard(
         recreate,
         Path(evidence),
@@ -73,6 +76,7 @@ def recreate_scene(
         Path(output),
         Path(engine) if engine else None,
         fidelity,
+        allow_raster,
     )
 
 
@@ -114,6 +118,7 @@ def rev_video(
     engine: str | None = None,
     fidelity: float = 0.95,
     asr_model: str | None = None,
+    allow_raster: bool = False,
 ) -> JSON:
     """Measure, recreate, verify and export VIDEO's interval in one call; returns report.json."""
     from main import rev
@@ -128,6 +133,7 @@ def rev_video(
         Path(engine) if engine else None,
         fidelity,
         Path(asr_model) if asr_model else None,
+        allow_raster,
     )
 
 

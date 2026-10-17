@@ -381,6 +381,55 @@ class AnalysisTests(Base):
         with self.assertRaises(RecreateError):
             cutout(frame, Box(100, 100, 5, 5), Background((235, 235, 235), 1.0))
 
+    def test_vectorize_traces_a_cutout_into_bounded_colour_path_layers(self):
+        image = np.zeros((16, 20, 4), np.uint8)
+        image[2:14, 2:10] = (200, 20, 20, 255)
+        image[5:11, 4:8] = (0, 0, 0, 0)  # a hole
+        image[3:13, 12:18] = (20, 20, 220, 255)
+        layers = R.vectorize(image)
+        self.assertTrue(1 <= len(layers) <= R.MAX_SPRITE_COLOURS)
+        colours = {layer.colour for layer in layers}
+        self.assertTrue(any(c[0] > 150 and c[2] < 80 for c in colours), colours)
+        self.assertTrue(any(c[2] > 150 and c[0] < 80 for c in colours), colours)
+        for layer in layers:
+            self.assertTrue(layer.path.startswith("M"), layer.path)
+            self.assertTrue(layer.path.endswith("Z"), layer.path)
+            numbers = [
+                float(v)
+                for v in layer.path.replace("M", " ")
+                .replace("L", " ")
+                .replace("Z", " ")
+                .split()
+            ]
+            self.assertTrue(all(0 <= v <= 20 for v in numbers), layer.path)
+        red = next(layer for layer in layers if layer.colour[0] > 150)
+        self.assertGreaterEqual(red.path.count("M"), 2, "the hole is a second subpath")
+        traced = R.rasterize(layers, 20, 16)
+        self.assertGreater(ssim_gray(traced, image[..., :3]), 0.9)
+        self.assertEqual(R.vectorize(np.zeros((4, 4, 4), np.uint8)), [])
+
+    def test_procedural_background_fits_a_gradient_and_residual_cells(self):
+        frame = np.zeros((36, 64, 3), np.uint8)
+        frame[..., 0] = np.linspace(20, 220, 36)[:, None]
+        frame[..., 1] = 40
+        frame[..., 2] = np.linspace(220, 20, 36)[:, None]
+        fit = R.procedural_background(frame)
+        self.assertEqual(fit.axis, "y")
+        self.assertGreaterEqual(len(fit.stops), 2)
+        self.assertLess(fit.stops[0][1][0], fit.stops[-1][1][0])
+        self.assertEqual(fit.cells, [])
+        blocked = frame.copy()
+        blocked[8:20, 30:50] = (250, 250, 250)
+        fit = R.procedural_background(blocked)
+        self.assertTrue(fit.cells)
+        self.assertLessEqual(len(fit.cells), R.MOSAIC_COLS * R.MOSAIC_ROWS)
+        self.assertTrue(
+            all(30 <= c.box.x < 50 and 8 <= c.box.y < 20 for c in fit.cells), fit.cells
+        )
+        self.assertGreater(ssim_gray(R.render_background(fit, 64, 36), blocked), 0.8)
+        horizontal = np.ascontiguousarray(np.transpose(frame, (1, 0, 2)))
+        self.assertEqual(R.procedural_background(horizontal).axis, "x")
+
     def test_ssim_and_camera_helpers(self):
         a = np.random.default_rng(3).integers(0, 255, (36, 64, 3), np.uint8)
         self.assertAlmostEqual(ssim_gray(a, a), 1.0, places=5)
@@ -489,7 +538,9 @@ class AuthorTests(Base):
             frames.append(frame)
         return self.clip(frames, audio=True)
 
-    def build(self, rights: str, modes: list[str]) -> tuple[str, R.Author, Plan]:
+    def build(
+        self, rights: str, modes: list[str], allow_raster: bool = False
+    ) -> tuple[str, R.Author, Plan]:
         source = self.source()
         document = evidence_document(rights=rights, source=str(source))
         document["findings"][8]["value"]["streams"] = [
@@ -500,6 +551,7 @@ class AuthorTests(Base):
             ev,
             self.dir / "out",
             fonts=[f for f in font_candidates() if f.family == "DejaVu Sans"][:2],
+            allow_raster=allow_raster,
         )
         plan = Plan(fidelity=0.9)
         for shot, mode in zip(ev.shots, modes):
@@ -513,25 +565,43 @@ class AuthorTests(Base):
             "<group ",
             "<shape ",
             "<text ",
-            '<image id="s2-sprite2"',
+            'shape="path"',
+            "vectorized sprite",
             "<captionTrack",
             "<audioTrack",
             "<animate ",
         ):
             self.assertIn(tag, xml, tag)
         self.assertNotIn("<video", xml)
+        self.assertNotIn("<image", xml)
         self.assertIn('text="HI"', xml)
         self.assertIn('text="YO"', xml)
         self.assertIn('fill="#c80a0a80"', xml)
         self.assertEqual([p.elements for p in plan.shots], [4, 3])
         self.assertEqual(len(author.font_matches), 2)
-        self.assertTrue((self.dir / "out/assets/s2-sprite2.png").is_file())
+        self.assertEqual(author.raster_assets, 0)
+        self.assertFalse(list((self.dir / "out").glob("assets/*.png")))
         self.assertEqual(
             stat.S_IMODE((self.dir / "out/assets/audio.wav").stat().st_mode), 0o600
         )
 
+    def test_raster_opt_in_restores_cut_out_sprites(self):
+        xml, author, _ = self.build("own", ["native", "native"], allow_raster=True)
+        self.assertIn('<image id="s2-sprite2"', xml)
+        self.assertIn("cut-out sprite", xml)
+        self.assertEqual(author.raster_assets, 1)
+        self.assertTrue((self.dir / "out/assets/s2-sprite2.png").is_file())
+
+    def test_procedural_author_refuses_raster_modes(self):
+        with self.assertRaises(RecreateError) as ctx:
+            self.build("licensed", ["plate", "native"])
+        self.assertEqual(ctx.exception.code, "invalid_plan")
+
     def test_fallback_modes_use_plates_and_clipped_footage(self):
-        xml, _, plan = self.build("licensed", ["plate+camera", "footage"])
+        xml, author, plan = self.build(
+            "licensed", ["plate+camera", "footage"], allow_raster=True
+        )
+        self.assertEqual(author.raster_assets, 2)
         self.assertIn('<video id="footage"', xml)
         self.assertIn('clipIn="1', xml)
         self.assertIn('<image id="s1-plate"', xml)
@@ -551,10 +621,12 @@ class AuthorTests(Base):
         self.assertEqual(author.font_matches, [])
         self.assertFalse(list((self.dir / "out").glob("assets/*.png")))
 
-    def test_textured_background_becomes_a_plate_under_native_elements(self):
-        source = self.clip(
-            [np.random.default_rng(5).integers(0, 255, (36, 64, 3), np.uint8)] * 24
-        )
+    def test_textured_background_is_a_gradient_paint_with_residual_cells(self):
+        frame = np.zeros((36, 64, 3), np.uint8)
+        frame[..., 0] = np.linspace(20, 220, 36)[:, None]
+        frame[..., 2] = np.linspace(220, 20, 36)[:, None]
+        frame[24:34, 40:60] = (250, 250, 250)
+        source = self.clip([frame] * 24)
         ev = load_evidence(self.write_evidence(evidence_document(source=str(source))))
         author = R.Author(ev, self.dir / "out", fonts=[])
         plan = Plan(
@@ -564,8 +636,29 @@ class AuthorTests(Base):
             ],
         )
         xml = author.build(plan).decode()
-        self.assertIn("photographic background plate", xml)
+        self.assertNotIn("photographic background plate", xml)
+        self.assertNotIn("<image", xml)
+        self.assertIn("<linearGradient", xml)
+        self.assertIn('fill="url(#s1-bg-paint)"', xml)
+        self.assertIn("background cell", xml)
         self.assertIn('font="sans-serif"', xml)
+        self.assertEqual(author.raster_assets, 0)
+
+    def test_textured_background_becomes_a_plate_only_with_raster_opt_in(self):
+        source = self.clip(
+            [np.random.default_rng(5).integers(0, 255, (36, 64, 3), np.uint8)] * 24
+        )
+        ev = load_evidence(self.write_evidence(evidence_document(source=str(source))))
+        author = R.Author(ev, self.dir / "out", fonts=[], allow_raster=True)
+        plan = Plan(
+            fidelity=0.9,
+            shots=[
+                ShotPlan(s, "native", background(author.frame(s.t0))) for s in ev.shots
+            ],
+        )
+        xml = author.build(plan).decode()
+        self.assertIn("photographic background plate", xml)
+        self.assertEqual(author.raster_assets, 3, "two plates and one cut-out sprite")
 
     def test_sdk_rejection_is_a_typed_error(self):
         source = self.source()
@@ -656,6 +749,9 @@ class PipelineTests(Base):
         self.assertEqual(report["passes"], 1)
         self.assertTrue(all(p["mode"] == "native" for p in report["shots"]))
         self.assertEqual(report["native_share"], 1.0)
+        self.assertIs(report["procedural"], True)
+        self.assertEqual(report["raster_assets"], 0)
+        self.assertNotIn("<image", (out / "recreate.scene.xml").read_text())
         self.assertTrue((out / "recreate.scene.xml").is_file())
         self.assertEqual(
             json.loads((out / "recreation.json").read_text())["engine"],
@@ -672,13 +768,40 @@ class PipelineTests(Base):
         self.assertTrue(Path(verification["compare_sheet"]).is_file())
         self.assertIsNotNone(verification["loudness_lufs"]["render"])
 
-    def test_stub_engine_falls_back_when_render_misses_fidelity(self):
+    def test_procedural_recreation_never_falls_back_to_raster(self):
         source, out = self.measured()
         black = self.clip([np.zeros((360, 640, 3), np.uint8)] * 36, name="black.mp4")
         report = R.recreate(
             out / "evidence.json", source, out, self.stub_engine(black), 0.9
         )
+        self.assertEqual(report["passes"], 1)
+        self.assertIs(report["procedural"], True)
+        self.assertEqual(report["raster_assets"], 0)
+        self.assertTrue(
+            all(
+                p["mode"] == "native"
+                and p["native_ssim"] < 0.9
+                and p["plate_ssim"] is None
+                and "procedural" in p["reason"]
+                for p in report["shots"]
+            ),
+            report["shots"],
+        )
+
+    def test_raster_opt_in_falls_back_when_render_misses_fidelity(self):
+        source, out = self.measured()
+        black = self.clip([np.zeros((360, 640, 3), np.uint8)] * 36, name="black.mp4")
+        report = R.recreate(
+            out / "evidence.json",
+            source,
+            out,
+            self.stub_engine(black),
+            0.9,
+            allow_raster=True,
+        )
         self.assertEqual(report["passes"], 2)
+        self.assertIs(report["procedural"], False)
+        self.assertGreater(report["raster_assets"], 0)
         modes = {p["mode"] for p in report["shots"]}
         self.assertTrue(modes <= {"plate", "plate+camera", "footage"}, modes)
         self.assertTrue(
@@ -691,7 +814,12 @@ class PipelineTests(Base):
         document["rights"] = "third-party"
         (out / "evidence.json").write_text(json.dumps(document))
         report = R.recreate(
-            out / "evidence.json", source, out / "study", self.stub_engine(black), 0.9
+            out / "evidence.json",
+            source,
+            out / "study",
+            self.stub_engine(black),
+            0.9,
+            allow_raster=True,
         )
         self.assertTrue(
             all(
@@ -862,6 +990,10 @@ class McpTests(Base):
                 "rev_video",
             },
         )
+        by_name = {t.name: t for t in tools}
+        for name in ("recreate_scene", "rev_video"):
+            schema = by_name[name].input_schema["properties"]
+            self.assertEqual(schema["allow_raster"]["default"], False, name)
         result = S.verify_render(
             str(self.dir / "missing.json"), str(self.dir / "r.mp4"), str(self.dir)
         )
@@ -891,7 +1023,15 @@ class McxTests(Base):
   <assets>
     <image id="sprite" src="{out}/sprite.png" width="8" height="6"/>
   </assets>
+  <paints>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" color="#000000"/>
+      <stop offset="1" color="#ffffff"/>
+    </linearGradient>
+  </paints>
   <composition>
+    <shape id="bg" name="background" start="0" end="2" x="0" y="0" shape="rect" width="64" height="36" fill="url(#sky)"/>
+    <shape id="vec" name="vectorized sprite" start="0" end="1" x="5" y="6" shape="path" width="8" height="6" path="M0 0 L8 0 L8 6 Z M1 1 L2 1 L2 2 Z" fillRule="evenodd" fill="#00ff00"/>
     <group id="g" name="moving group" start="0" end="2" x="1" y="2">
       <animate property="x"><key time="0" value="1"/><key time="1" value="11"/></animate>
       <animate property="y"><key time="0.5" value="2"/><key time="1.5" value="4"/></animate>
@@ -951,8 +1091,22 @@ class McxTests(Base):
         document = self.exporter(self.SCENE).document()
         self.assertEqual(X.validate_mcx(document), [])
         main = document["compositions"]["main"]
-        self.assertEqual(main["passes"], [dict(kind="canvas", nodeIds=["g"])])
+        self.assertEqual(
+            main["passes"], [dict(kind="canvas", nodeIds=["bg", "vec", "g"])]
+        )
         self.assertEqual(main["nodes"]["box"]["parentId"], "g")
+        vec = main["nodes"]["vec"]["shape"]
+        self.assertEqual(vec["primitive"], "path")
+        self.assertEqual(vec["fillRule"], "evenodd")
+        self.assertEqual(vec["commands"][0], dict(op="M", points=[[0.0, 0.0]]))
+        self.assertEqual(vec["commands"][3], dict(op="Z", points=[]))
+        self.assertEqual(len(vec["commands"]), 8)
+        bg = main["nodes"]["bg"]
+        self.assertEqual(bg["shape"]["fill"]["rgba"], [0.5, 0.5, 0.5, 1.0])
+        paint = bg["extensions"]["videorea.paint.gradient"]
+        self.assertEqual(paint["kind"], "linear")
+        self.assertEqual(paint["vector"], [0.0, 0.0, 0.0, 1.0])
+        self.assertEqual(paint["stops"][1]["color"]["rgba"], [1.0, 1.0, 1.0, 1.0])
         self.assertEqual(main["nodes"]["spr"]["media"]["assetId"], "sprite")
         self.assertEqual(document["assets"]["sprite"]["kind"], "image")
         self.assertEqual(main["nodes"]["box"]["shape"]["fill"]["rgba"][3], 0.502)
@@ -984,6 +1138,16 @@ class McxTests(Base):
                 "unsupported",
             ),
             (self.SCENE.replace('asset="sprite"', 'asset="nope"'), "unknown asset"),
+            (
+                self.SCENE.replace('fill="url(#sky)"', 'fill="url(#sea)"'),
+                "unknown paint",
+            ),
+            (
+                self.SCENE.replace(
+                    'path="M0 0 L8 0 L8 6 Z M1 1 L2 1 L2 2 Z"', 'path="M0 0 Q1"'
+                ),
+                "path",
+            ),
             (self.SCENE.replace('id="spr"', 'id="box"'), "duplicate"),
             (
                 self.SCENE.replace("<composition>", "").replace("</composition>", ""),
@@ -1192,6 +1356,103 @@ class McxTests(Base):
         serialized = json.dumps(document)
         self.assertNotIn("HELLO", serialized)
         self.assertNotIn("DONE", serialized)
+
+
+class OrchestrationTests(Base):
+    """The pipeline driven through the MCP server by a real stdio client."""
+
+    def test_client_drives_the_four_tools_and_records_every_call(self):
+        import orchestrate as O
+
+        source = self.clip(self.motion_graphics(), audio=True)
+        stub = PipelineTests.stub_engine(self, source)
+        out = self.dir / "mcp-run"
+        report = O.orchestrate(source, 0.0, 3.0, "own", out, stub, 0.9)
+        self.assertEqual(report["native_share"], 1.0)
+        self.assertIs(report["procedural"], True)
+        self.assertEqual(report["raster_assets"], 0)
+        self.assertEqual(report["orchestration"], str(out / "orchestration.json"))
+        self.assertEqual(report, json.loads((out / "report.json").read_text()))
+        record = json.loads((out / "orchestration.json").read_text())
+        self.assertEqual(
+            stat.S_IMODE((out / "orchestration.json").stat().st_mode), 0o600
+        )
+        self.assertEqual(record["transport"], "stdio")
+        self.assertEqual(record["server"]["name"], "video-rea")
+        self.assertEqual(set(record["tools"]), set(O.REQUIRED_TOOLS))
+        self.assertEqual(
+            [c["tool"] for c in record["calls"]],
+            ["measure_video", "recreate_scene", "verify_render", "export_mcx_document"],
+        )
+        self.assertTrue(all(c["ok"] for c in record["calls"]))
+        self.assertEqual(record["calls"][0]["arguments"]["rights"], "own")
+        self.assertEqual(record["calls"][1]["arguments"]["allow_raster"], False)
+        self.assertEqual(record["calls"][1]["result"]["raster_assets"], 0)
+        self.assertIn("ssim_all", record["calls"][2]["result"])
+        self.assertTrue(record["calls"][3]["result"]["valid"])
+        self.assertEqual(record["status"], "completed")
+        self.assertTrue((out / "recreate.mcx.json").is_file())
+
+    def test_server_errors_are_recorded_then_raised(self):
+        import orchestrate as O
+
+        out = self.dir / "mcp-fail"
+        # Relative paths are the caller's, not the server child's: they must
+        # reach the server resolved, or the child probes the wrong file.
+        relative = Path(os.path.relpath(self.dir / "missing.mp4"))
+        self.assertFalse(relative.is_absolute())
+        with self.assertRaises(RecreateError) as ctx:
+            O.orchestrate(relative, 0.0, 1.0, "own", out, None, 0.9)
+        self.assertEqual(ctx.exception.code, "probe_failed")
+        record = json.loads((out / "orchestration.json").read_text())
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(len(record["calls"]), 1)
+        self.assertIs(record["calls"][0]["ok"], False)
+        self.assertEqual(record["calls"][0]["result"]["error"]["code"], "probe_failed")
+        sent = record["calls"][0]["arguments"]
+        self.assertEqual(sent["video"], str((self.dir / "missing.mp4").resolve()))
+        self.assertEqual(sent["output"], str(out.resolve()))
+
+    def test_protocol_defects_are_typed_errors(self):
+        import orchestrate as O
+
+        out = self.dir / "mcp-proto"
+        with patch.object(O, "REQUIRED_TOOLS", (*O.REQUIRED_TOOLS, "ghost_tool")):
+            with self.assertRaises(RecreateError) as ctx:
+                O.orchestrate(self.dir / "x.mp4", 0.0, 1.0, "own", out, None, 0.9)
+        self.assertEqual(ctx.exception.code, "mcp_protocol")
+        self.assertIn("ghost_tool", str(ctx.exception))
+        for bad in ({"nope": 1}, "prose", {"error": "flat"}):
+            with self.assertRaises(RecreateError) as ctx:
+                O.check_result("measure_video", bad, ("findings",))
+            self.assertEqual(ctx.exception.code, "mcp_protocol")
+        self.assertEqual(
+            O.check_result("measure_video", {"findings": []}, ("findings",)),
+            {"findings": []},
+        )
+        with self.assertRaises(RecreateError) as ctx:
+            O.orchestrate(self.dir / "x.mp4", 0.0, 1.0, "own", out, None, 2.0)
+        self.assertEqual(ctx.exception.code, "invalid_argument")
+
+    def test_cli_orchestrate_reports_typed_failures(self):
+        cli = CliTests()
+        cli.dir = self.dir
+        code, _, err = cli.run_cli(
+            [
+                "orchestrate",
+                str(self.dir / "missing.mp4"),
+                "--start",
+                "0",
+                "--duration",
+                "1",
+                "--rights",
+                "own",
+                "-o",
+                str(self.dir / "o"),
+            ]
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(err)["error"]["code"], "probe_failed")
 
 
 if __name__ == "__main__":

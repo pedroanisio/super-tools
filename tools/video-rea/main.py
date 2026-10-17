@@ -1,36 +1,45 @@
 #!/usr/bin/env python3
-"""Command-line boundary for video-rea: measure, recreate, verify, rev and mcp."""
+"""Command-line boundary for video-rea: measure, recreate, verify, mcx, rev, orchestrate and mcp."""
 
 # MANPAGE >>>
 # NAME
 #     video-rea — reverse engineer a video interval into a procedural scene-render scene
 # SYNOPSIS
 #     video-rea measure VIDEO --start S --duration D --rights R [-o DIR]
-#     video-rea recreate EVIDENCE.json [--source VIDEO] [-o DIR] [--engine BIN] [--fidelity F]
+#     video-rea recreate EVIDENCE.json [--source VIDEO] [-o DIR] [--engine BIN] [--fidelity F] [--allow-raster]
 #     video-rea verify EVIDENCE.json RENDER.mp4 [--source VIDEO] [-o DIR]
 #     video-rea mcx EVIDENCE.json [--source VIDEO] [-o DIR] [--engine BIN]
-#     video-rea rev VIDEO --start S --duration D --rights R [-o DIR] [--engine BIN]
+#     video-rea rev VIDEO --start S --duration D --rights R [-o DIR] [--engine BIN] [--allow-raster]
+#     video-rea orchestrate VIDEO --start S --duration D --rights R [-o DIR] [--engine BIN] [--allow-raster]
 #     video-rea mcp
 # DESCRIPTION
 #     measure writes evidence.json (video-rea-evidence/1) and contact-sheet.png:
 #     project facts, cuts, camera transforms, overlays, OCR text, shapes,
 #     sprites, loudness, silence and optional offline transcription.
-#     recreate authors recreate.scene.xml with the sr_core SDK from that evidence:
-#     backgrounds and panels as shapes, OCR text as text assets in the best
-#     matching installed font, moving regions as cut-out sprites, camera motion
-#     as keyframes; encodes it with scene-render, scores every shot against the
-#     source and falls back per shot to a still plate or clipped footage when
-#     the native authoring misses --fidelity. recreation.json records each
-#     decision. Rights third-party never exports source pixels. recreate also
-#     exports recreate.mcx.json, the scene as a Motion Composition Exchange
-#     (MCX 1.0.0) document validated against the bundled schema.
+#     recreate authors recreate.scene.xml with the sr_core SDK from that evidence
+#     as a fully procedural scene: flat backgrounds and panels as shapes,
+#     textured backgrounds as a fitted gradient paint plus residual cells, OCR
+#     text as text assets in the best matching installed font, moving regions
+#     as vectorized sprites (traced colour layers as path shapes), camera
+#     motion as keyframes; encodes it with scene-render and scores every shot
+#     against the source. No pixel of the source enters the scene; a shot that
+#     misses --fidelity is reported in recreation.json, not replaced. Only
+#     --allow-raster restores cut-out sprites and the per-shot fallback to a
+#     still plate or clipped footage, and the report then says procedural=false.
+#     Rights third-party never exports source pixels in either mode. recreate
+#     also exports recreate.mcx.json, the scene as a Motion Composition
+#     Exchange (MCX 1.0.0) document validated against the bundled schema.
 #     verify measures a render against the source interval: SSIM, PSNR,
 #     per-shot SSIM, cut pairing, loudness, compare.mp4 and compare-sheet.png.
 #     mcx re-exports recreate.mcx.json from a finished directory, adding
 #     verify.json's numbers as observations on the hashed render.
 #     rev runs measure, recreate, verify and mcx into one directory and writes
 #     report.json. mcp serves the same five commands as Model Context Protocol
-#     tools over standard input and output.
+#     tools over standard input and output. orchestrate runs the same pipeline
+#     through that MCP server with a real stdio client: it spawns `video-rea
+#     mcp`, calls measure_video, recreate_scene, verify_render and
+#     export_mcx_document in turn and records every call's arguments and result
+#     in orchestration.json beside report.json.
 # OPTIONS
 #     --start S              source start seconds, >=0 (required)
 #     --duration D           positive duration seconds (required; clipped to EOF)
@@ -40,16 +49,17 @@
 #     --source VIDEO         source video when evidence.json recorded another path
 #     --engine BIN           scene-render binary; default $SCENE_RENDER or PATH
 #     --fidelity F           per-shot SSIM a native shot must reach; default 0.95
+#     --allow-raster         permit cut-out sprites, plates and footage from the source
 #     -h, --help             show this manpage
 # EXAMPLES
-#     video-rea rev input.mp4 --start 39 --duration 15 --rights licensed -o out
+#     video-rea orchestrate input.mp4 --start 39 --duration 15 --rights licensed -o out
 #     video-rea recreate out/evidence.json -o out --fidelity 0.9
 # EXIT STATUS
-#     0 success; 2 invalid arguments, input, authoring, render or verification failure
+#     0 success; 2 invalid arguments, input, authoring, render, verification or MCP failure
 # ENVIRONMENT
 #     SCENE_RENDER           path of the scene-render binary when --engine is absent
 # KEYWORDS
-#     video evidence reverse engineer recreate scene-render text font sprite mcp
+#     video evidence reverse engineer recreate procedural scene-render vector gradient mcp
 # SEE ALSO
 #     video-analyze, st-man
 # MANPAGE <<<
@@ -58,21 +68,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import uuid
 from pathlib import Path
 from typing import Any
 
 from mcx import export_mcx
 from measure import MeasureError, measure
+from orchestrate import assemble_report, default_output, orchestrate, write_json
 from recreate import RecreateError, recreate
 from verify import verify
-
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def default_output() -> Path:
-    """A fresh run directory under generated/video-rea."""
-    return ROOT / "generated/video-rea" / uuid.uuid4().hex
 
 
 def rev(
@@ -84,47 +87,23 @@ def rev(
     engine: Path | None,
     fidelity: float,
     asr_model: Path | None,
+    allow_raster: bool = False,
 ) -> dict[str, Any]:
     """Measure, recreate and verify into one directory; the report names every artifact."""
     out = output if output is not None else default_output()
     evidence = measure(video, start, duration, rights, out, asr_model)
-    recreation = recreate(out / "evidence.json", video, out, engine, fidelity)
+    recreation = recreate(
+        out / "evidence.json", video, out, engine, fidelity, allow_raster
+    )
     verification = verify(out / "evidence.json", Path(recreation["render"]), out, video)
     exchange = export_mcx(out / "evidence.json", out, video, engine)
-    report = dict(
-        evidence=str(out / "evidence.json"),
-        scene=recreation["scene"],
-        render=recreation["render"],
-        recreation=str(out / "recreation.json"),
-        verification=str(out / "verify.json"),
-        mcx=exchange["mcx"],
-        mcx_observations=exchange["observations"],
-        compare_video=verification["compare_video"],
-        compare_sheet=verification["compare_sheet"],
-        rights=rights,
-        shots=len([f for f in evidence["findings"] if f["kind"] == "shot"]),
-        native_share=recreation["native_share"],
-        modes={
-            p["mode"]: sum(1 for q in recreation["shots"] if q["mode"] == p["mode"])
-            for p in recreation["shots"]
-        },
-        ssim_all=verification["ssim_all"],
-        psnr_avg_db=verification["psnr_avg_db"],
-        min_shot_ssim=verification["min_shot_ssim"],
-        max_cut_delta=verification["max_cut_delta"],
-        unmatched_source_cuts=verification["unmatched_source_cuts"],
-        loudness_lufs=verification["loudness_lufs"],
-        text_stage=[s["status"] for s in evidence["stages"]["text"]],
-    )
-    (out / "report.json").write_text(
-        json.dumps(report, indent=2, allow_nan=False) + "\n"
-    )
-    (out / "report.json").chmod(0o600)
+    report = assemble_report(out, rights, evidence, recreation, verification, exchange)
+    write_json(out / "report.json", report)
     return report
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The argparse tree for the five subcommands."""
+    """The argparse tree for the seven subcommands."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -141,6 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     def rendering(command: argparse.ArgumentParser) -> None:
         command.add_argument("--engine", type=Path)
         command.add_argument("--fidelity", type=float, default=0.95)
+        command.add_argument("--allow-raster", action="store_true")
 
     interval(commands.add_parser("measure"))
     command = commands.add_parser("recreate")
@@ -158,9 +138,10 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("--source", type=Path)
     command.add_argument("-o", "--output", type=Path)
     command.add_argument("--engine", type=Path)
-    command = commands.add_parser("rev")
-    interval(command)
-    rendering(command)
+    for name in ("rev", "orchestrate"):
+        command = commands.add_parser(name)
+        interval(command)
+        rendering(command)
     commands.add_parser("mcp")
     return parser
 
@@ -185,7 +166,12 @@ def main(argv: list[str] | None = None) -> int:
                 else args.evidence.resolve().parent
             )
             result = recreate(
-                args.evidence, args.source, out, args.engine, args.fidelity
+                args.evidence,
+                args.source,
+                out,
+                args.engine,
+                args.fidelity,
+                args.allow_raster,
             )
         elif args.command == "verify":
             out = (
@@ -201,8 +187,9 @@ def main(argv: list[str] | None = None) -> int:
                 else args.evidence.resolve().parent
             )
             result = export_mcx(args.evidence, out, args.source, args.engine)
-        elif args.command == "rev":
-            result = rev(
+        elif args.command in ("rev", "orchestrate"):
+            run = rev if args.command == "rev" else orchestrate
+            result = run(
                 args.video,
                 args.start,
                 args.duration,
@@ -211,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.engine,
                 args.fidelity,
                 args.asr_model,
+                args.allow_raster,
             )
         else:
             from mcp_server import serve

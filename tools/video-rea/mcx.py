@@ -58,6 +58,44 @@ AUDIO_ROLES = {
 # ------------------------------------------------------------------- primitives
 
 
+SHAPE_PRIMITIVES = {
+    "rect": "rectangle",
+    "rounded-rect": "rectangle",
+    "ellipse": "ellipse",
+    "path": "path",
+}
+PATH_ARITY = {"M": 1, "L": 1, "Q": 2, "C": 3, "Z": 0}
+PATH_TOKEN = re.compile(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def path_commands(data: str) -> list[JSON]:
+    """Parse absolute SVG path data (M L Q C Z) into MCX path commands."""
+    tokens = PATH_TOKEN.findall(data)
+    if "".join(tokens) != re.sub(r"[\s,]", "", data) or not tokens:
+        raise RecreateError("invalid_mcx", f"path data is not M/L/Q/C/Z: {data[:60]!r}")
+    commands: list[JSON] = []
+    i = 0
+    while i < len(tokens):
+        op = tokens[i]
+        if op not in PATH_ARITY:
+            raise RecreateError("invalid_mcx", f"path data: unsupported command {op!r}")
+        count = 2 * PATH_ARITY[op]
+        numbers = tokens[i + 1 : i + 1 + count]
+        if len(numbers) < count or any(n in PATH_ARITY for n in numbers):
+            raise RecreateError(
+                "invalid_mcx", f"path data: {op} needs {PATH_ARITY[op]} point(s)"
+            )
+        points = [
+            [float(numbers[2 * k]), float(numbers[2 * k + 1])]
+            for k in range(PATH_ARITY[op])
+        ]
+        commands.append(dict(op=op, points=points))
+        i += 1 + count
+    if commands[0]["op"] != "M":
+        raise RecreateError("invalid_mcx", "path data must start with M")
+    return commands
+
+
 def seconds(value: float | str) -> JSON:
     """Exact rational seconds {n, d} in lowest terms from a decimal string or float."""
     fraction = Fraction(str(value)).limit_denominator(1_000_000)
@@ -184,12 +222,72 @@ class Exporter:
         self.roots: list[str] = []
         self.audio_clips: dict[str, JSON] = {}
         self.has_audio_output = False
+        self.paints = self._scene_paints()
 
     # -- scene constructs ----------------------------------------------------
 
     def _scene_assets(self) -> dict[str, ET.Element]:
         assets = self.scene.find("assets")
         return {} if assets is None else {a.get("id", ""): a for a in assets}
+
+    def _scene_paints(self) -> dict[str, JSON]:
+        """Gradient paints by id; MCX has no paint type, so they ride in node extensions."""
+        paints = self.scene.find("paints")
+        found: dict[str, JSON] = {}
+        for paint in [] if paints is None else paints:
+            stops = [
+                dict(
+                    offset=float(stop.get("offset", 0)),
+                    color=colour(stop.get("color", "#000000")),
+                )
+                for stop in paint.findall("stop")
+            ]
+            if not stops:
+                raise RecreateError(
+                    "invalid_mcx", f"paint {paint.get('id')} has no stops"
+                )
+            if paint.tag == "linearGradient":
+                found[paint.get("id", "")] = dict(
+                    kind="linear",
+                    vector=[
+                        float(paint.get(name, default))
+                        for name, default in (
+                            ("x1", 0),
+                            ("y1", 0),
+                            ("x2", 1),
+                            ("y2", 0),
+                        )
+                    ],
+                    stops=stops,
+                )
+            elif paint.tag == "radialGradient":
+                found[paint.get("id", "")] = dict(
+                    kind="radial",
+                    centre=[float(paint.get("cx", 0.5)), float(paint.get("cy", 0.5))],
+                    radius=float(paint.get("r", 0.5)),
+                    stops=stops,
+                )
+            else:
+                raise RecreateError(
+                    "invalid_mcx", f"unsupported paint element <{paint.tag}>"
+                )
+        return found
+
+    def _fill(self, value: str, node: JSON) -> JSON:
+        """A fill colour; a gradient reference becomes its mean colour plus the exact paint."""
+        match = re.fullmatch(r"url\(#([^)]+)\)", value.strip())
+        if match is None:
+            return colour(value)
+        paint = self.paints.get(match.group(1))
+        if paint is None:
+            raise RecreateError("invalid_mcx", f"unknown paint {match.group(1)}")
+        stops = paint["stops"]
+        rgba = [
+            round(sum(stop["color"]["rgba"][i] for stop in stops) / len(stops), 4)
+            for i in range(4)
+        ]
+        node.setdefault("extensions", {})["videorea.paint.gradient"] = paint
+        return dict(space="srgb", rgba=rgba)
 
     def _font_asset(self, text: ET.Element) -> str:
         font_file = text.get("fontFile")
@@ -412,15 +510,26 @@ class Exporter:
                 continue
             if element.tag == "shape":
                 node_id, node = self._base_node(element, "shape", parent)
-                node["shape"] = dict(
-                    primitive="rectangle",
+                kind = element.get("shape", "rect")
+                if kind not in SHAPE_PRIMITIVES:
+                    raise RecreateError(
+                        "invalid_mcx", f"unsupported shape kind {kind!r} on {node_id}"
+                    )
+                shape: JSON = dict(
+                    primitive=SHAPE_PRIMITIVES[kind],
                     size=[
                         float(element.get("width", 0)),
                         float(element.get("height", 0)),
                         0.0,
                     ],
-                    fill=colour(element.get("fill", "#000000")),
+                    fill=self._fill(element.get("fill", "#000000"), node),
                 )
+                if kind == "path":
+                    shape["commands"] = path_commands(element.get("path", ""))
+                    shape["fillRule"] = element.get("fillRule", "nonzero")
+                if kind == "rounded-rect":
+                    shape["cornerRadius"] = float(element.get("radius", 0))
+                node["shape"] = shape
             elif element.tag == "group":
                 node_id, node = self._base_node(element, "group", parent)
             elif element.tag == "layer":
@@ -689,7 +798,8 @@ class Exporter:
             reproducibility="best_effort",
             notes=(
                 f"Reverse-engineered recreation; rights={self.ev.rights}. "
-                f"native_share={self.recreation.get('native_share')}, passes={self.recreation.get('passes')}. "
+                f"native_share={self.recreation.get('native_share')}, passes={self.recreation.get('passes')}, "
+                f"procedural={self.recreation.get('procedural')}, raster_assets={self.recreation.get('raster_assets')}. "
                 "The executable scene is recreate.scene.xml (scene-render); this document is its exchange form."
             ),
         )

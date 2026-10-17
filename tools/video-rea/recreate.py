@@ -1,16 +1,19 @@
-"""Author a procedural scene-render document from video-rea evidence.
+"""Author a fully procedural scene-render document from video-rea evidence.
 
 Every measured element becomes a native construct: solid backgrounds and
-measured panels become <shape> rectangles, OCR tracks become <text> assets set
-in the best-matching installed open font, moving regions become cut-out image
-sprites animated along their measured boxes, and camera motion becomes group
-keyframes. The render is then compared shot by shot against the source; a shot
-that misses the fidelity target falls back to a still plate with the measured
-camera, or to a clipped footage layer, and the decision is recorded. Rights
-"third-party" (study mode) never exports source pixels, audio or text: such shots
-stay native with text and sprite envelopes in place of the words and cut-outs,
-no transcript cues, and their
-measured fidelity is reported instead.
+measured panels become <shape> rectangles, textured backgrounds become a fitted
+gradient paint plus the residual cells that the gradient misses, OCR tracks
+become <text> assets set in the best-matching installed open font, moving
+regions become vectorized sprites (traced colour layers as <shape path>
+elements) animated along their measured boxes, and camera motion becomes group
+keyframes. The render is then compared shot by shot against the source and
+every miss of the fidelity target is recorded; the recreation never contains a
+pixel of the source. Only an explicit raster opt-in (allow_raster) restores the
+cut-out sprites, photographic plates and clipped footage fallbacks, and the
+report then says so (procedural=false, raster_assets>0). Rights "third-party"
+(study mode) never exports source pixels, audio or text in either mode: such
+shots stay native with text and sprite envelopes in place of the words and
+cut-outs, no transcript cues, and their measured fidelity is reported instead.
 """
 
 from __future__ import annotations
@@ -37,6 +40,14 @@ FLAT_FRACTION = 0.5
 FLAT_DISTANCE = 12.0
 SNAP_SECONDS = 0.55
 MIN_TEXT_HEIGHT = 8
+MAX_SPRITE_COLOURS = 3
+TRACE_SCALE = 4
+PATH_EPSILON = 0.01
+GRADIENT_STOPS = 6
+MOSAIC_COLS = 16
+MOSAIC_ROWS = 9
+CELL_DISTANCE = 24.0
+CELL_FRACTION = 0.2
 FONT_FAMILIES = (
     "Inter",
     "Roboto",
@@ -594,6 +605,189 @@ def cutout(frame: np.ndarray, box: Box, bg: Background) -> np.ndarray:
     return np.dstack([crop, alpha.astype(np.uint8)])
 
 
+# --------------------------------------------------------------------------- vectors
+
+
+@dataclass(frozen=True)
+class VectorLayer:
+    """One traced colour layer of a sprite: an SVG path (even-odd) in cut-out pixels."""
+
+    path: str
+    colour: tuple[int, int, int]
+    area: int
+
+
+def _trace(mask: np.ndarray) -> str:
+    """Trace a binary mask into subpaths; holes become further subpaths (even-odd fill)."""
+    big = cv2.resize(
+        mask.astype(np.uint8) * 255,
+        (mask.shape[1] * TRACE_SCALE, mask.shape[0] * TRACE_SCALE),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    contours, _ = cv2.findContours(big, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    parts = []
+    for contour in contours:
+        epsilon = max(1.0, PATH_EPSILON * cv2.arcLength(contour, True))
+        points = cv2.approxPolyDP(contour, epsilon, True).reshape(-1, 2)
+        if len(points) < 3:
+            continue
+        coords = (points.astype(np.float64) + 0.5) / TRACE_SCALE
+        words = [f"M{coords[0, 0]:.2f} {coords[0, 1]:.2f}"]
+        words += [f"L{x:.2f} {y:.2f}" for x, y in coords[1:]]
+        parts.append(" ".join(words) + " Z")
+    return " ".join(parts)
+
+
+def vectorize(image: np.ndarray) -> list[VectorLayer]:
+    """Trace an RGBA cut-out into at most MAX_SPRITE_COLOURS flat colour path layers."""
+    opaque = image[..., 3] > 127
+    pixels = image[..., :3][opaque].astype(np.float32)
+    if len(pixels) == 0:
+        return []
+    distinct = len(np.unique((pixels // 32).astype(np.int32), axis=0))
+    k = max(1, min(MAX_SPRITE_COLOURS, distinct, len(pixels)))
+    labels: np.ndarray = np.zeros(len(pixels), np.int32)
+    if k > 1:
+        cv2.setRNGSeed(0)
+        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5)
+        _, found, _ = cv2.kmeans(pixels, k, None, criteria, 3, cv2.KMEANS_PP_CENTERS)
+        labels = found.reshape(-1)
+    label_image = np.full(image.shape[:2], -1, np.int32)
+    label_image[opaque] = labels
+    layers = []
+    for cluster in range(k):
+        mask = label_image == cluster
+        if not mask.any():
+            continue
+        path = _trace(mask)
+        if not path:
+            continue
+        colour = tuple(int(round(v)) for v in pixels[labels == cluster].mean(axis=0))
+        layers.append(VectorLayer(path, colour, int(mask.sum())))  # type: ignore[arg-type]
+    return sorted(layers, key=lambda layer: -layer.area)
+
+
+def _subpaths(path: str) -> list[np.ndarray]:
+    polygons = []
+    for part in path.split("M")[1:]:
+        numbers = [float(v) for v in part.replace("L", " ").replace("Z", " ").split()]
+        polygons.append(np.array(numbers, np.float64).reshape(-1, 2))
+    return polygons
+
+
+def rasterize(layers: list[VectorLayer], width: int, height: int) -> np.ndarray:
+    """Paint traced layers onto black at 1/16 px precision, the way the engine will."""
+    canvas: np.ndarray = np.zeros((height, width, 3), np.uint8)
+    for layer in layers:
+        polygons = [  # OpenCV samples pixel centres at integer coordinates
+            np.round((poly - 0.5) * 16).astype(np.int32)
+            for poly in _subpaths(layer.path)
+        ]
+        cv2.fillPoly(canvas, polygons, layer.colour, lineType=cv2.LINE_8, shift=4)
+    return canvas
+
+
+@dataclass(frozen=True)
+class Cell:
+    """A background region the fitted gradient misses, painted as a flat rectangle."""
+
+    box: Box
+    colour: tuple[int, int, int]
+
+
+@dataclass
+class BackgroundFit:
+    """A linear gradient along one axis plus the residual cells it does not explain."""
+
+    axis: str
+    stops: list[tuple[float, tuple[int, int, int]]]
+    cells: list[Cell]
+
+
+def _gradient_image(fit: BackgroundFit, width: int, height: int) -> np.ndarray:
+    length = height if fit.axis == "y" else width
+    offsets = [o for o, _ in fit.stops]
+    ramp = np.stack(
+        [
+            np.interp(np.linspace(0, 1, length), offsets, [c[i] for _, c in fit.stops])
+            for i in range(3)
+        ],
+        axis=1,
+    )
+    if fit.axis == "y":
+        return np.broadcast_to(ramp[:, None, :], (height, width, 3))
+    return np.broadcast_to(ramp[None, :, :], (height, width, 3))
+
+
+def procedural_background(
+    frame: np.ndarray, exclude: list[Box] | None = None
+) -> BackgroundFit:
+    """Fit a one-axis gradient to the frame's medians and collect the cells it misses."""
+    h, w = frame.shape[:2]
+    keep = np.ones((h, w), bool)
+    for b in exclude or []:
+        keep[int(b.y) : int(b.y + b.h), int(b.x) : int(b.x + b.w)] = False
+    if not keep.any():
+        keep[:] = True
+    masked = np.where(keep[..., None], frame.astype(np.float32), np.nan)
+    rows = np.nanmedian(masked, axis=1)
+    cols = np.nanmedian(masked, axis=0)
+    rows = np.where(np.isnan(rows), np.nanmean(rows, axis=0), rows)
+    cols = np.where(np.isnan(cols), np.nanmean(cols, axis=0), cols)
+    axis = "y" if rows.var(axis=0).sum() >= cols.var(axis=0).sum() else "x"
+    profile = rows if axis == "y" else cols
+    stops = []
+    positions = np.linspace(0, len(profile) - 1, GRADIENT_STOPS)
+    for i, position in enumerate(positions):
+        lo = int(round(position - (len(profile) / GRADIENT_STOPS) / 2))
+        hi = int(round(position + (len(profile) / GRADIENT_STOPS) / 2))
+        band = profile[max(0, lo) : min(len(profile), max(hi, lo + 1))]
+        colour = tuple(int(round(v)) for v in np.clip(band.mean(axis=0), 0, 255))
+        stops.append((round(i / (GRADIENT_STOPS - 1), 4), colour))
+    fit = BackgroundFit(axis, stops, [])  # type: ignore[arg-type]
+    predicted = _gradient_image(fit, w, h)
+    distance = np.abs(frame.astype(np.float32) - predicted).max(axis=2)
+    deviating = (distance > CELL_DISTANCE) & keep
+    for row in range(MOSAIC_ROWS):
+        for col in range(MOSAIC_COLS):
+            y0, y1 = (
+                row * h // MOSAIC_ROWS,
+                max((row + 1) * h // MOSAIC_ROWS, row * h // MOSAIC_ROWS + 1),
+            )
+            x0, x1 = (
+                col * w // MOSAIC_COLS,
+                max((col + 1) * w // MOSAIC_COLS, col * w // MOSAIC_COLS + 1),
+            )
+            cell = deviating[y0:y1, x0:x1]
+            if cell.mean() < CELL_FRACTION:
+                continue
+            ys, xs = np.nonzero(cell)
+            colour = tuple(
+                int(round(v)) for v in frame[y0:y1, x0:x1][cell].mean(axis=0)
+            )
+            fit.cells.append(
+                Cell(
+                    Box(
+                        float(x0 + xs.min()),
+                        float(y0 + ys.min()),
+                        float(xs.max() - xs.min() + 1),
+                        float(ys.max() - ys.min() + 1),
+                    ),
+                    colour,  # type: ignore[arg-type]
+                )
+            )
+    return fit
+
+
+def render_background(fit: BackgroundFit, width: int, height: int) -> np.ndarray:
+    """The fitted gradient with its cells painted, for previews and tests."""
+    canvas = np.array(_gradient_image(fit, width, height)).round().astype(np.uint8)
+    for cell in fit.cells:
+        b = cell.box
+        canvas[int(b.y) : int(b.y + b.h), int(b.x) : int(b.x + b.w)] = cell.colour
+    return canvas
+
+
 # --------------------------------------------------------------------------- fonts
 
 
@@ -884,14 +1078,27 @@ class Author:
     """Build one scene document from evidence and a plan with the sr_core SDK."""
 
     def __init__(
-        self, evidence: Evidence, out_dir: Path, fonts: list[FontFile] | None = None
+        self,
+        evidence: Evidence,
+        out_dir: Path,
+        fonts: list[FontFile] | None = None,
+        allow_raster: bool = False,
     ) -> None:
         self.ev = evidence
         self.out = out_dir
         self.assets_dir = out_dir / "assets"
         self.fonts = font_candidates() if fonts is None else fonts
+        self.allow_raster = allow_raster
+        self.raster_assets = 0
         self.font_matches: list[JSON] = []
         self._frames: dict[float, np.ndarray] = {}
+        self._paints: Any = None
+        self._scene: Any = None
+
+    def _paint_root(self) -> Any:
+        if self._paints is None:
+            self._paints = self._scene.add_paints()
+        return self._paints
 
     def frame(self, t: float) -> np.ndarray:
         key = round(t, 4)
@@ -915,7 +1122,16 @@ class Author:
             ) from exc
         ev = self.ev
         allow_source = ev.rights != "third-party"
+        raster_modes = [p.mode for p in plan.shots if p.mode != "native"]
+        if raster_modes and not self.allow_raster:
+            raise RecreateError(
+                "invalid_plan",
+                f"procedural recreation cannot author raster modes {sorted(set(raster_modes))}; pass allow_raster",
+            )
+        self.raster_assets = 0
+        self._paints = None
         scene = Scene(version="auto")
+        self._scene = scene
         scene.add_project(
             width=ev.width,
             height=ev.height,
@@ -936,6 +1152,7 @@ class Author:
         comp = scene.add_composition()
         needs_footage = allow_source and any(p.mode == "footage" for p in plan.shots)
         if needs_footage:
+            self.raster_assets += 1
             assets.add_video(
                 id="footage",
                 src=str(ev.source.resolve()),
@@ -967,6 +1184,7 @@ class Author:
                 path, sha = self._write_image(
                     f"{prefix}-plate.png", self.frame(shot.t0)
                 )
+                self.raster_assets += 1
                 assets.add_image(
                     id=f"{prefix}-plate",
                     src=str(path.resolve()),
@@ -1095,6 +1313,7 @@ class Author:
             self._camera(parent, shot)
         count = 0
         bg = p.background
+        exclude = [o.box for o in ev.overlays if shot.t0 - 1e-6 <= o.t0 < shot.t1]
         if bg.flat or ev.rights == "third-party":
             parent.add_shape(
                 id=f"{prefix}-bg",
@@ -1108,8 +1327,11 @@ class Author:
                 start=round(shot.t0, 4),
                 end=round(shot.t1, 4),
             )
+        elif not self.allow_raster:
+            count += self._gradient(parent, shot, prefix, exclude) - 1
         else:
             path, sha = self._write_image(f"{prefix}-plate.png", self.frame(shot.t0))
+            self.raster_assets += 1
             assets.add_image(
                 id=f"{prefix}-plate",
                 src=str(path.resolve()),
@@ -1189,7 +1411,14 @@ class Author:
                     continue
                 ref = max(track.keys, key=lambda k: k.box.w * k.box.h)
                 image = cutout(self.frame(ref.t), ref.box, bg)
+                if not self.allow_raster:
+                    self._vector_sprite(
+                        parent, f"{prefix}-sprite{j + 1}", track, keys_, image, t0, t1
+                    )
+                    count += 1
+                    continue
                 path, sha = self._write_image(f"{prefix}-sprite{j + 1}.png", image)
+                self.raster_assets += 1
                 assets.add_image(
                     id=f"{prefix}-sprite{j + 1}",
                     src=str(path.resolve()),
@@ -1222,6 +1451,106 @@ class Author:
                 continue
             count += self._text(assets, parent, shot, text, f"{prefix}-text{j + 1}")
         return count
+
+    def _gradient(
+        self, parent: Any, shot: Shot, prefix: str, exclude: list[Box]
+    ) -> int:
+        """A textured background as a fitted gradient paint plus its residual cells."""
+        ev = self.ev
+        fit = procedural_background(self.frame(shot.t0), exclude)
+        vector = (
+            dict(x1=0, y1=0, x2=0, y2=1)
+            if fit.axis == "y"
+            else dict(x1=0, y1=0, x2=1, y2=0)
+        )
+        gradient = self._paint_root().add_linearGradient(
+            id=f"{prefix}-bg-paint", **vector
+        )
+        for offset, colour in fit.stops:
+            gradient.add_stop(offset=offset, color=_hex(colour))
+        parent.add_shape(
+            id=f"{prefix}-bg",
+            name="procedural background",
+            shape="rect",
+            x=0,
+            y=0,
+            width=ev.width,
+            height=ev.height,
+            fill=f"url(#{prefix}-bg-paint)",
+            start=round(shot.t0, 4),
+            end=round(shot.t1, 4),
+        )
+        for i, cell in enumerate(fit.cells):
+            parent.add_shape(
+                id=f"{prefix}-bgcell{i + 1}",
+                name="background cell",
+                shape="rect",
+                x=cell.box.x,
+                y=cell.box.y,
+                width=cell.box.w,
+                height=cell.box.h,
+                fill=_hex(cell.colour),
+                start=round(shot.t0, 4),
+                end=round(shot.t1, 4),
+            )
+        return 1 + len(fit.cells)
+
+    def _vector_sprite(
+        self,
+        parent: Any,
+        ident: str,
+        track: Track,
+        keys: tuple[BoxKey, ...],
+        image: np.ndarray,
+        t0: float,
+        t1: float,
+    ) -> None:
+        """A moving region as a group of traced path layers scaled to its measured boxes."""
+        first = keys[0].box
+        height, width = image.shape[:2]
+        group = parent.add_group(
+            id=ident,
+            name="vectorized sprite",
+            start=round(t0, 4),
+            end=round(t1, 4),
+            x=round(first.x, 2),
+            y=round(first.y, 2),
+            anchorX=0,
+            anchorY=0,
+        )
+        layers = vectorize(image)
+        if not layers:
+            group.add_shape(
+                id=f"{ident}-envelope",
+                name="sprite envelope (nothing traceable)",
+                shape="rect",
+                x=0,
+                y=0,
+                width=width,
+                height=height,
+                fill=_hex(track.colour, 0.5),
+                start=round(t0, 4),
+                end=round(t1, 4),
+            )
+        for i, layer in enumerate(layers):
+            group.add_shape(
+                id=f"{ident}-layer{i + 1}",
+                name="vectorized sprite layer",
+                shape="path",
+                path=layer.path,
+                fillRule="evenodd",
+                x=0,
+                y=0,
+                width=width,
+                height=height,
+                fill=_hex(layer.colour),
+                start=round(t0, 4),
+                end=round(t1, 4),
+            )
+        _animate(group, "x", [(k.t, k.box.x) for k in keys])
+        _animate(group, "y", [(k.t, k.box.y) for k in keys])
+        _animate(group, "scaleX", [(k.t, k.box.w / width) for k in keys])
+        _animate(group, "scaleY", [(k.t, k.box.h / height) for k in keys])
 
     def _text(
         self, assets: Any, parent: Any, shot: Shot, track: TextTrack, ident: str
@@ -1369,8 +1698,14 @@ def recreate(
     out_dir: Path,
     engine_path: Path | None = None,
     fidelity: float = 0.95,
+    allow_raster: bool = False,
 ) -> JSON:
-    """Author, render and refine a recreation; returns the recorded plan."""
+    """Author, render and refine a recreation; returns the recorded plan.
+
+    The recreation is fully procedural unless allow_raster is set: without it no
+    plate, footage or cut-out pixel of the source enters the scene and a shot
+    that misses the fidelity target is reported, not replaced.
+    """
     if not 0 < fidelity <= 1:
         raise RecreateError(
             "invalid_argument", f"fidelity must be in (0, 1]: {fidelity}"
@@ -1383,7 +1718,7 @@ def recreate(
     engine = find_engine(engine_path)
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     out_dir.chmod(0o700)
-    author = Author(ev, out_dir)
+    author = Author(ev, out_dir, allow_raster=allow_raster)
     allow_source = ev.rights != "third-party"
     plan = Plan(fidelity=fidelity)
     reals: dict[int, dict[float, np.ndarray]] = {}
@@ -1419,11 +1754,14 @@ def recreate(
                 p.native_ssim = round(score, 4)
             if score >= fidelity or p.mode != "native" or pass_number == MAX_PASSES:
                 continue
-            still, moved = plate_fidelity(ev, p.shot, reals[p.shot.index])
-            p.plate_ssim, p.camera_ssim = round(still, 4), round(moved, 4)
             if not allow_source:
                 p.reason = f"native SSIM {score:.3f} below {fidelity}; study mode keeps native authoring (no source pixels)"
                 continue
+            if not allow_raster:
+                p.reason = f"native SSIM {score:.3f} below {fidelity}; procedural recreation keeps native authoring (no raster fallback)"
+                continue
+            still, moved = plate_fidelity(ev, p.shot, reals[p.shot.index])
+            p.plate_ssim, p.camera_ssim = round(still, 4), round(moved, 4)
             changed = True
             if moved >= fidelity and moved > still:
                 p.mode, p.reason = (
@@ -1444,6 +1782,8 @@ def recreate(
             break
     report = plan.to_json()
     report.update(
+        procedural=author.raster_assets == 0,
+        raster_assets=author.raster_assets,
         scene=str(scene_path),
         render=str(out_dir / "recreate.mp4"),
         engine=str(engine),

@@ -2,17 +2,19 @@
 
 [Back to super-tools](../../README.md)
 
-Reverse engineer any local video interval into a procedural scene: measure
-what is on screen, author it again as a scene-render scene, render that scene,
-score the render against the source and export the result as a Motion
+Reverse engineer any local video interval into a fully procedural scene:
+measure what is on screen, author it again as a scene-render scene built only
+from shapes, gradient paints, vector paths, fonts and keyframes, render that
+scene, score the render against the source and export the result as a Motion
 Composition Exchange document. One tool for every video; nothing in it is
-written for a particular clip.
+written for a particular clip, and no pixel of the source enters the scene
+unless the operator opts in with `--allow-raster`.
 
 ```sh
 python3.12 -m venv tools/video-rea/.venv
 tools/video-rea/.venv/bin/python -m pip install -r tools/video-rea/requirements.txt
-bin/video-rea rev input.mp4 --start 39 --duration 15 --rights licensed -o out
-bin/video-rea mcp          # the same commands as Model Context Protocol tools
+bin/video-rea orchestrate input.mp4 --start 39 --duration 15 --rights licensed -o out
+bin/video-rea mcp          # the pipeline commands as Model Context Protocol tools
 bin/st-man video-rea
 ```
 
@@ -24,28 +26,49 @@ bin/st-man video-rea
 | `recreate` | `evidence.json`, the video | `recreate.scene.xml`, `recreate.mp4`, `recreation.json`, `recreate.mcx.json`, `assets/` |
 | `verify` | `evidence.json`, a render, the video | `verify.json`, `compare.mp4`, `compare-sheet.png` |
 | `mcx` | a finished directory | `recreate.mcx.json` with `verify.json`'s numbers as observations |
-| `rev` | the video | all of the above plus `report.json` |
+| `rev` | the video | all of the above plus `report.json`, in process |
+| `orchestrate` | the video | all of the above plus `report.json` and `orchestration.json`, through the MCP server |
 
 `measure` finds cuts, camera transforms, overlays, OCR text, flat shapes,
 moving sprites, loudness, silence and (offline, optional) a transcript.
 
-`recreate` authors the scene with the `sr_core` SDK: flat backgrounds and
-panels become shapes, OCR text becomes text assets in the best matching
-installed font (glyph-mask comparison over every fontconfig family, with the
-measured colour corrected against the surround), moving regions become
-cut-out sprite images with per-frame position keys, camera motion becomes
-group keyframes, and the source audio becomes an audio track with caption
-cues. scene-render encodes the scene; every shot is then scored against the
-source and, when a native shot misses `--fidelity`, that shot alone falls back
-to a still plate, a plate under the measured camera, or clipped footage,
-whichever first reaches the target. `recreation.json` records every decision,
-the matched fonts and the encode result.
+`recreate` authors the scene with the `sr_core` SDK and nothing in it is a
+copy of the source: flat backgrounds and panels become shapes, a textured
+background becomes a fitted linear gradient paint plus residual colour cells
+on a 16×9 grid, OCR text becomes text assets in the best matching installed
+font (glyph-mask comparison over every fontconfig family, with the measured
+colour corrected against the surround), moving regions become vectorized
+sprites (the cut-out is clustered into at most three colours and each colour
+traced into an even-odd path shape, animated as a group with per-frame
+position and scale keys), camera motion becomes group keyframes, and the
+source audio becomes an audio track with caption cues. scene-render encodes
+the scene; every shot is then scored against the source. A shot that misses
+`--fidelity` stays procedural and its score and reason are recorded in
+`recreation.json`; the report says `procedural: true` and `raster_assets: 0`.
+Only `--allow-raster` restores cut-out sprite images, plate backgrounds and
+the per-shot fallback to a still plate, a plate under the measured camera, or
+clipped footage; the report then counts every raster asset and says
+`procedural: false`. `recreation.json` also records the matched fonts and the
+encode result.
 
 `verify` is independent of `recreate`: ffmpeg SSIM and PSNR over the interval,
 per-shot SSIM, cut pairing, ebur128 loudness of both files, a side-by-side
 `compare.mp4` and a `compare-sheet.png`.
 
-`rev` runs measure, recreate, verify and the MCX export and writes `report.json`.
+`rev` runs measure, recreate, verify and the MCX export in process and writes
+`report.json`.
+
+`orchestrate` runs the same four steps through the tool's own MCP server with
+a real stdio client: it spawns `video-rea mcp` as a child process, initializes
+a Model Context Protocol session, checks that the five tools are listed and
+calls `measure_video`, `recreate_scene`, `verify_render` and
+`export_mcx_document` in turn, exactly as an external MCP host would.
+`orchestration.json` (`video-rea-orchestration/1`) records the server name,
+version and protocol, the listed tools and every call's arguments, result and
+timing, and is rewritten after each call so a failed run is still auditable.
+A tool result that is not a JSON object with the keys the next step needs, or
+a server that lacks a tool, is the typed error `mcp_protocol`; a typed error
+returned by a tool is recorded and raised under its own code.
 
 ## Rights and study mode
 
@@ -53,8 +76,9 @@ per-shot SSIM, cut pairing, ebur128 loudness of both files, a side-by-side
 handled in study mode, decided from the `rights` field in the evidence and not
 from any per-video setting: the recreation emits no source pixels, audio or
 text. Text and sprite findings become envelope shapes, no plate or footage
-fallback is ever taken, no audio track or captions are written, and the MCX
-document carries no source asset. The evidence itself stays complete.
+fallback is ever taken even with `--allow-raster`, no audio track or captions
+are written, and the MCX document carries no source asset. The evidence itself
+stays complete.
 
 ## MCX export
 
@@ -63,8 +87,13 @@ document, validated against the bundled
 [mcx-1.0.0.schema.json](mcx-1.0.0.schema.json) and a semantic subset
 (identifiers resolve, rationals are reduced, ranges fit their composition,
 every root node is in a pass, shots select a take, observations point at a
-hashed artifact). A document that fails either check is never written and the
-command fails with the typed error `invalid_mcx`. The document holds the
+hashed artifact). Rectangles, ellipses and path shapes map to MCX primitives
+with their path commands and fill rule; a gradient paint, which MCX cannot
+express, becomes the mean stop colour on the node with the exact gradient
+kept under the `videorea.paint.gradient` extension. A document that fails
+either check, references an unknown paint or carries path data outside
+absolute `M L Q C Z` is never written and the command fails with the typed
+error `invalid_mcx`. The document holds the
 composition (nodes, text styles, vector tracks, audio clips), the measured
 shots as editorial shots with one take each, the verification numbers as
 observations on the hashed render, the delivery record and the production
@@ -77,7 +106,8 @@ ffmpeg and ffprobe (decoding, scene scores, SSIM, PSNR, ebur128, encoding),
 tesseract (OCR), fontconfig and the installed fonts (font matching), OpenCV
 (camera fit, segmentation, grabCut cut-outs), Pillow (glyph rendering),
 numpy, scene-render (the renderer), the `sr_core` SDK (scene authoring and
-schema validation), jsonschema (MCX validation), the `mcp` SDK (the server),
+schema validation), jsonschema (MCX validation), the `mcp` SDK (the server
+and the orchestrating client),
 and optionally faster-whisper (offline transcription with
 `--asr-model DIR`; no model is ever downloaded).
 
@@ -129,7 +159,8 @@ SCENE_RENDER=/path/to/scene-render make -C tools/video-rea check
 The `check` target runs `ruff`, `mypy` and `coverage` from the tool venv; the
 scoped CI workflow runs the same target with `ffmpeg`, `tesseract` and the
 DejaVu fonts installed and without a renderer. Coverage gates are 80% for
-`measure`, `recreate`, `verify`, `mcx` and `mcp_server` and 60% for the CLI,
+`measure`, `recreate`, `verify`, `mcx`, `mcp_server` and `orchestrate` and
+60% for the CLI,
 with branch instrumentation enabled.
 
 Measurement tests synthesize numpy frames and encode them through ffmpeg,
@@ -137,7 +168,10 @@ then measure their known geometry and event timing. Recreation tests author a
 synthetic motion-graphics clip (flat background, panel, two text cards in
 DejaVu Sans Bold, a cut and a sine audio track), run the whole pipeline with
 a stub engine that copies a fixed file in place of a render, and check the
-plan, the fallback decisions, the study-mode rules, the CLI, the MCP tools and
-the MCX export including its failure paths. When `SCENE_RENDER` names a real
+plan, the procedural authoring (vectorized sprites, gradient backgrounds, the
+raster opt-in), the study-mode rules, the CLI, the MCP tools, the MCX export
+including its failure paths, and the orchestration: a real stdio MCP client
+drives the server through the four tools and the recorded calls, server
+errors and protocol defects are asserted. When `SCENE_RENDER` names a real
 engine, one test renders the synthetic clip for real and asserts the recovered
 font, weight, size and text positions.
