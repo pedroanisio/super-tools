@@ -43,7 +43,9 @@ over every fontconfig family at several probed instants, with the measured
 colour corrected against the surround), moving regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
-position and scale keys), camera motion becomes group keyframes, and the
+position and scale keys), a measured dissolve or wipe inside a shot becomes a
+second background sampled after the transition and faded in over it, camera
+motion becomes group keyframes, and the
 source audio becomes an audio track with caption cues. scene-render encodes
 the scene; every shot is then scored against the source. A shot that misses
 `--fidelity` stays procedural and its score and reason are recorded in

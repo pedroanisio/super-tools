@@ -330,6 +330,36 @@ class EvidenceTests(Base):
                 load_evidence(self.write_evidence(document))
             self.assertEqual(ctx.exception.code, "invalid_evidence")
 
+    def test_gradual_transitions_are_typed_and_validated(self):
+        # measure reports a dissolve or wipe inside a shot as a gradual
+        # transition; recreate reads it as a background change at that time.
+        document = evidence_document()
+        shot = [f for f in document["findings"] if f["kind"] == "shot"][1]
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.shots[1].transitions, ())
+        shot["value"]["gradual_transitions"] = [
+            dict(t0=1.25, t1=1.5, type="possible wipe / dissolve")
+        ]
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(
+            ev.shots[1].transitions,
+            (R.Transition(1.25, 1.5, "possible wipe / dissolve"),),
+        )
+        bad_lists = (
+            [dict(t0=1.5, t1=1.25, type="x")],
+            [dict(t0=0.5, t1=1.5, type="x")],
+            [dict(t0=1.25, t1=2.5, type="x")],
+            [dict(t0="late", t1=1.5, type="x")],
+            [dict(t0=1.25, t1=1.5, type="x"), dict(t0=1.4, t1=1.8, type="x")],
+            [dict(t0=1.25, t1=1.5)],
+            "dissolve",
+        )
+        for bad in bad_lists:
+            shot["value"]["gradual_transitions"] = bad
+            with self.assertRaises(RecreateError, msg=repr(bad)) as ctx:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(ctx.exception.code, "invalid_evidence")
+
     def test_unidentifiable_camera_keeps_the_shot_still(self):
         document = evidence_document()
         camera = document["findings"][3]["value"]
@@ -737,6 +767,93 @@ class AuthorTests(Base):
             shape_value=dict(geometry=dict(type="rectangle")),
         )
         self.assertEqual(self.shape_node(xml).get("shape"), "rect")
+
+    def transition_scene(
+        self,
+        frames: list[np.ndarray],
+        shot: int,
+        t0: float,
+        t1: float,
+        rights: str = "own",
+    ) -> str:
+        source = self.clip(frames)
+        document = evidence_document(rights=rights, source=str(source))
+        finding = [f for f in document["findings"] if f["kind"] == "shot"][shot]
+        finding["value"]["gradual_transitions"] = [
+            dict(t0=t0, t1=t1, type="possible wipe / dissolve")
+        ]
+        ev = load_evidence(self.write_evidence(document))
+        author = R.Author(ev, self.dir / "out", fonts=[])
+        plan = Plan(
+            fidelity=0.9,
+            shots=[
+                ShotPlan(s, "native", background(author.frame(s.t0))) for s in ev.shots
+            ],
+        )
+        return author.build(plan).decode()
+
+    def test_a_gradual_transition_crossfades_the_flat_background(self):
+        # A shot whose background changes through a measured dissolve is not
+        # one colour for its whole length: the colour after the transition is
+        # measured at the transition's end and faded in over the transition
+        # above the colour before it (fixture3 held beige for 8 s across a
+        # dissolve into a dark scene).
+        frames = [np.full((36, 64, 3), (120, 120, 120), np.uint8)] * 12
+        frames += [np.full((36, 64, 3), (30, 30, 30), np.uint8)] * 6
+        frames += [np.full((36, 64, 3), (200, 50, 50), np.uint8)] * 6
+        for rights in ("own", "third-party"):
+            xml = self.transition_scene(frames, 1, 1.4, 1.6, rights)
+            root = ET.fromstring(xml)
+            before = root.find(".//shape[@id='s2-bg']")
+            fade = root.find(".//group[@id='s2-bg2-fade']")
+            after = root.find(".//shape[@id='s2-bg2']")
+            assert before is not None and fade is not None and after is not None
+            self.assertEqual(
+                (before.get("fill"), before.get("start"), before.get("end")),
+                ("#1e1e1e", "1", "1.6"),
+            )
+            # The clip is H.264 encoded, so the sampled colour is near, not exact.
+            fill = after.get("fill") or ""
+            rgb = [int(fill[i : i + 2], 16) for i in (1, 3, 5)]
+            self.assertLessEqual(
+                max(abs(a - b) for a, b in zip(rgb, (200, 50, 50))), 4, fill
+            )
+            self.assertEqual((after.get("start"), after.get("end")), ("1.4", "2"))
+            self.assertEqual((fade.get("start"), fade.get("end")), ("1.4", "2"))
+            animate = fade.find("animate[@property='opacity']")
+            assert animate is not None
+            self.assertEqual(
+                [(k.get("time"), k.get("value")) for k in animate.findall("key")],
+                [("1.4", "0.0"), ("1.6", "1.0")],
+            )
+            self.assertIsNone(before.find("animate"))
+            self.assertEqual(len(root.findall(".//shape[@name='background']")), 3)
+
+    def test_a_gradual_transition_crossfades_the_textured_background(self):
+        a = np.zeros((36, 64, 3), np.uint8)
+        a[..., 0] = np.linspace(20, 220, 36)[:, None]
+        a[..., 2] = np.linspace(220, 20, 36)[:, None]
+        a[24:34, 40:60] = (250, 250, 250)
+        b = np.zeros((36, 64, 3), np.uint8)
+        b[..., 1] = np.linspace(200, 40, 64)[None, :]
+        b[4:14, 4:24] = (250, 250, 250)
+        xml = self.transition_scene([a] * 5 + [b] * 19, 0, 0.4, 0.6)
+        root = ET.fromstring(xml)
+        before = root.find(".//shape[@id='s1-bg']")
+        after = root.find(".//shape[@id='s1-bg2']")
+        fade = root.find(".//group[@id='s1-bg2-fade']")
+        assert before is not None and after is not None and fade is not None
+        self.assertEqual(
+            (before.get("fill"), before.get("end")), ("url(#s1-bg-paint)", "0.6")
+        )
+        self.assertEqual(
+            (after.get("fill"), after.get("start"), after.get("end")),
+            ("url(#s1-bg2-paint)", "0.4", "1"),
+        )
+        self.assertIsNotNone(root.find(".//linearGradient[@id='s1-bg2-paint']"))
+        self.assertIsNotNone(root.find(".//group[@id='s1-bg2-layers']"))
+        self.assertIsNotNone(root.find(".//shape[@id='s1-bg2-layer1']"))
+        self.assertIsNotNone(fade.find("animate[@property='opacity']"))
 
     def test_background_fit_excludes_every_measured_element(self):
         # The gradient medians and the traced residual must not see panels,

@@ -134,10 +134,44 @@ class Box:
 
 
 @dataclass(frozen=True)
+class Transition:
+    """A measured gradual transition (dissolve or wipe) inside a shot."""
+
+    t0: float
+    t1: float
+    kind: str
+
+
+@dataclass(frozen=True)
 class Shot:
     index: int
     t0: float
     t1: float
+    transitions: tuple[Transition, ...] = ()
+
+
+@dataclass(frozen=True)
+class BackgroundSegment:
+    """One background of a shot: sampled at `sample`, shown over [start, end),
+    faded in over `fade` when it follows a gradual transition."""
+
+    sample: float
+    start: float
+    end: float
+    fade: Transition | None
+
+
+def background_segments(shot: Shot, frame_seconds: float) -> list[BackgroundSegment]:
+    """The backgrounds of a shot, one per gradual transition plus the first."""
+    segments = [BackgroundSegment(shot.t0, shot.t0, shot.t1, None)]
+    for transition in shot.transitions:
+        previous = segments[-1]
+        segments[-1] = BackgroundSegment(
+            previous.sample, previous.start, transition.t1, previous.fade
+        )
+        sample = min(transition.t1, max(transition.t0, shot.t1 - frame_seconds))
+        segments.append(BackgroundSegment(sample, transition.t0, shot.t1, transition))
+    return segments
 
 
 @dataclass(frozen=True)
@@ -318,6 +352,38 @@ def _stroke(raw: Any) -> Stroke | None:
     return Stroke(_length(raw["width_px"], "stroke.width_px"), _colour(raw["colour"]))
 
 
+def _transitions(raw: Any, t0: float, t1: float) -> tuple[Transition, ...]:
+    """The gradual transitions of a shot, ordered, disjoint and inside the shot."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise RecreateError(
+            "invalid_evidence", f"gradual_transitions must be a list: {raw!r}"
+        )
+    transitions: list[Transition] = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("type"), str):
+            raise RecreateError(
+                "invalid_evidence", f"gradual transition needs a type: {item!r}"
+            )
+        a, b = (
+            _time(item.get("t0"), "transition.t0"),
+            _time(item.get("t1"), "transition.t1"),
+        )
+        if not (t0 - 1e-6 <= a < b <= t1 + 1e-6):
+            raise RecreateError(
+                "invalid_evidence",
+                f"gradual transition {a}-{b} is not inside shot {t0}-{t1}",
+            )
+        if transitions and a < transitions[-1].t1:
+            raise RecreateError(
+                "invalid_evidence",
+                f"gradual transition {a}-{b} overlaps the previous one",
+            )
+        transitions.append(Transition(a, b, item["type"]))
+    return tuple(transitions)
+
+
 def _time(raw: Any, name: str) -> float:
     try:
         value = float(raw)
@@ -371,7 +437,14 @@ def load_evidence(path: Path) -> Evidence:
                 t0, t1 = _time(f["t0"], "shot.t0"), _time(f["t1"], "shot.t1")
                 if t1 <= t0:
                     raise RecreateError("invalid_evidence", f"shot {t0}-{t1} is empty")
-                shots.append(Shot(len(shots), t0, t1))
+                shots.append(
+                    Shot(
+                        len(shots),
+                        t0,
+                        t1,
+                        _transitions(f["value"].get("gradual_transitions"), t0, t1),
+                    )
+                )
         if not shots:
             raise RecreateError("invalid_evidence", "Evidence has no shot findings")
         for a, b in zip(shots, shots[1:]):
@@ -1606,45 +1679,75 @@ class Author:
             )
             self._camera(parent, shot)
         count = 0
-        bg = p.background
         exclude = background_exclusions(ev, shot)
-        if bg.flat or ev.rights == "third-party":
-            parent.add_shape(
-                id=f"{prefix}-bg",
-                name="background",
-                shape="rect",
-                x=0,
-                y=0,
-                width=ev.width,
-                height=ev.height,
-                fill=_hex(bg.colour),
-                start=round(shot.t0, 4),
-                end=round(shot.t1, 4),
+        for k, segment in enumerate(background_segments(shot, ev.frame_seconds)):
+            suffix = "" if k == 0 else str(k + 1)
+            bg_id = f"{prefix}-bg{suffix}"
+            bg = (
+                p.background
+                if k == 0
+                else background(self.frame(segment.sample), exclude)
             )
-        elif not self.allow_raster:
-            count += self._gradient(parent, shot, prefix, exclude) - 1
-        else:
-            path, sha = self._write_image(f"{prefix}-plate.png", self.frame(shot.t0))
-            self.raster_assets += 1
-            assets.add_image(
-                id=f"{prefix}-plate",
-                src=str(path.resolve()),
-                width=ev.width,
-                height=ev.height,
-                sha256=sha,
-            )
-            parent.add_layer(
-                id=f"{prefix}-plate-layer",
-                name="photographic background plate",
-                asset=f"{prefix}-plate",
-                start=round(shot.t0, 4),
-                end=round(shot.t1, 4),
-                x=0,
-                y=0,
-                anchorX=0,
-                anchorY=0,
-            )
-        count += 1
+            holder = parent
+            start, end = round(segment.start, 4), round(segment.end, 4)
+            if segment.fade is not None:
+                # The background after a measured dissolve or wipe fades in
+                # over the transition above the background before it.
+                holder = parent.add_group(
+                    id=f"{bg_id}-fade",
+                    name=f"background crossfade ({segment.fade.kind})",
+                    start=start,
+                    end=end,
+                    x=0,
+                    y=0,
+                    anchorX=0,
+                    anchorY=0,
+                )
+                _animate(
+                    holder,
+                    "opacity",
+                    [(segment.fade.t0, 0.0), (segment.fade.t1, 1.0)],
+                )
+            if bg.flat or ev.rights == "third-party":
+                holder.add_shape(
+                    id=bg_id,
+                    name="background",
+                    shape="rect",
+                    x=0,
+                    y=0,
+                    width=ev.width,
+                    height=ev.height,
+                    fill=_hex(bg.colour),
+                    start=start,
+                    end=end,
+                )
+            elif not self.allow_raster:
+                count += self._gradient(holder, bg_id, exclude, segment) - 1
+            else:
+                plate = f"{prefix}-plate{suffix}"
+                path, sha = self._write_image(
+                    f"{plate}.png", self.frame(segment.sample)
+                )
+                self.raster_assets += 1
+                assets.add_image(
+                    id=plate,
+                    src=str(path.resolve()),
+                    width=ev.width,
+                    height=ev.height,
+                    sha256=sha,
+                )
+                holder.add_layer(
+                    id=f"{plate}-layer",
+                    name="photographic background plate",
+                    asset=plate,
+                    start=start,
+                    end=end,
+                    x=0,
+                    y=0,
+                    anchorX=0,
+                    anchorY=0,
+                )
+            count += 1
         for j, o in enumerate(ev.overlays):
             if not (shot.t0 - 1e-6 <= o.t0 < shot.t1):
                 continue
@@ -1750,41 +1853,40 @@ class Author:
         return count
 
     def _gradient(
-        self, parent: Any, shot: Shot, prefix: str, exclude: list[Box]
+        self, parent: Any, bg_id: str, exclude: list[Box], segment: BackgroundSegment
     ) -> int:
         """A textured background as a fitted gradient paint plus traced colour layers."""
         ev = self.ev
-        fit = procedural_background(self.frame(shot.t0), exclude)
+        start, end = round(segment.start, 4), round(segment.end, 4)
+        fit = procedural_background(self.frame(segment.sample), exclude)
         vector = (
             dict(x1=0, y1=0, x2=0, y2=1)
             if fit.axis == "y"
             else dict(x1=0, y1=0, x2=1, y2=0)
         )
-        gradient = self._paint_root().add_linearGradient(
-            id=f"{prefix}-bg-paint", **vector
-        )
+        gradient = self._paint_root().add_linearGradient(id=f"{bg_id}-paint", **vector)
         for offset, colour in fit.stops:
             gradient.add_stop(offset=offset, color=_hex(colour))
         parent.add_shape(
-            id=f"{prefix}-bg",
+            id=bg_id,
             name="procedural background",
             shape="rect",
             x=0,
             y=0,
             width=ev.width,
             height=ev.height,
-            fill=f"url(#{prefix}-bg-paint)",
-            start=round(shot.t0, 4),
-            end=round(shot.t1, 4),
+            fill=f"url(#{bg_id}-paint)",
+            start=start,
+            end=end,
         )
         if not fit.layers:
             return 1
         width, height = ev.width // fit.scale, ev.height // fit.scale
         group = parent.add_group(
-            id=f"{prefix}-bg-layers",
+            id=f"{bg_id}-layers",
             name="background layers (traced at reduced resolution)",
-            start=round(shot.t0, 4),
-            end=round(shot.t1, 4),
+            start=start,
+            end=end,
             x=0,
             y=0,
             anchorX=0,
@@ -1794,7 +1896,7 @@ class Author:
         )
         for i, layer in enumerate(fit.layers):
             group.add_shape(
-                id=f"{prefix}-bg-layer{i + 1}",
+                id=f"{bg_id}-layer{i + 1}",
                 name="background layer",
                 shape="path",
                 path=layer.path,
@@ -1804,8 +1906,8 @@ class Author:
                 width=width,
                 height=height,
                 fill=_hex(layer.colour),
-                start=round(shot.t0, 4),
-                end=round(shot.t1, 4),
+                start=start,
+                end=end,
             )
         return 1 + len(fit.layers)
 

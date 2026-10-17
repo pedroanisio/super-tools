@@ -25,7 +25,8 @@
 #     in one font per track (the best match over several probed instants, OCR
 #     variants of one caption merged, numeric counters interpolated per frame),
 #     moving regions as vectorized sprites (traced colour layers as path
-#     shapes), camera motion as keyframes; encodes it with scene-render and
+#     shapes), a dissolve or wipe inside a shot as a second background faded
+#     in over it, camera motion as keyframes; encodes it with scene-render and
 #     scores every shot
 #     against the source. No pixel of the source enters the scene; a shot that
 #     misses --fidelity is reported in recreation.json, not replaced. Only
