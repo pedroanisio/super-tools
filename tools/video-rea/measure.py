@@ -722,6 +722,8 @@ def source_geometry(
     wanted = sorted(
         set(range(len(rows)) if boxes else []) | set(shape_keys) | set(text_keys)
     )
+    still_poses: dict[tuple[int, tuple[int, ...]], list[int]] = {}
+    background_shapes: set[int] = set()
     full_frames: list[np.ndarray] = []
     full_keys: list[JSON] = []
     full_boxes = [dict(b, box=[round(v / factor) for v in b["box"]]) for b in boxes]
@@ -738,9 +740,32 @@ def source_geometry(
             )
         for key, shape in shape_keys.get(i, []):
             coarse = [round(v / factor) for v in key["box"]]
-            key["box"] = [
-                v * factor for v in refine_box(frame, coarse, shape["value"]["colour"])
-            ]
+            if shape["method"].startswith("still-layout"):
+                signature = (id(shape), tuple(coarse))
+                if signature not in still_poses:
+                    measured = _flat_geometry(frame, coarse, shape["value"]["colour"])
+                    still_poses[signature] = measured["box"]
+                    if key is shape["value"]["keys"][0]:
+                        shape["value"].pop("stroke", None)
+                        shape["value"].update(measured)
+                        _scale_geometry(shape["value"], factor)
+                        shape["value"]["box"] = [v * factor for v in measured["box"]]
+                if _background_fill(
+                    frame, still_poses[signature], shape["value"]["colour"]
+                ):
+                    background_shapes.add(id(shape))
+                key["box"] = [v * factor for v in still_poses[signature]]
+            else:
+                key["box"] = [
+                    v * factor
+                    for v in refine_box(frame, coarse, shape["value"]["colour"])
+                ]
+                if key is shape["value"]["keys"][0]:
+                    measured = _flat_geometry(frame, coarse, shape["value"]["colour"])
+                    shape["value"]["geometry"] = measured["geometry"]
+                    if "stroke" in measured:
+                        shape["value"]["stroke"] = measured["stroke"]
+                    _scale_geometry(shape["value"], factor)
         if boxes:
             if i == 0:
                 for box in full_boxes:
@@ -779,6 +804,7 @@ def source_geometry(
         boxes[:] = accepted_boxes
     for shape in shapes:
         shape["value"]["size_segments"] = _size_segments(shape["value"]["keys"])
+    shapes[:] = [shape for shape in shapes if id(shape) not in background_shapes]
 
 
 def _fit(keys: list[JSON]) -> tuple[list[JSON], JSON]:
@@ -1969,6 +1995,685 @@ class _ColourIndex:
             return self._ordered(ids, labels, stats)
 
 
+def _area_ratio(a: list[int], b: list[int]) -> float:
+    """Distinguish a nested fill from a similar-colour duplicate primitive."""
+    first, second = a[2] * a[3], b[2] * b[3]
+    return min(first, second) / max(1, first, second)
+
+
+def _line_neighbour(a: list[int], b: list[int]) -> bool:
+    """Fragments on the same baseline may have disjoint word boxes."""
+    return (
+        abs(a[1] + a[3] - b[1] - b[3]) <= max(3, min(a[3], b[3]) * 0.25)
+        and 0.65 <= a[3] / max(1, b[3]) <= 1.6
+        and max(a[0], b[0]) - min(a[0] + a[2], b[0] + b[2]) <= 2 * max(a[3], b[3])
+    )
+
+
+def _flat_geometry(
+    frame: np.ndarray,
+    box: list[int],
+    colour: list[float],
+    search_box: list[int] | None = None,
+    shape_bounds: tuple[float, float, float, float] | None = None,
+    box_only: bool = False,
+) -> JSON:
+    """Measure an external fill contour, its primitive and an optional dark stroke.
+
+    RGB tolerance is 16/255 to include mild shading within an outlined fill. Geometry models must explain >=96% of silhouette
+    pixels; other contours are polygons at 0.5% perimeter simplification.
+    """
+    x, y, w, h = box
+    sx, sy, sw, sh = search_box or box
+    pad = max(8, round(min(sw, sh) * 0.05))
+    x0, y0 = max(0, sx - pad), max(0, sy - pad)
+    tile = frame[
+        y0 : min(frame.shape[0], sy + sh + pad), x0 : min(frame.shape[1], sx + sw + pad)
+    ]
+    lower = np.clip(np.floor(np.array(colour) - 16) + 1, 0, 255).astype(np.uint8)
+    upper = np.clip(np.ceil(np.array(colour) + 16) - 1, 0, 255).astype(np.uint8)
+    mask = cv2.inRange(tile, lower, upper)
+    stats = None
+    if search_box is None:
+        _, labels = cv2.connectedComponents(mask)
+    else:
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    seed = labels[max(0, y - y0) : y - y0 + h, max(0, x - x0) : x - x0 + w]
+    counts = np.bincount(seed.ravel())
+    if len(counts) <= 1:
+        counts = np.zeros(1, dtype=np.int64)
+    counts[0] = 0
+    if search_box is not None and stats is not None:
+        counts = np.pad(counts, (0, max(0, len(stats) - len(counts))))
+        border_labels = np.unique(
+            np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
+        )
+        eligible: np.ndarray = np.ones(len(stats), bool)
+        eligible[border_labels] = False
+        eligible &= (stats[:, 4] >= 32) & (np.min(stats[:, 2:4], axis=1) >= 4)
+        if shape_bounds is not None:
+            min_area, min_aspect, max_aspect, min_fill = shape_bounds
+            areas: np.ndarray = stats[:, 2] * stats[:, 3]
+            aspects: np.ndarray = stats[:, 2] / np.maximum(1, stats[:, 3])
+            eligible &= (
+                (areas >= min_area)
+                & (aspects >= min_aspect)
+                & (aspects <= max_aspect)
+                & (stats[:, 4] / np.maximum(1, areas) >= min_fill)
+            )
+        candidates = np.flatnonzero(eligible)
+        if not len(candidates):
+            return dict(
+                box=[] if search_box is not None else box,
+                geometry=dict(type="rectangle"),
+            )
+
+        def affinity(label: int) -> tuple[float, float, float]:
+            rx, ry, rw, rh = stats[label, :4]
+            candidate = [int(rx + x0), int(ry + y0), int(rw), int(rh)]
+            distance = math.hypot(
+                candidate[0] + candidate[2] / 2 - x - w / 2,
+                candidate[1] + candidate[3] / 2 - y - h / 2,
+            )
+            overlap = _overlap(box, candidate)
+            ratio = _area_ratio(box, candidate)
+            # Tiny glyphs inside the old box must not displace a shrinking fill.
+            score = (
+                overlap * ratio
+                + 0.25 * ratio
+                - 0.1 * distance / max(1, w, h, candidate[2], candidate[3])
+            )
+            return (score, overlap, -distance)
+
+        chosen = max(map(int, candidates), key=affinity)
+        counts[:] = 0
+        counts[chosen] = 1
+    if not np.any(counts):
+        return dict(
+            box=[] if search_box is not None else box, geometry=dict(type="rectangle")
+        )
+    label = int(np.argmax(counts))
+    if box_only and stats is not None:
+        bx, by, bw, bh = map(int, stats[label, :4])
+        return dict(box=[x0 + bx, y0 + by, bw, bh])
+    selected = (labels == label).astype(np.uint8)
+    if box_only:
+        bx, by, bw, bh = cv2.boundingRect(selected)
+        return dict(box=[x0 + bx, y0 + by, bw, bh])
+    contours, _ = cv2.findContours(selected, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return dict(
+            box=[] if search_box is not None else box, geometry=dict(type="rectangle")
+        )
+    contour = max(contours, key=cv2.contourArea)
+    bx, by, bw, bh = cv2.boundingRect(contour)
+    silhouette = np.zeros(mask.shape, np.uint8)
+    cv2.drawContours(silhouette, [contour], -1, 1, -1)
+    # Sample four straight edge normals. A uniform dark run on at least three
+    # sides is a stroke; one neighbouring shape must not become an outline.
+    runs = []
+    for px, py, dx, dy in (
+        (bx + bw // 2, by, 0, -1),
+        (bx + bw // 2, by + bh - 1, 0, 1),
+        (bx, by + bh // 2, -1, 0),
+        (bx + bw - 1, by + bh // 2, 1, 0),
+    ):
+        values = []
+        for distance in range(1, pad):
+            xx, yy = px + dx * distance, py + dy * distance
+            if not (0 <= xx < tile.shape[1] and 0 <= yy < tile.shape[0]):
+                break
+            values.append(tile[yy, xx].astype(float))
+        if len(values) >= 3:
+            darkest = values[int(np.argmin(np.mean(values, axis=1)))]
+            dark = np.flatnonzero(
+                np.max(np.abs(np.array(values) - darkest), axis=1) <= 16
+            )
+            if (
+                np.mean(darkest) < np.mean(colour) - 50
+                and len(dark)
+                and dark[0] <= 2
+                and dark[-1] < len(values) - 1
+                and np.all(np.diff(dark) == 1)
+            ):
+                # Include the inner antialias fringe in the measured width, but
+                # use the dark plateau for colour rather than that blended edge.
+                runs.append(
+                    (int(dark[-1]) + 1, np.median(np.array(values)[dark], axis=0))
+                )
+    stroke = None
+    if (
+        len(runs) >= 3
+        and np.ptp([v[0] for v in runs]) <= 1
+        and np.max(np.ptp([v[1] for v in runs], axis=0)) <= 20
+    ):
+        width = int(round(float(np.median([v[0] for v in runs]))))
+        stroke = dict(
+            width_px=width, colour=np.median([v[1] for v in runs], axis=0).tolist()
+        )
+    else:
+        width = 0
+    expand = width
+    if stroke:
+        stroke_colour = np.array(stroke["colour"])
+        dark_mask = cv2.inRange(
+            tile,
+            np.clip(stroke_colour - 16, 0, 255).astype(np.uint8),
+            np.clip(stroke_colour + 16, 0, 255).astype(np.uint8),
+        )
+        outer, _ = cv2.findContours(
+            dark_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
+        )
+        expected = np.array([bx - width, by - width, bw + 2 * width, bh + 2 * width])
+        enclosing = [
+            candidate
+            for candidate in outer
+            if cv2.contourArea(candidate) >= 0.8 * cv2.contourArea(contour)
+            and np.max(np.abs(np.array(cv2.boundingRect(candidate)) - expected))
+            <= max(3, 2 * width)
+        ]
+        if enclosing:
+            # The outline is independent of the fill's shading and holes.
+            contour = max(enclosing, key=cv2.contourArea)
+            bx, by, bw, bh = cv2.boundingRect(contour)
+            silhouette.fill(0)
+            cv2.drawContours(silhouette, [contour], -1, 1, -1)
+            expand = 0
+    filled = silhouette[by : by + bh, bx : bx + bw]
+    # Fit the corner radius directly on the raster silhouette, keeping rounding
+    # bias out of the area-deficit estimate for small radii.
+    yy, xx = np.ogrid[:bh, :bw]
+    points = contour.reshape(-1, 2).astype(float) - [bx, by]
+    cx = np.minimum(points[:, 0], bw - 1 - points[:, 0])
+    cy = np.minimum(points[:, 1], bh - 1 - points[:, 1])
+    corner = (cx <= min(bw, bh) / 2) & (cy <= min(bw, bh) / 2)
+    radii = cx[corner] + cy[corner] + np.sqrt(2 * cx[corner] * cy[corner])
+    radius = min(min(bw, bh) // 2, round(float(np.median(radii)))) if len(radii) else 0
+    dx = np.maximum(np.maximum(radius - xx - 0.5, xx + 0.5 - (bw - radius)), 0)
+    dy = np.maximum(np.maximum(radius - yy - 0.5, yy + 0.5 - (bh - radius)), 0)
+    model = (
+        dx * dx + dy * dy <= radius * radius if radius else np.ones_like(filled, bool)
+    )
+    error = float(np.mean(model != (filled > 0)))
+    geometry: JSON
+    if error <= 0.04:
+        geometry = (
+            dict(type="rounded_rectangle", radius_px=radius + expand)
+            if radius >= 2
+            else dict(type="rectangle")
+        )
+    else:
+        ellipse = ((xx - (bw - 1) / 2) / max(1, bw / 2)) ** 2 + (
+            (yy - (bh - 1) / 2) / max(1, bh / 2)
+        ) ** 2 <= 1
+        if np.mean(ellipse != (filled > 0)) <= 0.04:
+            geometry = dict(type="ellipse")
+        else:
+            points = cv2.approxPolyDP(
+                contour, 0.005 * cv2.arcLength(contour, True), True
+            ).reshape(-1, 2)
+            geometry = dict(
+                type="polygon",
+                points=[[int(px + x0), int(py + y0)] for px, py in points],
+            )
+    result = dict(
+        box=[x0 + bx - expand, y0 + by - expand, bw + 2 * expand, bh + 2 * expand],
+        geometry=geometry,
+    )
+    if stroke:
+        result["stroke"] = stroke
+    return result
+
+
+def _text_shape(track: JSON, texts: list[JSON]) -> bool:
+    """Glyph fills match their contemporaneous text key, including colour changes."""
+    colour = np.array(track["value"]["colour"])
+    for text in texts:
+        for key in track["value"]["keys"]:
+            if not text["t0"] - 0.5 <= key["t"] <= text["t1"] + 0.5:
+                continue
+            line = min(text["value"]["keys"], key=lambda k: abs(k["t"] - key["t"]))
+            box = line["box"]
+            if (
+                _overlap(key["box"], box) > 0.8
+                and key["box"][2] * key["box"][3] <= 1.5 * box[2] * box[3]
+                and np.linalg.norm(colour - line["colour"]) < 40
+            ):
+                return True
+    return False
+
+
+def _border_background(
+    track: JSON, frames: list[np.ndarray], times: list[float]
+) -> bool:
+    """An edge-connected fill matching the dominant border is background.
+
+    Check its first, middle and last poses so an entering card is retained once
+    it moves into the image. This also applies to motion-stage fill fragments.
+    """
+    keys = track["value"]["keys"]
+    colour = np.array(track["value"]["colour"])
+    for key in (keys[0], keys[len(keys) // 2], keys[-1]):
+        frame = frames[min(range(len(times)), key=lambda j: abs(times[j] - key["t"]))]
+        x, y, w, h = key["box"]
+        if min(x, y, frame.shape[1] - x - w, frame.shape[0] - y - h) > 1.5:
+            return False
+        border = np.concatenate((frame[0], frame[-1], frame[:, 0], frame[:, -1]))
+        if np.max(np.abs(np.median(border, axis=0) - colour)) > 16:
+            return False
+    return True
+
+
+def _background_fill(frame: np.ndarray, box: list[int], colour: list[float]) -> bool:
+    """Match a fill with three corners (3/255) or its exterior ring (16/255)."""
+    corners = np.array(
+        [
+            np.median(frame[ys, xs].reshape(-1, 3), axis=0)
+            for ys, xs in (
+                (slice(0, 6), slice(0, 6)),
+                (slice(0, 6), slice(-6, None)),
+                (slice(-6, None), slice(0, 6)),
+                (slice(-6, None), slice(-6, None)),
+            )
+        ]
+    )
+    if np.count_nonzero(np.max(np.abs(corners - colour), axis=1) <= 3) >= 3:
+        return True
+    x, y, w, h = map(round, box)
+    left, top = max(0, x - 3), max(0, y - 3)
+    right, bottom = min(frame.shape[1], x + w + 3), min(frame.shape[0], y + h + 3)
+    ring = np.concatenate(
+        [
+            frame[top:y, left:right].reshape(-1, 3),
+            frame[y + h : bottom, left:right].reshape(-1, 3),
+            frame[y : y + h, left:x].reshape(-1, 3),
+            frame[y : y + h, x + w : right].reshape(-1, 3),
+        ]
+    )
+    return bool(len(ring) and np.max(np.abs(np.median(ring, axis=0) - colour)) <= 16)
+
+
+def _surround_background(
+    track: JSON, frames: list[np.ndarray], times: list[float]
+) -> bool:
+    """Reject fills matching background at any first/middle/last pose.
+
+    A later wipe or entering photograph must not certify an earlier enclosed
+    background region as a card. Native geometry repeats this test at every key.
+    """
+    keys = track["value"]["keys"]
+    return any(
+        _background_fill(
+            frames[min(range(len(times)), key=lambda j: abs(times[j] - key["t"]))],
+            key["box"],
+            track["value"]["colour"],
+        )
+        for key in (keys[0], keys[len(keys) // 2], keys[-1])
+    )
+
+
+def _still_observations(
+    frames: list[np.ndarray], times: list[float], track: JSON
+) -> tuple[list[bool], list[list[int]]]:
+    """Follow colour components at 2fps without repeating primitive fitting."""
+    value = track["value"]
+    extents = np.array([key["box"] for key in value["keys"]], dtype=float)
+    mx = max(8, round(float(extents[:, 2].max()) * 0.5))
+    my = max(8, round(float(extents[:, 3].max())))
+    left = max(0, int(extents[:, 0].min()) - mx)
+    top = max(0, int(extents[:, 1].min()) - my)
+    right = min(frames[0].shape[1], int((extents[:, 0] + extents[:, 2]).max()) + mx)
+    bottom = min(frames[0].shape[0], int((extents[:, 1] + extents[:, 3]).max()) + my)
+    envelope = [left, top, right - left, bottom - top]
+    pad = max(8, round(min(envelope[2:]) * 0.05))
+    x, y, w, h = value["box"]
+    reference = frames[times.index(track["evidence"]["frames"][0])][
+        y : y + h, x : x + w
+    ]
+    lower = np.clip(np.array(value["colour"]) - 16, 0, 255).astype(np.uint8)
+    upper = np.clip(np.array(value["colour"]) + 16, 0, 255).astype(np.uint8)
+    reference_fill = (
+        cv2.inRange(reference, lower, upper)
+        if reference.size
+        else np.zeros((0, 0), np.uint8)
+    )
+    fill_floor = (
+        max(0.25, 0.6 * float(np.mean(reference_fill > 0)))
+        if reference_fill.size
+        else 0.25
+    )
+    ratios = extents[:, 2] / extents[:, 3]
+    bounds = (
+        float(np.min(extents[:, 2] * extents[:, 3])) * 0.01,
+        float(ratios.min()) * 0.75,
+        float(ratios.max()) * 1.33,
+        fill_floor,
+    )
+    present: list[bool] = []
+    observed: list[list[int]] = []
+    prior = value["box"].copy()
+    for frame in frames:
+        measured = _flat_geometry(
+            frame, prior, value["colour"], envelope, bounds, box_only=True
+        )["box"]
+        if not measured:
+            present.append(False)
+            observed.append(prior.copy())
+            continue
+        bx, by, bw, bh = measured
+        closed = (
+            bx > max(0, left - pad)
+            and by > max(0, top - pad)
+            and bx + bw < min(frame.shape[1], right + pad)
+            and by + bh < min(frame.shape[0], bottom + pad)
+        )
+        tile = frame[max(0, by) : by + bh, max(0, bx) : bx + bw]
+        pixels = (
+            cv2.inRange(tile, lower, upper) if tile.size else np.zeros((0, 0), np.uint8)
+        )
+        visible = (
+            closed
+            and min(bw, bh) >= 4
+            and int(np.count_nonzero(pixels)) >= 32
+            and float(np.mean(pixels > 0)) >= 0.25
+        )
+        present.append(visible)
+        observed.append(measured if visible else prior.copy())
+        if visible:
+            prior = measured
+    return present, observed
+
+
+def _unread_glyph_lines(frame: np.ndarray) -> list[list[int]]:
+    """Find aligned multi-glyph ink independently of OCR recognition.
+
+    Three separate components must share baseline/height, with gaps <= twice
+    their height and occupancy below 85%; broad solid card faces are ineligible.
+    This is geometric support, not a claim about the unread string.
+    """
+    surround = np.median(
+        np.concatenate((frame[0], frame[-1], frame[:, 0], frame[:, -1])), axis=0
+    )
+    ink = (
+        cv2.inRange(
+            frame,
+            np.maximum(0, surround - 30).astype(np.uint8),
+            np.minimum(255, surround + 30).astype(np.uint8),
+        )
+        == 0
+    )
+    glyphs = [
+        box
+        for box, region in _component_pixels(ink, 6)
+        if box[3] >= 6
+        and 0.1 <= box[2] / box[3] <= 2
+        and len(region) / (box[2] * box[3]) < 0.85
+    ]
+    lines = []
+    for box in glyphs:
+        neighbours = [other for other in glyphs if _line_neighbour(box, other)]
+        if len(neighbours) < 3:
+            continue
+        x = min(v[0] for v in neighbours)
+        y = min(v[1] for v in neighbours)
+        lines.append(
+            [
+                x,
+                y,
+                max(v[0] + v[2] for v in neighbours) - x,
+                max(v[1] + v[3] for v in neighbours) - y,
+            ]
+        )
+    return lines
+
+
+def still_layout(
+    frames: list[np.ndarray],
+    times: list[float],
+    texts: list[JSON],
+    end: float,
+    excluded_regions: list[list[int]] | None = None,
+) -> tuple[list[JSON], JSON]:
+    """Decompose representative stills independently of motion/background status.
+
+    Three representative quartile stills seed at most 24 smooth regions/palette colours.
+    Local RGB range <=8 and standard deviation <=8 permit mild shading; holes
+    can contain nested fills or photos. Dominant border-connected background,
+    textured interiors, translucent overlays and OCR envelopes are excluded.
+    Every 2fps sample checks each primitive's fill persistence and lifetime.
+    """
+    tracks: list[JSON] = []
+    representatives = np.unique(
+        np.rint((len(frames) - 1) * np.array([0.25, 0.5, 0.75])).astype(int)
+    )
+    gap = max(0.6, max(np.diff([times[i] for i in representatives]), default=0) + 0.1)
+    for index in representatives:
+        frame, t = frames[index], times[index]
+        h, w = frame.shape[:2]
+        unread_lines = _unread_glyph_lines(frame)
+        corner_colours = np.array(
+            [
+                np.median(frame[ys, xs].reshape(-1, 3), axis=0)
+                for ys, xs in (
+                    (slice(0, 6), slice(0, 6)),
+                    (slice(0, 6), slice(-6, None)),
+                    (slice(-6, None), slice(0, 6)),
+                    (slice(-6, None), slice(-6, None)),
+                )
+            ]
+        )
+        flat = (
+            np.max(
+                cv2.dilate(frame, np.ones((3, 3), np.uint8)).astype(int)
+                - cv2.erode(frame, np.ones((3, 3), np.uint8)).astype(int),
+                axis=2,
+            )
+            <= 8
+        )
+        if np.mean(flat) < 0.2:
+            continue
+        texture_fraction = float(np.mean(_texture(frame)))
+        photographic = texture_fraction > 0.12
+        minimum = max(32, round(h * w * 0.01)) if photographic else 32
+        seeds = []
+        background = np.zeros((h, w), bool)
+        for box, region in _component_pixels(flat.astype(np.uint8), minimum):
+            x, y, bw, bh = box
+            if sum((x == 0, y == 0, x + bw == w, y + bh == h)) >= 3:
+                background.ravel()[region] = True
+                continue
+            pixels = frame.reshape(-1, 3)[region]
+            if np.max(np.std(pixels.astype(float), axis=0)) <= 8:
+                seeds.append((len(region), np.median(pixels, axis=0)))
+        # Smooth low-contrast boundaries can bridge the local-flat mask (e.g.
+        # a beige pill on a white card). Palette seeds split those fills again.
+        quant = (frame // 16).astype(np.int32)
+        bins = quant[:, :, 0] * 256 + quant[:, :, 1] * 16 + quant[:, :, 2]
+        counts = np.bincount(bins[flat], minlength=4096)
+        for code in np.argsort(counts)[-12:]:
+            if counts[code] >= minimum:
+                seeds.append(
+                    (int(counts[code]), np.median(frame[flat & (bins == code)], axis=0))
+                )
+        detections: list[JSON] = []
+        detection_support: dict[int, int] = {}
+        for _, colour in sorted(seeds, key=lambda v: -v[0])[:24]:
+            selected = cv2.inRange(
+                frame,
+                np.maximum(0, colour - 16).astype(np.uint8),
+                np.minimum(255, colour + 16).astype(np.uint8),
+            )
+            for (x, y, bw, bh), region in _component_pixels(selected, minimum):
+                if min(bw, bh) < 4 or bw * bh < 64:
+                    continue
+                sides = sum((x <= 3, y <= 3, x + bw >= w - 3, y + bh >= h - 3))
+                if (
+                    sides >= 3
+                    or (
+                        sides >= 1
+                        and np.count_nonzero(
+                            np.max(np.abs(corner_colours - colour), axis=1) <= 16
+                        )
+                        >= 3
+                    )
+                    or (
+                        photographic
+                        and (x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1)
+                    )
+                    or np.mean(background.ravel()[region]) > 0.7
+                ):
+                    continue
+                box = [x, y, bw, bh]
+                if any(
+                    _overlap(box, region) > 0.8 for region in excluded_regions or []
+                ):
+                    continue
+                if any(
+                    _overlap(box, text["value"].get("box", k["box"])) > 0.8
+                    and bw * bh <= 1.5 * k["box"][2] * k["box"][3]
+                    for text in texts
+                    for k in text["value"]["keys"]
+                    if text.get("t0", k["t"] - 0.5) - 0.5
+                    <= t
+                    <= text.get("t1", k["t"] + 0.5) + 0.5
+                ):
+                    continue
+                if any(
+                    _overlap(box, line) > 0.8 and bw * bh < 0.5 * line[2] * line[3]
+                    for line in unread_lines
+                ):
+                    continue
+                # Sparse connected line art is intentionally not a solid fill.
+                pixels = frame.reshape(-1, 3)[region]
+                if (
+                    len(region) / (bw * bh) < 0.25
+                    or np.max(np.std(pixels.astype(float), axis=0)) > 8
+                    or np.mean(flat.ravel()[region]) < 0.55
+                ):
+                    continue
+                # The palette only seeds segmentation; report the measured
+                # component's own median, including nested fills of similar hue.
+                colour = np.median(pixels, axis=0)
+                duplicates = [
+                    d
+                    for d in detections
+                    if _overlap(box, d["box"]) > 0.8
+                    and np.linalg.norm(colour - d["colour"]) < 32
+                ]
+                if duplicates and len(region) <= max(
+                    detection_support[id(d)] for d in duplicates
+                ):
+                    continue
+                value = dict(box=box, colour=colour.tolist())
+                value.update(_flat_geometry(frame, box, colour.tolist()))
+                if value["geometry"]["type"] not in ("rectangle", "rounded_rectangle"):
+                    continue
+                for duplicate in duplicates:
+                    detections.remove(duplicate)
+                detections.append(value)
+                detection_support[id(value)] = len(region)
+        used: set[int] = set()
+        for value in detections:
+            candidates = [
+                (i, tr)
+                for i, tr in enumerate(tracks)
+                if i not in used
+                and t - tr["t1"] <= gap
+                and _overlap(tr["value"]["keys"][-1]["box"], value["box"]) > 0.15
+                and np.linalg.norm(np.array(tr["value"]["colour"]) - value["colour"])
+                < 32
+            ]
+            if candidates:
+                i, tr = max(
+                    candidates,
+                    key=lambda pair: (
+                        _overlap(pair[1]["value"]["keys"][-1]["box"], value["box"]),
+                        _area_ratio(pair[1]["value"]["keys"][-1]["box"], value["box"]),
+                    ),
+                )
+            else:
+                i = len(tracks)
+                tr = _finding(
+                    "shape",
+                    t,
+                    t,
+                    dict(**value, keys=[], appear_time=t),
+                    "still-layout flat-colour external contours",
+                    [],
+                    dict(background_texture_fraction=texture_fraction),
+                    0.8,
+                    [
+                        "Median fill approximates shading up to RGB standard deviation 8; sparse line art, glyphs, texture, stronger gradients and translucent blends are not decomposed.",
+                        "Occlusion holes are not represented; same-colour connected regions can merge or swap at crossings. Changing fills are tracked inside a bounded padded sampling envelope; motion beyond that envelope can be missed. Lifetimes are bounded by 2 fps samples.",
+                    ],
+                )
+                tracks.append(tr)
+            used.add(i)
+            tr["value"]["keys"].append(dict(t=t, box=value["box"]))
+            tr["t1"] = t
+            tr["evidence"]["frames"].append(t)
+    measured: list[JSON] = []
+    for tr in tracks:
+        value = tr["value"]
+        present, observed = _still_observations(frames, times, tr)
+        # The same primitive can disappear and later return; each contiguous
+        # observed lifetime is independent, without bridging an absent sample.
+        start = None
+        for i, visible in enumerate(present + [False]):
+            if visible and start is None:
+                start = i
+            if not visible and start is not None:
+                item = {**tr, "value": dict(value), "evidence": dict(tr["evidence"])}
+                item["t0"] = times[start]
+                item["t1"] = end if i == len(frames) else times[i - 1]
+                item["value"]["appear_time"] = times[start]
+                item["value"]["keys"] = [
+                    dict(t=times[j], box=observed[j].copy()) for j in range(start, i)
+                ]
+                item["evidence"]["frames"] = times[start:i]
+                if not any(
+                    _overlap(item["value"]["box"], v["value"]["box"]) > 0.95
+                    and abs(item["t0"] - v["t0"]) < 0.01
+                    and np.linalg.norm(
+                        np.array(item["value"]["colour"]) - v["value"]["colour"]
+                    )
+                    < 32
+                    for v in measured
+                ):
+                    measured.append(item)
+                start = None
+    tracks = [
+        v
+        for v in measured
+        if not _border_background(v, frames, times)
+        and not _surround_background(v, frames, times)
+        and not _text_shape(v, texts)
+        and v["value"]["geometry"]["type"] in ("rectangle", "rounded_rectangle")
+    ]
+    return tracks, dict(
+        status="ok",
+        limitations=[
+            "Three representative quartile stills per shot; local 3x3 RGB range <=8 seeds the top 24 flat components. Grow within 16/255 of the median colour; require >=32 connected pixels (>=1% image area on textured shots), RGB standard deviation <=8, >=55% locally flat pixels (resampled glyphs/borders can interrupt the fill) and >=25% box occupancy (holes can contain nested elements). Low-amplitude shading is approximated by its median fill colour. Background touching >=3 image sides and measured translucent overlays excluded. Connected colour components are tracked at every 2fps sample inside a bounded padded representative envelope; geometry is fitted only on representative stills and distinct native poses.",
+            "New shapes matching three image corners within 3/255 or the median three-pixel exterior ring within 16/255 at any first, middle or last pose are excluded as surrounding background. Native geometry repeats the background test at every key; a later background change cannot certify an earlier background-coloured fill. Only rectangular cards and rounded pills are added (near-circular rounded boxes with aspect <1.25 and radius >=45% of their shorter side are excluded); existing event shapes retain their measurements.",
+            "Sparse line art (including stick figures), gradients, texture, alpha and occlusion holes cannot be represented as solid-fill primitives; covered OCR glyphs are excluded.",
+            "In photographic context (dense texture >12%), fills touching the image border and polygons with >12 vertices are excluded. Cropped or complex graphics over photographs can be missed.",
+            "Tracking requires a closed component; clipped or edge-connected fills can be missed. Components require >=1% of the minimum sampled box area, aspect in [0.75 * minimum sampled aspect, 1.33 * maximum sampled aspect], and >=60% of the reference fill occupancy (floor 25%). More extreme unobserved scale/aspect changes can be missed.",
+            "Geometry raster mismatch <=4%; otherwise polygon at 0.5% perimeter. Strokes require a dark plateau >=50 display levels below the fill on >=3 edge normals, RGB tolerance 16, width range <=1px and colour range <=20. An enclosing stroke contour defines geometry when its area is >=80% of the fill silhouette and its box is within max(3px, twice stroke width) of the inferred box. Lifetimes have 0.5s sampling uncertainty; fills visible only between the three representative quartile stills can be missed.",
+        ],
+    )
+
+
+def _scale_geometry(value: JSON, scale: float) -> None:
+    """Scale optional still-geometry lengths and polygon points in place."""
+    geometry = value.get("geometry", {})
+    if "radius_px" in geometry:
+        geometry["radius_px"] *= scale
+    if "points" in geometry:
+        geometry["points"] = [[x * scale, y * scale] for x, y in geometry["points"]]
+    if "stroke" in value:
+        value["stroke"]["width_px"] *= scale
+
+
 def events(
     frames: list[np.ndarray],
     times: list[float],
@@ -2449,6 +3154,7 @@ def audio(
 def _rescale(findings: list[JSON], factor: float) -> None:
     for f in findings:
         v = f["value"]
+        _scale_geometry(v, 1 / factor)
         if "box" in v:
             v["box"] = [round(x / factor) for x in v["box"]]
         for key in v.get("keys", []):
@@ -2656,9 +3362,46 @@ def measure(
                 texts,
                 [box["box"] for box in boxes],
             )
+            layout, layout_status = still_layout(
+                sf, st, texts, t1, [box["box"] for box in boxes if box["alpha"] < 0.95]
+            )
+            layout = [
+                item
+                for item in layout
+                if not any(
+                    _overlap(item["value"]["box"], key["box"]) > 0.8
+                    and _area_ratio(item["value"]["box"], key["box"]) > 0.8
+                    and np.linalg.norm(
+                        np.array(item["value"]["colour"]) - old["value"]["colour"]
+                    )
+                    < 25
+                    for old in shapes
+                    for key in old["value"]["keys"]
+                )
+            ]
+            for item in layout:
+                item["limitations"] += layout_status["limitations"]
+            shapes += layout
             source_geometry(
                 Path(path), stream, rows[a:b], factor, boxes, shapes, keys, texts
             )
+            shapes = [
+                shape
+                for shape in shapes
+                if not shape["method"].startswith("still-layout")
+                or (
+                    shape["value"]["geometry"]["type"]
+                    in ("rectangle", "rounded_rectangle")
+                    and (
+                        shape["value"]["geometry"].get("radius_px", 0)
+                        < 0.45 * min(shape["value"]["box"][2:])
+                        or max(shape["value"]["box"][2:])
+                        >= 1.25 * min(shape["value"]["box"][2:])
+                    )
+                    and not _surround_background(shape, sf, st)
+                    and not _text_shape(shape, texts)
+                )
+            ]
             for k in keys:
                 k["tx"] /= factor
                 k["ty"] /= factor
