@@ -634,9 +634,10 @@ def source_geometry(
     boxes: list[JSON],
     shapes: list[JSON],
     keys: list[JSON],
+    texts: list[JSON] | None = None,
 ) -> None:
-    """Stream source-resolution evidence for edges and motion-exposed plate fits."""
-    if not boxes and not shapes:
+    """Stream source-resolution edges, glyph colours and motion-exposed plates."""
+    if not boxes and not shapes and not texts:
         return
     times = np.array([r["t"] for r in rows])
     # Include the exposed reference plus late frames, when zoom reveals most plate.
@@ -651,9 +652,16 @@ def source_geometry(
         for key in shape["value"]["keys"]:
             i = int(np.argmin(np.abs(times - key["t"])))
             shape_keys.setdefault(i, []).append((key, shape))
+    text_keys: dict[int, list[JSON]] = {}
+    for text in texts or []:
+        for key in text["value"]["keys"]:
+            i = int(np.argmin(np.abs(times - key["t"])))
+            text_keys.setdefault(i, []).append(key)
     # Every source frame must support an overlay's fixed box and colour;
     # downscaled integer edges alone cannot certify a two-source-pixel bound.
-    wanted = sorted(set(range(len(rows)) if boxes else []) | set(shape_keys))
+    wanted = sorted(
+        set(range(len(rows)) if boxes else []) | set(shape_keys) | set(text_keys)
+    )
     full_frames: list[np.ndarray] = []
     full_keys: list[JSON] = []
     full_boxes = [dict(b, box=[round(v / factor) for v in b["box"]]) for b in boxes]
@@ -664,6 +672,10 @@ def source_geometry(
         path, stream, [rows[i]["frame"] for i in wanted]
     ):
         i = by_frame[number]
+        for key in text_keys.get(i, []):
+            key["colour"] = _glyph_colour(
+                frame, [round(v / factor) for v in key["box"]]
+            )
         for key, shape in shape_keys.get(i, []):
             coarse = [round(v / factor) for v in key["box"]]
             key["box"] = [
@@ -896,8 +908,118 @@ def camera(
     return keys, metric, limits
 
 
+def _structure(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
+    """Compare edge energy and locations, independent of brightness/polarity.
+
+    Normalised Sobel magnitude handles global gains, tints and contrast
+    reversal. Bidirectional edge support (one analysis pixel tolerance) keeps
+    a single shared outline from hiding a replacement of the rest of the view.
+    Empty/flat maps supply no positive evidence of matching structure.
+    """
+    # A shared letterbox is screen furniture, not structure of the view.
+    flat_rows = (
+        np.maximum(
+            np.ptp(a.astype(float), axis=1).max(axis=1),
+            np.ptp(b.astype(float), axis=1).max(axis=1),
+        )
+        < 2
+    )
+    active = np.flatnonzero(~flat_rows)
+    if len(active):
+        a, b = a[active[0] : active[-1] + 1], b[active[0] : active[-1] + 1]
+    maps = []
+    masks = []
+    for frame in (a, b):
+        gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY).astype(np.float32)
+        magnitude = cv2.magnitude(
+            cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1)
+        )
+        maps.append(magnitude)
+        masks.append(
+            (magnitude > max(5, np.percentile(magnitude, 99.5) * 0.12)).astype(np.uint8)
+        )
+    norm = float(np.linalg.norm(maps[0]) * np.linalg.norm(maps[1]))
+    cosine = float(np.sum(maps[0] * maps[1]) / max(norm, 0.001))
+    support = min(
+        float(np.sum(first * cv2.dilate(last, np.ones((3, 3), np.uint8))))
+        / max(int(first.sum()), 1)
+        for first, last in (masks, masks[::-1])
+    )
+    return cosine, support
+
+
+def _same_structure(a: np.ndarray, b: np.ndarray) -> bool:
+    cosine, support = _structure(a, b)
+    return cosine >= 0.82 and support >= 0.75
+
+
+def lighting_changes(frames: list[np.ndarray], rows: list[JSON]) -> list[JSON]:
+    """Report >=8/255 RGB impulses over >=70% of pixels with unchanged edges."""
+    changes = []
+    for i in range(1, len(frames)):
+        delta = np.abs(frames[i].astype(float) - frames[i - 1])
+        difference = float(np.mean(delta))
+        if (
+            difference >= 8
+            and np.mean(delta.max(axis=2) > 8) >= 0.7
+            and _same_structure(frames[i - 1], frames[i])
+        ):
+            cosine, support = _structure(frames[i - 1], frames[i])
+            changes.append(
+                dict(
+                    t=rows[i]["t"],
+                    type="lighting change",
+                    difference=difference,
+                    structure_cosine=cosine,
+                    edge_support=support,
+                )
+            )
+    return changes
+
+
+def _merge_short_shots(frames: list[np.ndarray], breaks: dict[int, JSON]) -> None:
+    """Shots <3 frames require dense texture and a distinct view on both sides.
+
+    Explicit separate-view evidence is texture support >0.35 and normalised
+    edge cosine <0.5 against both neighbours. Otherwise absorb the short view
+    into one flash transition, keeping the boundary into the following view.
+    At interval edges the available neighbour supplies the comparison.
+    """
+    for a, b in zip([0] + sorted(breaks), sorted(breaks) + [len(frames)]):
+        if b - a >= 3:
+            continue
+        neighbours = ([a - 1] if a else []) + ([b] if b < len(frames) else [])
+        evidence: list[JSON] = [
+            dict(
+                frame=i,
+                texture_support=float(_texture(frames[i]).mean()),
+                neighbour_structure_cosines=[
+                    _structure(frames[i], frames[j])[0] for j in neighbours
+                ],
+            )
+            for i in range(a, b)
+        ]
+        if neighbours and all(
+            item["texture_support"] > 0.35
+            and max(item["neighbour_structure_cosines"]) < 0.5
+            for item in evidence
+        ):
+            # For a leading short view, the outgoing boundary carries its proof.
+            breaks[a if a in breaks else b]["short_view_evidence"] = evidence
+            continue
+        if a in breaks:
+            del breaks[a]
+        if b in breaks:
+            breaks[b].update(
+                transition="flash", transition_start_frame=a, transition_end_frame=b
+            )
+
+
 def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
-    """Require both a frame-difference impulse and a camera-motion discontinuity."""
+    """Veto matching edges; require scene score or an impulse and view break.
+
+    Flash/short-view frame indices in the metrics use interval-relative indices.
+    """
     differences = np.array(
         [0.0]
         + [
@@ -913,6 +1035,9 @@ def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
         typical = float(np.median(neighbours)) if len(neighbours) else 0.0
         jump = differences[i] / max(typical, 0.25)
         if rows[i]["score"] < 0.3 and (jump < 4 or differences[i] < 4):
+            continue
+        cosine, support = _structure(frames[i - 1], frames[i])
+        if cosine >= 0.82 and support >= 0.75:
             continue
         if _shared_background(frames[i - 1], frames[i]):
             continue
@@ -934,7 +1059,11 @@ def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
             pass
         if rows[i]["score"] >= 0.3 or (
             jump >= 4
-            and (distance > 4 or (correlation is not None and correlation < 0.75))
+            and (
+                distance > 4
+                or (correlation is not None and correlation < 0.75)
+                or (cosine < 0.5 and support < 0.5)
+            )
         ):
             result[i] = dict(
                 scene_score=rows[i]["score"],
@@ -942,7 +1071,35 @@ def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
                 difference_jump=jump,
                 transform_jump_px=distance,
                 correlation=correlation,
+                structure_cosine=cosine,
+                edge_support=support,
             )
+    _merge_short_shots(frames, result)
+    # A one/two-frame illumination pulse can cover the outgoing view before
+    # its structure is replaced. The transition starts at that pulse, not one
+    # frame later on the first unobscured incoming view.
+    for i in sorted(result):
+        if result[i].get("transition") == "flash":
+            continue
+        first = i
+        for j in range(i - 1, max(0, i - 3), -1):
+            if (
+                j in result
+                or differences[j] < 8
+                or np.mean(
+                    np.max(np.abs(frames[j].astype(float) - frames[j - 1]), axis=2) > 8
+                )
+                < 0.7
+                or not _same_structure(frames[j - 1], frames[j])
+            ):
+                break
+            first = j
+        if first != i:
+            value = result.pop(i)
+            value.update(
+                transition="flash", transition_start_frame=first, transition_end_frame=i
+            )
+            result[first] = value
     return result
 
 
@@ -989,6 +1146,7 @@ def gradual_spans(
                     )
                     > 0.75
                     and not _shared_background(frames[begin - 1], frames[end])
+                    and not _same_structure(frames[begin - 1], frames[end])
                     and not any(
                         first <= end and begin <= last for first, last in candidates
                     )
@@ -1121,6 +1279,51 @@ def _overlap(a: list[int], b: list[int]) -> float:
     return x * y / max(1, min(a[2] * a[3], b[2] * b[3]))
 
 
+def _glyph_colour(frame: np.ndarray, box: list[int]) -> list[float]:
+    """Two RGB clusters; the cluster matching the padded box border is surround."""
+    x, y, w, h = box
+    tile = frame[max(0, y - 2) : y + h + 2, max(0, x - 2) : x + w + 2]
+    if not tile.size:
+        return [0.0, 0.0, 0.0]
+    pixels: np.ndarray = tile.reshape(-1, 3).astype(float)
+    brightness = pixels.mean(axis=1)
+    centres = pixels[[int(brightness.argmin()), int(brightness.argmax())]].copy()
+    for _ in range(12):
+        labels = np.argmin(np.sum((pixels[:, None] - centres) ** 2, axis=2), axis=1)
+        updated = np.array(
+            [
+                np.median(pixels[labels == i], axis=0)
+                if np.any(labels == i)
+                else centres[i]
+                for i in range(2)
+            ]
+        )
+        if np.allclose(centres, updated):
+            break
+        centres = updated
+    border = np.concatenate((tile[0], tile[-1], tile[:, 0], tile[:, -1])).astype(float)
+    surround = int(
+        np.argmin(np.median(np.sum((border[:, None] - centres) ** 2, axis=2), axis=0))
+    )
+    return centres[1 - surround].tolist()
+
+
+def _ocr_word(text: str, confidence: float) -> bool:
+    """Accept confidence >=75 and >=2 alphanumerics (>=half the token).
+
+    Single-letter words A/I and numeric tokens (including counters and %) are
+    exceptions to the two-character floor. A separate percent token may follow
+    a number. This is a lexical filter, not an English dictionary: confident
+    short words and names remain eligible.
+    """
+    alphanumeric = sum(c.isalnum() for c in text)
+    return confidence >= 75 and (
+        bool(re.fullmatch(r"[-+]?\d+(?:[.,]\d+)?%?", text))
+        or text in ("A", "a", "I", "i", "%")
+        or (alphanumeric >= 2 and alphanumeric / max(len(text), 1) >= 0.5)
+    )
+
+
 def ocr_tracks(
     frames: list[np.ndarray], times: list[float], boxes: list[list[int]], scratch: Path
 ) -> tuple[list[JSON], JSON]:
@@ -1128,6 +1331,7 @@ def ocr_tracks(
     if not shutil.which("tesseract"):
         return [], dict(status="skipped", reason="tesseract system binary is absent")
     tracks: list[JSON] = []
+    dropped = 0
     last = -math.inf
     for frame, t in zip(frames, times):
         if t - last < 0.5 - 1e-6:
@@ -1152,7 +1356,8 @@ def ocr_tracks(
                 if row.get("level") != "5" or not row.get("text", "").strip():
                     continue
                 try:
-                    if float(row["conf"]) < 40:
+                    if not _ocr_word(row["text"].strip(), float(row["conf"])):
+                        dropped += 1
                         continue
                     item = dict(
                         text=row["text"],
@@ -1178,12 +1383,7 @@ def ocr_tracks(
                 box = [bx, by, bw, bh]
                 text = " ".join(v["text"] for v in words)
                 number = re.fullmatch(r"\s*([-+]?\d+(?:[.,]\d+)?)\s*%?\s*", text)
-                region = frame[by : by + bh, bx : bx + bw]
-                colour = (
-                    np.percentile(region.reshape(-1, 3), 90, axis=0).tolist()
-                    if region.size
-                    else [0, 0, 0]
-                )
+                colour = _glyph_colour(frame, box)
                 key = dict(t=t, text=text, box=box, size_px=bh, colour=colour)
                 if number:
                     key["number"] = float(number[1].replace(",", "."))
@@ -1202,18 +1402,25 @@ def ocr_tracks(
                         0.75,
                         [
                             "OCR sampled at 2 fps; font identity and exact glyph size are not recovered.",
-                            "Colour is the upper brightness percentile of the text box; dark text may be inaccurate.",
+                            "Colour uses two RGB clusters and excludes the padded box border's surround cluster; multicolour glyphs or textured surrounds can be ambiguous.",
                         ],
                     )
                     tracks.append(track)
                 track["t1"] = t
                 track["evidence"]["frames"].append(t)
                 track["value"]["keys"].append(key)
+    filter_limit = f"Dropped {dropped} OCR tokens in this shot: confidence <75 or fewer than two alphanumerics / less than half alphanumeric; numeric tokens, A/I and percent signs are retained subject to confidence. Confident nonwords can survive this lexical rule."
     for track in tracks:
+        track["limitations"].append(filter_limit)
         if all("number" in k for k in track["value"]["keys"]):
             track["value"]["type"] = "counter"
         track["evidence"]["metric"]["samples"] = len(track["value"]["keys"])
-    return tracks, dict(status="ok", samples_per_second=2)
+    return tracks, dict(
+        status="ok",
+        samples_per_second=2,
+        dropped_tokens=dropped,
+        limitations=[filter_limit],
+    )
 
 
 def _size_segments(keys: list[JSON]) -> list[JSON]:
@@ -1872,6 +2079,7 @@ def measure(
         )
     ]
     breaks = cut_breaks(frames, rows)
+    lighting = lighting_changes(frames, rows)
     spans = gradual_spans(frames, rows, breaks)
     breaks = {
         i: value
@@ -1912,8 +2120,14 @@ def measure(
                     "shot",
                     t0,
                     t1,
-                    dict(start_frame=rows[a]["frame"], gradual_transitions=gradual),
-                    "ffmpeg scene score >=0.30 or difference impulse with similarity break; sustained luminance ramps",
+                    dict(
+                        start_frame=rows[a]["frame"],
+                        gradual_transitions=gradual,
+                        element_changes=[
+                            change for change in lighting if t0 < change["t"] < t1
+                        ],
+                    ),
+                    "ffmpeg scene score >=0.30 or difference impulse with similarity break; normalised edge veto; <3-frame separate-view test; sustained luminance ramps",
                     shot_times,
                     dict(
                         scores=rows[a:b],
@@ -1922,7 +2136,7 @@ def measure(
                     ),
                     0.95,
                     [
-                        "Scene score can confuse flashes or rapid camera motion with cuts; gradual flags are heuristic.",
+                        "Normalised edge cosine >=0.82 and bidirectional support >=0.75 identify lighting changes; rapid motion and gradual flags remain heuristic.",
                         *(
                             [
                                 f"Boundary at frame {rows[a]['frame']} ({t0:.6f}s) is ambiguous: low-texture graphics can represent an element change or a different view; retained as a cut from the available evidence."
@@ -1979,7 +2193,9 @@ def measure(
                 texts,
                 [box["box"] for box in boxes],
             )
-            source_geometry(Path(path), stream, rows[a:b], factor, boxes, shapes, keys)
+            source_geometry(
+                Path(path), stream, rows[a:b], factor, boxes, shapes, keys, texts
+            )
             for k in keys:
                 k["tx"] /= factor
                 k["ty"] /= factor
