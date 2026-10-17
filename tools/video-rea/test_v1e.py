@@ -161,7 +161,11 @@ class V1eTests(unittest.TestCase):
                     all(k["scale"] == 1 and k["tx"] == 0 and k["ty"] == 0 for k in keys)
                 )
             else:
-                self.assertIn("< 1% required", metric["reason"])
+                self.assertIn("< 1% required.", metric["reason"])
+                self.assertEqual(metric["reason"].count("Textured support"), 1)
+                self.assertEqual(metric["reason"].count("Dense texture"), 1)
+                self.assertNotIn("Camera not identifiable:", metric["reason"])
+                self.assertNotIn("Textured registration support", metric["reason"])
 
     def test_bars_present_at_later_shot_start_keep_shape_tracks(self):
         frames = []

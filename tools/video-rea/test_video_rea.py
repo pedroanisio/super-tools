@@ -456,7 +456,10 @@ class VideoReaTests(unittest.TestCase):
         self.assertEqual(metric["estimated_frames"], 1)
         self.assertTrue(limits)
         self.assertFalse(metric["identifiable"])
-        self.assertIn("registration support", metric["reason"])
+        self.assertEqual(
+            metric["reason"],
+            "Textured support 0.0% < 1% required. Dense texture 0.0% < 12% required.",
+        )
 
     def test_transcript_offline_local_model_and_failure(self):
         path = self.dir / "tone.wav"

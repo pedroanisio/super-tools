@@ -196,6 +196,25 @@ def _components(
     ]
 
 
+def _component_pixels(
+    mask: np.ndarray, minimum: int = 20
+) -> list[tuple[list[int], np.ndarray]]:
+    """Label once and group sorted pixel indices in O(A log A), not O(seeds*A).
+
+    Keep OpenCV's component order and exact membership. Each later seed
+    operation visits its selected pixels instead of constructing/scanning a
+    frame-sized boolean mask, including on highly fragmented residuals.
+    """
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+    order = np.argsort(labels.ravel(), kind="stable")
+    ends = np.r_[0, np.cumsum(stats[:, 4])]
+    return [
+        (list(map(int, stats[i, :4])), order[ends[i] : ends[i + 1]])
+        for i in range(1, n)
+        if stats[i, 4] >= minimum
+    ]
+
+
 def overlays(
     frames: list[np.ndarray], box_tolerance: float = 2.0
 ) -> tuple[np.ndarray, list[JSON]]:
@@ -914,10 +933,10 @@ def camera(
     if dense_support < 0.12 or support < 0.01:
         failures = []
         if support < 0.01:
-            failures.append(f"textured support {support:.1%} < 1% required")
+            failures.append(f"Textured support {support:.1%} < 1% required.")
         if dense_support < 0.12:
-            failures.append(f"dense texture {dense_support:.1%} < 12% required")
-        limits.append("Camera not identifiable: " + "; ".join(failures) + ".")
+            failures.append(f"Dense texture {dense_support:.1%} < 12% required.")
+        limits.append(" ".join(failures))
     if static:
         for frame, t in zip(frames[1:], times[1:]):
             gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
@@ -965,10 +984,7 @@ def camera(
         rotation_dropped=small_rotation,
         rotation_threshold_degrees=0.05,
         identifiable=not limits,
-        reason=(
-            f"Textured registration support {support:.1%} (1% required); "
-            + "; ".join(limits)
-        )
+        reason=" ".join(limits)
         if limits
         else (
             f"Static identity: persistent textured support {static_support:.1%} >= 12% required; "
@@ -1426,8 +1442,18 @@ def ocr_tracks(
             finally:
                 image.unlink(missing_ok=True)
             lines: dict[tuple, list[JSON]] = {}
-            for row in csv.DictReader(io.StringIO(raw), delimiter="\t"):
-                if row.get("level") != "5" or not row.get("text", "").strip():
+            for row in csv.DictReader(
+                io.StringIO(raw), delimiter="\t", quoting=csv.QUOTE_NONE
+            ):
+                if row.get("level") != "5":
+                    continue
+                word = row.get("text") or ""
+                # TSV has no quoting. Extra fields and control bytes are protocol
+                # errors, counted as dropped words before stripping whitespace.
+                if None in row or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in word):
+                    dropped += 1
+                    continue
+                if not word.strip():
                     continue
                 try:
                     if not _ocr_word(row["text"].strip(), float(row["conf"])):
@@ -1483,7 +1509,7 @@ def ocr_tracks(
                 track["t1"] = t
                 track["evidence"]["frames"].append(t)
                 track["value"]["keys"].append(key)
-    filter_limit = f"Dropped {dropped} OCR tokens in this shot: confidence <75 or fewer than two alphanumerics / less than half alphanumeric; numeric tokens, A/I and percent signs are retained subject to confidence. Confident nonwords can survive this lexical rule."
+    filter_limit = f"Dropped {dropped} OCR tokens in this shot: protocol errors (control characters / extra TSV fields), confidence <75 or fewer than two alphanumerics / less than half alphanumeric; numeric tokens, A/I and percent signs are retained subject to confidence. Confident nonwords can survive this lexical rule."
     for track in tracks:
         track["limitations"].append(filter_limit)
         if all("number" in k for k in track["value"]["keys"]):
@@ -1660,6 +1686,289 @@ def _rigid_sprite(track: JSON, frames: list[np.ndarray], times: list[float]) -> 
     return bool(np.median(correlations) >= 0.9)
 
 
+class _ColourIndex:
+    """Index exact RGB values once; bound labelling work by selected pixels.
+
+    For A pixels, construction costs O(A log A). A query examines at most
+    eight RGB buckets (each with at most 4096 distinct integer colours) plus P matching pixels. Labelling costs
+    O(P log P), independent of A.
+    Occupied 16px tiles pack into at most 289P pixels with zero separators.
+    Prefer a direct crop when its area is <= twice that packed buffer (578P
+    maximum); otherwise label the packed buffer and join tile boundaries. Thus seeds never trigger O(seeds * A) colour
+    comparisons or connected-component passes. Exact <8 tolerance is preserved,
+    including half-integer medians and floating background-model colours.
+    """
+
+    def __init__(self, frame: np.ndarray, allowed: np.ndarray):
+        self.h, self.w = frame.shape[:2]
+        self.frame = frame
+        pixels = frame.reshape(-1, 3)
+        if frame.dtype == np.uint8:
+            packed = pixels.astype(np.int32) @ np.array([65536, 256, 1], np.int32)
+            values, inverse, counts = np.unique(
+                packed, return_inverse=True, return_counts=True
+            )
+            colours = np.column_stack(
+                (values // 65536, values // 256 % 256, values % 256)
+            )
+        else:
+            colours, inverse, counts = np.unique(
+                pixels, axis=0, return_inverse=True, return_counts=True
+            )
+        self.colours = colours
+        self.counts = counts
+        bins = (colours // 16).astype(np.int32)
+        bucket = bins @ np.array([256, 16, 1], np.int32)
+        self.bucket_order = np.argsort(bucket, kind="stable")
+        self.bucket_ends = np.r_[0, np.cumsum(np.bincount(bucket, minlength=4096))]
+        self.order = np.argsort(inverse, kind="stable")
+        self.ends = np.r_[0, np.cumsum(counts)]
+        self.allowed = allowed.ravel()
+        self.cache: dict[bytes, np.ndarray] = {}
+        self.cached_pixels = 0
+        self.cached_region_pixels = 0
+        self.region_cache: dict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+    def _matches(self, colour: np.ndarray) -> np.ndarray:
+        """Find matching unique RGB values without scanning frame pixels."""
+        lower = np.maximum(0, np.floor((colour - 8) / 16).astype(int))
+        upper = np.minimum(15, np.floor((colour + 8) / 16).astype(int))
+        candidates = []
+        for r in range(lower[0], upper[0] + 1):
+            for g in range(lower[1], upper[1] + 1):
+                for b in range(lower[2], upper[2] + 1):
+                    bucket = r * 256 + g * 16 + b
+                    candidates.append(
+                        self.bucket_order[
+                            self.bucket_ends[bucket] : self.bucket_ends[bucket + 1]
+                        ]
+                    )
+        near = np.concatenate(candidates) if candidates else np.empty(0, np.int64)
+        return near[np.max(np.abs(self.colours[near] - colour), axis=1) < 8]
+
+    def count(self, colour: np.ndarray) -> int:
+        """Count support from the histogram, without materialising background pixels."""
+        return int(self.counts[self._matches(colour)].sum())
+
+    def pixels(self, colour: np.ndarray) -> np.ndarray:
+        """Return exact full-frame selection as sorted flat pixel indices."""
+        matches = self._matches(colour)
+        return self._pixels_for(matches, matches.tobytes())
+
+    def _pixels_for(self, matches: np.ndarray, key: bytes) -> np.ndarray:
+        """Share identical selections even when their seed medians differ."""
+        if key not in self.cache:
+            pieces = [self.order[self.ends[i] : self.ends[i + 1]] for i in matches]
+            ids = np.sort(np.concatenate(pieces)) if pieces else np.empty(0, np.int64)
+            # Each cache holds <=4 frame-equivalents of selected pixels and
+            # <=256 entries, so storage never grows with the number of seeds.
+            while self.cache and (
+                len(self.cache) >= 256
+                or self.cached_pixels + len(ids) > 4 * self.h * self.w
+            ):
+                self.cached_pixels -= len(self.cache.pop(next(iter(self.cache))))
+            self.cache[key] = ids
+            self.cached_pixels += len(ids)
+        return self.cache[key]
+
+    def regions(self, colour: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return selected ids, their component labels, and OpenCV-shaped stats."""
+        matches = self._matches(colour)
+        key = matches.tobytes()
+        if key in self.region_cache:
+            return self.region_cache[key]
+        ids = self._pixels_for(matches, key)
+        ids = ids[self.allowed[ids]]
+        if not len(ids):
+            return ids, np.empty(0, np.int32), np.zeros((1, 5), np.int32)
+        yy, xx = np.divmod(ids, self.w)
+        x, y = int(xx.min()), int(yy.min())
+        width, height = int(xx.max()) - x + 1, int(yy.max()) - y + 1
+        direct = width * height <= 4 * len(ids)
+        tiles: np.ndarray = np.empty(0, np.int64)
+        slots: np.ndarray = np.empty(0, np.int64)
+        if not direct:
+            tile = (yy // 16) * ((self.w + 15) // 16) + xx // 16
+            tiles, slots = np.unique(tile, return_inverse=True)
+            direct = width * height <= 2 * 289 * len(tiles)
+        if direct:
+            crop: np.ndarray = np.zeros((height, width), np.uint8)
+            crop[yy - y, xx - x] = 1
+            _, dense, stats, _ = cv2.connectedComponentsWithStats(crop)
+            labels = dense[yy - y, xx - x]
+            stats[1:, 0] += x
+            stats[1:, 1] += y
+        else:
+            # Pack occupied tiles, never their intervening empty frame area.
+            packed_y, packed_x = slots * 17 + yy % 16, xx % 16
+            canvas: np.ndarray = np.zeros((len(tiles) * 17, 17), np.uint8)
+            canvas[packed_y, packed_x] = 1
+            n, dense = cv2.connectedComponents(canvas)
+            labels = dense[packed_y, packed_x]
+            parent: np.ndarray = np.arange(n, dtype=np.int32)
+            # Only real tile-boundary neighbours need union operations; all
+            # within-tile connectivity was already labelled in compiled code.
+            for dx, dy in ((1, 0), (-1, 1), (0, 1), (1, 1)):
+                crosses = ((xx + dx) // 16 != xx // 16) | ((yy + dy) // 16 != yy // 16)
+                positions = np.flatnonzero(
+                    crosses & (xx + dx >= 0) & (xx + dx < self.w)
+                )
+                neighbours = ids[positions] + dy * self.w + dx
+                at: np.ndarray = np.asarray(np.searchsorted(ids, neighbours))
+                valid = at < len(ids)
+                positions, at, neighbours = (
+                    positions[valid],
+                    at[valid],
+                    neighbours[valid],
+                )
+                valid = ids[at] == neighbours
+                pairs = np.unique(
+                    np.column_stack((labels[positions[valid]], labels[at[valid]])),
+                    axis=0,
+                )
+                for left, right in pairs:
+                    while parent[left] != left:
+                        parent[left] = parent[parent[left]]
+                        left = parent[left]
+                    while parent[right] != right:
+                        parent[right] = parent[parent[right]]
+                        right = parent[right]
+                    parent[right] = left
+            while np.any(parent != parent[parent]):
+                parent = parent[parent]
+            groups, labels = np.unique(parent[labels], return_inverse=True)
+            labels += 1
+            stats = np.zeros((len(groups) + 1, 5), np.int32)
+            stats[:, :2] = [self.w, self.h]
+            np.minimum.at(stats[:, 0], labels, xx)
+            np.minimum.at(stats[:, 1], labels, yy)
+            np.maximum.at(stats[:, 2], labels, xx)
+            np.maximum.at(stats[:, 3], labels, yy)
+            stats[1:, 2:4] -= stats[1:, :2] - 1
+            stats[:, 4] = np.bincount(labels, minlength=len(stats))
+        result = self._ordered(ids, labels, stats)
+        while self.region_cache and (
+            len(self.region_cache) >= 256
+            or self.cached_region_pixels + len(ids) > 4 * self.h * self.w
+        ):
+            self.cached_region_pixels -= len(
+                self.region_cache.pop(next(iter(self.region_cache)))[0]
+            )
+        self.region_cache[key] = result
+        self.cached_region_pixels += len(ids)
+        return result
+
+    def _ordered(
+        self, ids: np.ndarray, labels: np.ndarray, stats: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Retain global OpenCV tie breaking after local labelling."""
+        yy, xx = np.divmod(ids, self.w)
+        blocks = (yy // 2) * ((self.w + 1) // 2) + xx // 2
+        first_block: np.ndarray = np.full(len(stats), self.h * self.w, np.int64)
+        np.minimum.at(first_block, labels, blocks)
+        order = np.argsort(first_block[1:]) + 1
+        remap: np.ndarray = np.zeros(len(stats), np.int32)
+        remap[order] = np.arange(1, len(stats))
+        return ids, remap[labels], stats[np.r_[0, order]]
+
+    def overlapping(
+        self, colour: np.ndarray, box: list[int]
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Recover every component whose bounding box can overlap a prior box.
+
+        A connected component projects to an unbroken interval on each axis.
+        Therefore any overlapping box has colour pixels in both the vertical
+        and horizontal stripe through the prior box, even for a hollow ring.
+        Query the smaller stripe and complete only its touched components.
+        """
+        bx, by, bw, bh = box
+        # On small palettes, many tracks share exactly the same selection;
+        # one globally cached result is cheaper than repeated local queries.
+        # Rich photographic palettes use the prior-box stripe instead. These
+        # are equivalent component queries, not different detection rules.
+        if len(self.colours) <= 4096 or (
+            bx == by == 0 and bw == self.w and bh == self.h
+        ):
+            return self.regions(colour)
+        matches = self._matches(colour)
+        key = matches.tobytes()
+        if key in self.region_cache:
+            return self.region_cache[key]
+        ids = self._pixels_for(matches, key)
+        ids = ids[self.allowed[ids]]
+        yy, xx = np.divmod(ids, self.w)
+        vertical = ids[(xx >= bx) & (xx < bx + bw)]
+        horizontal = ids[(yy >= by) & (yy < by + bh)]
+        if not len(vertical) or not len(horizontal):
+            return (
+                np.empty(0, np.int64),
+                np.empty(0, np.int32),
+                np.zeros((1, 5), np.int32),
+            )
+
+        def bounds(seed: np.ndarray) -> list[int]:
+            y, x = np.divmod(seed, self.w)
+            return [int(x.min()), int(y.min()), int(np.ptp(x)) + 1, int(np.ptp(y)) + 1]
+
+        vertical_box, horizontal_box = bounds(vertical), bounds(horizontal)
+        if vertical_box[2] * vertical_box[3] <= horizontal_box[2] * horizontal_box[3]:
+            return self.touching(colour, vertical, vertical_box)
+        return self.touching(colour, horizontal, horizontal_box)
+
+    def touching(
+        self, colour: np.ndarray, seed: np.ndarray, box: list[int]
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Label near a seed, expanding only to complete touched components.
+
+        For final crop area R and frame extent D, work is O(R log D),
+        rather than an unconditional frame pass per seed. Distant colour
+        matches cannot win the seed-overlap vote and need not be labelled.
+        """
+        key = self._matches(colour).tobytes()
+        if key in self.region_cache:
+            return self.region_cache[key]
+        bx, by, bw, bh = box
+        sy, sx = np.divmod(seed, self.w)
+        # Pixels are uint8: strict floating limits become inclusive integer
+        # limits exactly, including half-integer medians and RGB endpoints.
+        lower = tuple(int(math.floor(float(v) - 8)) + 1 for v in colour)
+        upper = tuple(int(math.ceil(float(v) + 8)) - 1 for v in colour)
+        margin = 8
+        while True:
+            x, y = max(0, bx - margin), max(0, by - margin)
+            right, bottom = min(self.w, bx + bw + margin), min(self.h, by + bh + margin)
+            selected = (
+                cv2.inRange(self.frame[y:bottom, x:right], lower, upper) > 0
+            ) & self.allowed.reshape(self.h, self.w)[y:bottom, x:right]
+            _, dense, stats, _ = cv2.connectedComponentsWithStats(
+                selected.astype(np.uint8)
+            )
+            touched = np.unique(dense[sy - y, sx - x])
+            touched = touched[touched > 0]
+            borders = []
+            if x:
+                borders.append(dense[:, 0])
+            if y:
+                borders.append(dense[0, :])
+            if right < self.w:
+                borders.append(dense[:, -1])
+            if bottom < self.h:
+                borders.append(dense[-1, :])
+            if borders and np.intersect1d(touched, np.concatenate(borders)).size:
+                margin *= 2
+                continue
+            # Preserve the original global no-eligible-component fallback.
+            if not np.any(stats[touched, 4] >= 4):
+                return self.regions(colour)
+            local = np.flatnonzero(selected)
+            yy, xx = np.divmod(local, right - x)
+            ids = (yy + y) * self.w + xx + x
+            labels = dense.ravel()[local]
+            stats[1:, 0] += x
+            stats[1:, 1] += y
+            return self._ordered(ids, labels, stats)
+
+
 def events(
     frames: list[np.ndarray],
     times: list[float],
@@ -1779,17 +2088,6 @@ def events(
     tracks: list[JSON] = []
     for index, (frame, t) in enumerate(zip(frames, times)):
         f: np.ndarray = frame.astype(np.float32)
-        colour_cache: dict[tuple[float, ...], np.ndarray] = {}
-
-        def colour_pixels(colour: np.ndarray) -> np.ndarray:
-            """Reuse exact per-frame colour selections with bounded storage."""
-            key = tuple(float(v) for v in colour)
-            if key not in colour_cache:
-                if len(colour_cache) >= 32:
-                    colour_cache.pop(next(iter(colour_cache)))
-                colour_cache[key] = np.max(np.abs(f - colour), axis=2) < 8
-            return colour_cache[key]
-
         matrix = transform(t)
         first = cv2.warpAffine(reference, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
         first = np.where(mask[:, :, None] > 0, reference, first)
@@ -1802,19 +2100,7 @@ def events(
         low = cv2.warpAffine(lower, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
         high = cv2.warpAffine(upper, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
         residual = np.maximum(low - f, f - high).max(axis=2)
-        region_cache: dict[tuple[float, ...], tuple[np.ndarray, np.ndarray]] = {}
-
-        def colour_regions(colour: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            """Cache compact labels/stats, not full-frame masks per component."""
-            key = tuple(float(v) for v in colour)
-            if key not in region_cache:
-                if len(region_cache) >= 32:
-                    region_cache.pop(next(iter(region_cache)))
-                _, labels, stats, _ = cv2.connectedComponentsWithStats(
-                    (colour_pixels(colour) & allowed).astype(np.uint8)
-                )
-                region_cache[key] = (labels, stats)
-            return region_cache[key]
+        colour_index = _ColourIndex(frame, allowed)
 
         median_changed = (residual > uncertainty) & (observed > 0)
         first_changed = np.max(np.abs(f - first), axis=2) > 25
@@ -1826,7 +2112,7 @@ def events(
         changed = (
             (median_changed | (first_changed & novel)) & allowed & (valid_warp > 0)
         )
-        seeds = _components(
+        seeds = _component_pixels(
             cv2.morphologyEx(
                 changed.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)
             ),
@@ -1841,20 +2127,22 @@ def events(
         if index == 0:
             mean = cv2.blur(f, (3, 3))
             variance = np.maximum(0, cv2.blur(f * f, (3, 3)) - mean * mean).mean(axis=2)
-            for _, region in _components((variance < 1) & allowed, 64):
-                colour = np.median(f[region], axis=0)
+            baseline_index = _ColourIndex(baseline, allowed)
+            for _, region in _component_pixels((variance < 1) & allowed, 64):
+                region_pixels = f.reshape(-1, 3)[region]
+                colour = np.median(region_pixels, axis=0)
                 # OCR masks can fragment a flat background into rectangles;
                 # the reference field itself is not a foreground shape.
-                support = np.mean(np.max(np.abs(baseline - colour), axis=2) < 8)
-                if float(np.max(np.std(f[region], axis=0))) < 1 and support < 0.2:
+                support = baseline_index.count(colour) / (h * w)
+                if float(np.max(np.std(region_pixels, axis=0))) < 1 and support < 0.2:
                     colours.append((colour, [0, 0, w, h]))
         for colour, prior_box in colours:
-            labels, stats = colour_regions(colour)
+            ids, labels, stats = colour_index.overlapping(colour, prior_box)
             for label_value in np.flatnonzero(stats[1:, 4] >= 4).tolist():
                 label = int(label_value) + 1
                 box = list(map(int, stats[label, :4]))
                 if box[2] * box[3] < h * w * 0.65 and _overlap(prior_box, box) > 0.1:
-                    seeds.append((box, labels == label))
+                    seeds.append((box, ids[labels == label]))
         detections: list[JSON] = []
         seen: dict[tuple[int, ...], list[np.ndarray]] = {}
         for box, component in seeds:
@@ -1867,33 +2155,40 @@ def events(
             x, y, bw, bh = box
             if bw * bh > h * w * 0.65:
                 continue
-            pixels = (
-                f[component & changed] if np.any(component & changed) else f[component]
-            )
+            changed_ids = component[changed.ravel()[component]]
+            pixels = f.reshape(-1, 3)[changed_ids if len(changed_ids) else component]
             colour = np.median(pixels, axis=0)
             uniform = float(np.mean(np.max(np.abs(pixels - colour), axis=1) < 8))
             if uniform > 0.85:
-                if np.mean(colour_pixels(colour)) > 0.2:
+                if colour_index.count(colour) > h * w * 0.2:
                     continue
-                labels, stats = colour_regions(colour)
+                ids, labels, stats = colour_index.touching(colour, component, box)
                 eligible: np.ndarray = np.flatnonzero(stats[1:, 4] >= 4) + 1
                 if len(eligible):
-                    counts = np.bincount(labels[component], minlength=len(stats))
+                    positions = np.asarray(np.searchsorted(ids, component))
+                    valid = positions < len(ids)
+                    positions, selected = positions[valid], component[valid]
+                    positions = positions[ids[positions] == selected]
+                    counts = np.bincount(labels[positions], minlength=len(stats))
                     label = int(eligible[np.argmax(counts[eligible])])
                     if not counts[label]:
                         continue
                     box = list(map(int, stats[label, :4]))
-                    component = labels == label
+                    component = ids[labels == label]
             x, y, bw, bh = box
             if bw * bh > h * w * 0.65:
                 continue
-            fill = float(component.sum() / (bw * bh))
+            fill = float(len(component) / (bw * bh))
             kind = "shape" if uniform > 0.85 and fill > 0.85 else "sprite"
             if kind == "shape" and (
                 min(bw, bh) < 3 or bw * bh < 20 or max(bw, bh) > 30 * min(bw, bh)
             ):
                 continue
-            if index == 0 and kind == "sprite" and np.mean(changed[component]) < 0.5:
+            if (
+                index == 0
+                and kind == "sprite"
+                and np.mean(changed.ravel()[component]) < 0.5
+            ):
                 continue
             if any(
                 _overlap(d["box"], box) > 0.8
