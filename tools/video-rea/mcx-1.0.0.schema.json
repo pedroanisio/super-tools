@@ -1,0 +1,4465 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mcx:schema:1.0.0",
+  "title": "Motion Composition Exchange (MCX) 1.0.0 \u2014 proposed specification",
+  "description": "Structural schema. The companion specification defines semantic validation and execution contracts. This is a proposal, not an existing industry standard.",
+  "type": "object",
+  "properties": {
+    "specVersion": {
+      "const": "1.0.0"
+    },
+    "documentId": {
+      "$ref": "#/$defs/Id"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "title": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "locked"
+      ]
+    },
+    "entryCompositionId": {
+      "$ref": "#/$defs/Id"
+    },
+    "colorManagement": {
+      "$ref": "#/$defs/ColorManagement"
+    },
+    "assets": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Asset"
+      }
+    },
+    "materials": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Material"
+      }
+    },
+    "textStyles": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/FontStyle"
+      }
+    },
+    "components": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Node"
+      }
+    },
+    "operators": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Operator"
+      }
+    },
+    "compositions": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Composition"
+      }
+    },
+    "editorial": {
+      "$ref": "#/$defs/Editorial"
+    },
+    "intent": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Intent"
+      }
+    },
+    "measurementProfiles": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/MeasurementProfile"
+      }
+    },
+    "observations": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Observation"
+      }
+    },
+    "deliveries": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/Id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Delivery"
+      }
+    },
+    "production": {
+      "$ref": "#/$defs/Production"
+    },
+    "extensionRegistry": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*){2,}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ExtensionDeclaration"
+      }
+    },
+    "extensions": {
+      "$ref": "#/$defs/Extensions"
+    },
+    "$schema": {
+      "const": "urn:mcx:schema:1.0.0"
+    }
+  },
+  "required": [
+    "specVersion",
+    "documentId",
+    "revision",
+    "title",
+    "status",
+    "entryCompositionId",
+    "colorManagement",
+    "assets",
+    "compositions",
+    "deliveries",
+    "production"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$"
+    },
+    "Version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "Uri": {
+      "type": "string",
+      "format": "uri-reference",
+      "minLength": 1
+    },
+    "Hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "Time": {
+      "type": "object",
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "d": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "n",
+        "d"
+      ],
+      "additionalProperties": false,
+      "description": "Exact rational seconds n/d; reduce to lowest terms. Negative time supports preroll and shutter offsets."
+    },
+    "Rational": {
+      "type": "object",
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "d": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "n",
+        "d"
+      ],
+      "additionalProperties": false,
+      "description": "Dimensionless rational n/d, reduced to lowest terms."
+    },
+    "PositiveRatio": {
+      "type": "object",
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "d": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "n",
+        "d"
+      ],
+      "additionalProperties": false
+    },
+    "Range": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "$ref": "#/$defs/Time"
+        },
+        "duration": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "properties": {
+                "n": {
+                  "minimum": 0
+                }
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "start",
+        "duration"
+      ],
+      "additionalProperties": false,
+      "description": "Half-open [start,start+duration). Semantic validation requires duration >= 0; ordinarily > 0."
+    },
+    "Vec2": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "Vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "Quat": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 4,
+      "maxItems": 4
+    },
+    "Extensions": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*){2,}$"
+      },
+      "additionalProperties": true
+    },
+    "Color": {
+      "type": "object",
+      "properties": {
+        "space": {
+          "type": "string"
+        },
+        "rgba": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "space",
+        "rgba"
+      ],
+      "additionalProperties": false,
+      "description": "Straight alpha RGBA; alpha in [0,1], RGB may be negative or >1. space must name a declared color space."
+    },
+    "Transform": {
+      "type": "object",
+      "properties": {
+        "position": {
+          "$ref": "#/$defs/Vec3",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        },
+        "rotation": {
+          "$ref": "#/$defs/Quat",
+          "default": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "scale": {
+          "$ref": "#/$defs/Vec3",
+          "default": [
+            1,
+            1,
+            1
+          ]
+        },
+        "pivot": {
+          "$ref": "#/$defs/Vec3",
+          "default": [
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "Column vectors; local matrix T(position) T(pivot) R(quaternion xyzw) S(scale) T(-pivot)."
+    },
+    "Canvas": {
+      "type": "object",
+      "properties": {
+        "widthPx": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "heightPx": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "pixelAspect": {
+          "$ref": "#/$defs/PositiveRatio",
+          "default": {
+            "n": 1,
+            "d": 1
+          }
+        },
+        "background": {
+          "$ref": "#/$defs/Color"
+        }
+      },
+      "required": [
+        "widthPx",
+        "heightPx",
+        "background"
+      ],
+      "additionalProperties": false
+    },
+    "ColorSpace": {
+      "type": "object",
+      "properties": {
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "srgb",
+            "pq",
+            "hlg",
+            "ocio",
+            "data"
+          ]
+        },
+        "primaries": {
+          "type": "string"
+        },
+        "whitePoint": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string",
+          "enum": [
+            "scene",
+            "display",
+            "data"
+          ]
+        },
+        "ocioName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "encoding",
+        "primaries",
+        "whitePoint",
+        "reference"
+      ],
+      "additionalProperties": false
+    },
+    "ColorManagement": {
+      "type": "object",
+      "properties": {
+        "spaces": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ColorSpace"
+          }
+        },
+        "workingSpace": {
+          "$ref": "#/$defs/Id"
+        },
+        "ocioConfigAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "display": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        },
+        "look": {
+          "type": "string"
+        },
+        "referenceWhiteNits": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "peakNits": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "alpha": {
+          "const": "premultiplied-linear"
+        }
+      },
+      "required": [
+        "spaces",
+        "workingSpace",
+        "alpha"
+      ],
+      "additionalProperties": false,
+      "description": "Input decode -> working scene linear -> compositing/grade -> output transform. Data textures bypass color transforms."
+    },
+    "Asset": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "image",
+            "video",
+            "audio",
+            "font",
+            "geometry",
+            "texture",
+            "lut",
+            "color_config",
+            "cache",
+            "schema",
+            "code",
+            "document"
+          ]
+        },
+        "uri": {
+          "$ref": "#/$defs/Uri"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "availability": {
+          "type": "string",
+          "enum": [
+            "available",
+            "unresolved"
+          ]
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        },
+        "license": {
+          "type": "string"
+        },
+        "colorSpace": {
+          "$ref": "#/$defs/Id"
+        },
+        "alpha": {
+          "type": "string",
+          "enum": [
+            "straight",
+            "premultiplied",
+            "opaque"
+          ]
+        },
+        "duration": {
+          "$ref": "#/$defs/Time"
+        },
+        "frameRate": {
+          "$ref": "#/$defs/PositiveRatio"
+        },
+        "sampleRateHz": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "language": {
+          "type": "string"
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "kind",
+        "uri",
+        "availability"
+      ],
+      "additionalProperties": false,
+      "description": "URIs resolve relative to package root. available is a producer declaration, not evidence of local bytes. Locked packages require verified hashes."
+    },
+    "Texture": {
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "colorSpace": {
+          "$ref": "#/$defs/Id"
+        },
+        "uvSet": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "default": 0
+        },
+        "wrap": {
+          "type": "string",
+          "enum": [
+            "repeat",
+            "clamp",
+            "mirror"
+          ],
+          "default": "repeat"
+        },
+        "filter": {
+          "type": "string",
+          "enum": [
+            "nearest",
+            "linear"
+          ],
+          "default": "linear"
+        },
+        "offset": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "scale": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "rotationRad": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "assetId",
+        "colorSpace"
+      ],
+      "additionalProperties": false
+    },
+    "Material": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "enum": [
+            "unlit",
+            "metallic_roughness"
+          ]
+        },
+        "baseColor": {
+          "$ref": "#/$defs/Color"
+        },
+        "baseColorTexture": {
+          "$ref": "#/$defs/Texture"
+        },
+        "metallic": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.5
+        },
+        "normalTexture": {
+          "$ref": "#/$defs/Texture"
+        },
+        "normalStrength": {
+          "type": "number"
+        },
+        "emission": {
+          "$ref": "#/$defs/Color"
+        },
+        "emissionStrength": {
+          "type": "number",
+          "minimum": 0
+        },
+        "alphaMode": {
+          "type": "string",
+          "enum": [
+            "opaque",
+            "mask",
+            "blend"
+          ],
+          "default": "opaque"
+        },
+        "alphaCutoff": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "doubleSided": {
+          "type": "boolean",
+          "default": false
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "model",
+        "baseColor"
+      ],
+      "additionalProperties": false
+    },
+    "PathCommand": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "M",
+            "L",
+            "Q",
+            "C",
+            "Z"
+          ]
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Vec2"
+          }
+        }
+      },
+      "required": [
+        "op",
+        "points"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "M"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "minItems": 1,
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "L"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "minItems": 1,
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "Q"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "minItems": 2,
+                "maxItems": 2
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "C"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "minItems": 3,
+                "maxItems": 3
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "op": {
+                "const": "Z"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "minItems": 0,
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Shape": {
+      "type": "object",
+      "properties": {
+        "primitive": {
+          "type": "string",
+          "enum": [
+            "rectangle",
+            "ellipse",
+            "path",
+            "cube",
+            "sphere",
+            "cylinder",
+            "plane"
+          ]
+        },
+        "size": {
+          "$ref": "#/$defs/Vec3"
+        },
+        "radius": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "cornerRadius": {
+          "type": "number",
+          "minimum": 0
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PathCommand"
+          },
+          "minItems": 1
+        },
+        "fill": {
+          "$ref": "#/$defs/Color"
+        },
+        "stroke": {
+          "$ref": "#/$defs/Color"
+        },
+        "strokeWidth": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fillRule": {
+          "type": "string",
+          "enum": [
+            "nonzero",
+            "evenodd"
+          ],
+          "default": "nonzero"
+        }
+      },
+      "required": [
+        "primitive"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "primitive": {
+                "const": "path"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "commands"
+            ]
+          }
+        }
+      ]
+    },
+    "FontStyle": {
+      "type": "object",
+      "properties": {
+        "fontAssetIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "fontSizePx": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "slant": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "italic",
+            "oblique"
+          ]
+        },
+        "hierarchyRole": {
+          "type": "string"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "trackingEm": {
+          "type": "number",
+          "default": 0
+        },
+        "kerning": {
+          "type": "string",
+          "enum": [
+            "font",
+            "none"
+          ],
+          "default": "font"
+        },
+        "lineHeightEm": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 1.2
+        },
+        "baselineShiftEm": {
+          "type": "number",
+          "default": 0
+        },
+        "axes": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[ -~]{4}$"
+          },
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "features": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[ -~]{4}$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "missingGlyph": {
+          "type": "string",
+          "enum": [
+            "error",
+            "tofu"
+          ],
+          "default": "error"
+        }
+      },
+      "required": [
+        "fontAssetIds",
+        "fontSizePx",
+        "color"
+      ],
+      "additionalProperties": false,
+      "description": "Ordered asset fallback, no implicit system font. Font sizes and text layout always use authored canvas pixels."
+    },
+    "TextRun": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "styleId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "styleId"
+      ],
+      "additionalProperties": false,
+      "description": "Half-open Unicode scalar indices, never UTF-8 bytes or UTF-16 code units."
+    },
+    "TextAnimator": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "offsetPx": {
+          "$ref": "#/$defs/Vec2",
+          "default": [
+            0,
+            0
+          ]
+        },
+        "rotationRad": {
+          "type": "number",
+          "default": 0
+        },
+        "scale": {
+          "$ref": "#/$defs/Vec2",
+          "default": [
+            1,
+            1
+          ]
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "additionalProperties": false
+    },
+    "Text": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "styleId": {
+          "$ref": "#/$defs/Id"
+        },
+        "language": {
+          "type": "string"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "ltr",
+            "rtl",
+            "ttb"
+          ]
+        },
+        "boxPx": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "align": {
+          "type": "string",
+          "enum": [
+            "start",
+            "center",
+            "end",
+            "justify"
+          ],
+          "default": "start"
+        },
+        "verticalAlign": {
+          "type": "string",
+          "enum": [
+            "top",
+            "center",
+            "bottom"
+          ],
+          "default": "top"
+        },
+        "wrap": {
+          "type": "string",
+          "enum": [
+            "word",
+            "grapheme",
+            "none"
+          ],
+          "default": "word"
+        },
+        "overflow": {
+          "type": "string",
+          "enum": [
+            "visible",
+            "clip",
+            "error"
+          ],
+          "default": "error"
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TextRun"
+          }
+        },
+        "animators": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/TextAnimator"
+          }
+        }
+      },
+      "required": [
+        "content",
+        "styleId",
+        "language",
+        "direction",
+        "boxPx"
+      ],
+      "additionalProperties": false,
+      "description": "Shape grapheme clusters with locked engine; animator scalar selections expand to complete clusters."
+    },
+    "TimeMapPoint": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "source": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "at",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "TimeMap": {
+      "type": "object",
+      "properties": {
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TimeMapPoint"
+          },
+          "minItems": 2
+        },
+        "interpolation": {
+          "const": "linear"
+        },
+        "outside": {
+          "type": "string",
+          "enum": [
+            "error",
+            "clamp",
+            "repeat",
+            "pingpong"
+          ]
+        }
+      },
+      "required": [
+        "points",
+        "interpolation",
+        "outside"
+      ],
+      "additionalProperties": false,
+      "description": "Piecewise linear destination-local seconds -> source seconds; repeated source time freezes, descending reverses."
+    },
+    "Override": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "path": {
+          "type": "string",
+          "format": "json-pointer",
+          "pattern": "^/"
+        },
+        "value": true
+      },
+      "required": [
+        "nodeId",
+        "path",
+        "value"
+      ],
+      "additionalProperties": false,
+      "description": "Replacement only, validated against the resolved target property type. No structural topology or identity edits."
+    },
+    "Nested": {
+      "type": "object",
+      "properties": {
+        "compositionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "timeMap": {
+          "$ref": "#/$defs/TimeMap"
+        },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Override"
+          }
+        },
+        "audio": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "mute"
+          ],
+          "default": "inherit"
+        },
+        "rasterization": {
+          "const": "isolated"
+        }
+      },
+      "required": [
+        "compositionId",
+        "timeMap"
+      ],
+      "additionalProperties": false,
+      "description": "Nested composition rendered to its own premultiplied surface; world instances are textured planes with explicit size."
+    },
+    "Media": {
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "timeMap": {
+          "$ref": "#/$defs/TimeMap"
+        },
+        "fit": {
+          "type": "string",
+          "enum": [
+            "contain",
+            "cover",
+            "stretch"
+          ],
+          "default": "contain"
+        },
+        "size": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "sampling": {
+          "type": "string",
+          "enum": [
+            "nearest",
+            "linear"
+          ],
+          "default": "linear"
+        }
+      },
+      "required": [
+        "assetId",
+        "size"
+      ],
+      "additionalProperties": false
+    },
+    "Camera": {
+      "type": "object",
+      "properties": {
+        "projection": {
+          "type": "string",
+          "enum": [
+            "perspective",
+            "orthographic"
+          ]
+        },
+        "nearM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "farM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "focalLengthMm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sensorMm": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "orthoHeightM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "lensShift": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "focusDistanceM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fStop": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "apertureBlades": {
+          "type": "integer",
+          "minimum": 3
+        },
+        "anamorphicRatio": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "dof": {
+          "type": "boolean",
+          "default": false
+        },
+        "lensDistortionOperatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "gateFit": {
+          "type": "string",
+          "enum": [
+            "vertical",
+            "horizontal"
+          ],
+          "default": "vertical"
+        },
+        "cropNormalized": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4,
+          "default": [
+            0,
+            0,
+            1,
+            1
+          ],
+          "description": "[left, top, width, height] in the projected image, normalized; crop before resizing to delivery."
+        }
+      },
+      "required": [
+        "projection",
+        "nearM",
+        "farM"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "projection": {
+                "const": "perspective"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "focalLengthMm",
+              "sensorMm",
+              "focusDistanceM",
+              "fStop"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "projection": {
+                "const": "orthographic"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "orthoHeightM"
+            ]
+          }
+        }
+      ],
+      "description": "Camera looks along local -Z, local +Y up. Vertical/horizontal FOV derived from sensor and focal length; no conflicting independent FOV."
+    },
+    "Light": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "point",
+            "spot",
+            "directional",
+            "area",
+            "environment"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unit": {
+          "type": "string",
+          "enum": [
+            "lm",
+            "lux",
+            "cd_m2",
+            "relative"
+          ]
+        },
+        "sizeM": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "coneAngleRad": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 3.141592653589793
+        },
+        "penumbraRad": {
+          "type": "number",
+          "minimum": 0
+        },
+        "castShadows": {
+          "type": "boolean",
+          "default": true
+        },
+        "environmentAssetId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "type",
+        "color",
+        "intensity",
+        "unit"
+      ],
+      "additionalProperties": false,
+      "description": "Core mapping: point/spot lm; directional lux; area cd_m2; environment relative multiplier on image radiance."
+    },
+    "Mask": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "alpha",
+            "luma",
+            "stencil"
+          ]
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "intersect",
+            "union",
+            "subtract"
+          ],
+          "default": "intersect"
+        },
+        "invert": {
+          "type": "boolean",
+          "default": false
+        },
+        "featherPx": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "local",
+            "composition"
+          ]
+        }
+      },
+      "required": [
+        "nodeId",
+        "mode",
+        "space"
+      ],
+      "additionalProperties": false
+    },
+    "Operator": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "driver",
+            "constraint",
+            "rig",
+            "simulation",
+            "effect",
+            "audio_processor",
+            "spatializer",
+            "geometry"
+          ]
+        },
+        "implementationUri": {
+          "$ref": "#/$defs/Uri"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "codeAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "parameterSchemaAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "contractAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "determinism": {
+          "type": "string",
+          "enum": [
+            "pure",
+            "seeded",
+            "stateful"
+          ]
+        },
+        "temporalAccess": {
+          "type": "string",
+          "enum": [
+            "instant",
+            "finite_history",
+            "unbounded_history"
+          ]
+        },
+        "capability": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "implementationUri",
+        "version",
+        "parameterSchemaAssetId",
+        "contractAssetId",
+        "determinism",
+        "temporalAccess",
+        "capability"
+      ],
+      "additionalProperties": false,
+      "description": "Contract defines ports, units, defaults, interpolation, boundaries, state, execution phase, and failure behavior. External params are never portable without this contract."
+    },
+    "Effect": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "blur",
+            "glow",
+            "grade",
+            "lut",
+            "temporal_echo",
+            "external"
+          ]
+        },
+        "radiusPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0
+        },
+        "exposureEV": {
+          "type": "number"
+        },
+        "contrast": {
+          "type": "number",
+          "minimum": 0
+        },
+        "saturation": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lutAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        },
+        "history": {
+          "$ref": "#/$defs/Time"
+        },
+        "decay": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "taps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "boundary": {
+          "type": "string",
+          "enum": [
+            "transparent",
+            "clamp",
+            "replay"
+          ]
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "blur"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "radiusPx"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "glow"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "radiusPx",
+              "threshold",
+              "intensity"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "grade"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "exposureEV",
+              "contrast",
+              "saturation"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "lut"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "lutAssetId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "temporal_echo"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "history",
+              "decay",
+              "taps",
+              "boundary"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "external"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "operatorId",
+              "params"
+            ]
+          }
+        }
+      ]
+    },
+    "Particles": {
+      "type": "object",
+      "properties": {
+        "simulationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "spriteAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "blend": {
+          "type": "string",
+          "enum": [
+            "over",
+            "add"
+          ],
+          "default": "over"
+        }
+      },
+      "required": [
+        "simulationId",
+        "size",
+        "color"
+      ],
+      "additionalProperties": false
+    },
+    "Node": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "prototypeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "group",
+            "shape",
+            "plane",
+            "mesh",
+            "text",
+            "image",
+            "video",
+            "composition",
+            "camera",
+            "light",
+            "particles",
+            "external"
+          ]
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "canvas",
+            "world"
+          ]
+        },
+        "parentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "transform": {
+          "$ref": "#/$defs/Transform"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "blend": {
+          "type": "string",
+          "enum": [
+            "over",
+            "add",
+            "multiply",
+            "screen"
+          ],
+          "default": "over"
+        },
+        "materialId": {
+          "$ref": "#/$defs/Id"
+        },
+        "shape": {
+          "$ref": "#/$defs/Shape"
+        },
+        "geometryAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        },
+        "pixelsPerMeter": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "media": {
+          "$ref": "#/$defs/Media"
+        },
+        "nested": {
+          "$ref": "#/$defs/Nested"
+        },
+        "camera": {
+          "$ref": "#/$defs/Camera"
+        },
+        "light": {
+          "$ref": "#/$defs/Light"
+        },
+        "particles": {
+          "$ref": "#/$defs/Particles"
+        },
+        "size": {
+          "$ref": "#/$defs/Vec2"
+        },
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        },
+        "masks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Mask"
+          }
+        },
+        "clipNodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "castShadows": {
+          "type": "boolean",
+          "default": true
+        },
+        "receiveShadows": {
+          "type": "boolean",
+          "default": true
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "kind",
+            "space"
+          ]
+        },
+        {
+          "required": [
+            "prototypeId"
+          ]
+        }
+      ],
+      "description": "A composition-local node or a reusable prototype. Required payload for effective kind is checked after inheritance; irrelevant payloads are forbidden semantically."
+    },
+    "Target": {
+      "type": "object",
+      "properties": {
+        "collection": {
+          "type": "string",
+          "enum": [
+            "node",
+            "audio_clip",
+            "audio_bus"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "path": {
+          "type": "string",
+          "format": "json-pointer",
+          "pattern": "^/"
+        }
+      },
+      "required": [
+        "collection",
+        "id",
+        "path"
+      ],
+      "additionalProperties": false,
+      "description": "JSON Pointer to an existing leaf property in the resolved record, relative to the containing composition."
+    },
+    "AnimValue": {
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        {
+          "$ref": "#/$defs/Color"
+        }
+      ]
+    },
+    "Easing": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "linear",
+            "hold",
+            "cubic_bezier"
+          ]
+        },
+        "control": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "cubic_bezier"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "control"
+            ]
+          }
+        }
+      ],
+      "description": "Cubic bezier [x1,y1,x2,y2], x1,x2 in [0,1]. Solve x(u)=segment progress; y(u) gives interpolation progress."
+    },
+    "Keyframe": {
+      "type": "object",
+      "properties": {
+        "time": {
+          "$ref": "#/$defs/Time"
+        },
+        "value": {
+          "$ref": "#/$defs/AnimValue"
+        },
+        "easing": {
+          "$ref": "#/$defs/Easing"
+        }
+      },
+      "required": [
+        "time",
+        "value"
+      ],
+      "additionalProperties": false,
+      "description": "Easing belongs to the outgoing segment. Last key easing is ignored."
+    },
+    "Track": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "valueType": {
+          "type": "string",
+          "enum": [
+            "number",
+            "boolean",
+            "string",
+            "vec2",
+            "vec3",
+            "quaternion",
+            "color"
+          ]
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Keyframe"
+          },
+          "minItems": 1
+        },
+        "outside": {
+          "type": "string",
+          "enum": [
+            "clamp",
+            "repeat",
+            "pingpong"
+          ]
+        },
+        "interpolation": {
+          "type": "string",
+          "enum": [
+            "step",
+            "linear",
+            "slerp"
+          ]
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991,
+          "default": 0
+        }
+      },
+      "required": [
+        "target",
+        "valueType",
+        "keys",
+        "outside",
+        "interpolation"
+      ],
+      "additionalProperties": false,
+      "description": "Keys strictly increase; one writer per target per phase. Quaternion uses shortest-arc slerp; booleans/strings step only.",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "valueType": {
+                "const": "number"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "keys": {
+                "items": {
+                  "properties": {
+                    "value": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "interpolation": {
+                "enum": [
+                  "linear",
+                  "step"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueType": {
+                "const": "boolean"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "keys": {
+                "items": {
+                  "properties": {
+                    "value": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "interpolation": {
+                "const": "step"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueType": {
+                "const": "string"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "keys": {
+                "items": {
+                  "properties": {
+                    "value": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "interpolation": {
+                "const": "step"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueType": {
+                "const": "vec2"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "keys": {
+                "items": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/Vec2"
+                    }
+                  }
+                }
+              },
+              "interpolation": {
+                "enum": [
+                  "linear",
+                  "step"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueType": {
+                "const": "vec3"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "keys": {
+                "items": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/Vec3"
+                    }
+                  }
+                }
+              },
+              "interpolation": {
+                "enum": [
+                  "linear",
+                  "step"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueType": {
+                "const": "quaternion"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "keys": {
+                "items": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/Quat"
+                    }
+                  }
+                }
+              },
+              "interpolation": {
+                "const": "slerp"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "valueType": {
+                "const": "color"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "keys": {
+                "items": {
+                  "properties": {
+                    "value": {
+                      "$ref": "#/$defs/Color"
+                    }
+                  }
+                }
+              },
+              "interpolation": {
+                "enum": [
+                  "linear",
+                  "step"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Binding": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "inputName": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "target",
+        "inputName"
+      ],
+      "additionalProperties": false
+    },
+    "Driver": {
+      "type": "object",
+      "properties": {
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Binding"
+          }
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Target"
+          },
+          "minItems": 1
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "operatorId",
+        "params",
+        "writes"
+      ],
+      "additionalProperties": false
+    },
+    "Constraint": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "look_at",
+            "copy_transform",
+            "follow_path",
+            "external"
+          ]
+        },
+        "nodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sourceNodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "pathNodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "up": {
+          "$ref": "#/$defs/Vec3"
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        },
+        "order": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "kind",
+        "nodeId",
+        "order"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "look_at"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sourceNodeId",
+              "up"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "copy_transform"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sourceNodeId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "follow_path"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "pathNodeId",
+              "progress"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "external"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "operatorId",
+              "params"
+            ]
+          }
+        }
+      ]
+    },
+    "Bone": {
+      "type": "object",
+      "properties": {
+        "nodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "parentBoneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "inverseBindMatrix": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 16,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "nodeId",
+        "inverseBindMatrix"
+      ],
+      "additionalProperties": false
+    },
+    "Rig": {
+      "type": "object",
+      "properties": {
+        "bones": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Bone"
+          }
+        },
+        "skinnedNodeIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        },
+        "weightsAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "bones",
+        "skinnedNodeIds",
+        "weightsAssetId",
+        "operatorId",
+        "params"
+      ],
+      "additionalProperties": false,
+      "description": "Solver/deformer operator contract supplies exact skinning, morph, IK, and weight layout semantics; no implicit universal rig solver."
+    },
+    "Simulation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ballistic_particles",
+            "external"
+          ]
+        },
+        "start": {
+          "$ref": "#/$defs/Time"
+        },
+        "fixedStep": {
+          "$ref": "#/$defs/Time"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "initialStateAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "cacheAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "checkpointTime": {
+          "$ref": "#/$defs/Time"
+        },
+        "historyPolicy": {
+          "type": "string",
+          "enum": [
+            "replay",
+            "checkpoint",
+            "baked"
+          ]
+        },
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        },
+        "emitterNodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ratePerSecond": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lifetimeSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "velocity": {
+          "$ref": "#/$defs/Vec3"
+        },
+        "acceleration": {
+          "$ref": "#/$defs/Vec3"
+        },
+        "maxParticles": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Binding"
+          }
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Target"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "start",
+        "fixedStep",
+        "seed",
+        "historyPolicy"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "external"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "operatorId",
+              "params",
+              "writes"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "ballistic_particles"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "emitterNodeId",
+              "ratePerSecond",
+              "lifetimeSeconds",
+              "velocity",
+              "acceleration",
+              "maxParticles"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "historyPolicy": {
+                "const": "checkpoint"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "initialStateAssetId",
+              "checkpointTime"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "historyPolicy": {
+                "const": "baked"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "cacheAssetId"
+            ]
+          }
+        }
+      ]
+    },
+    "Pass": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "canvas",
+            "world"
+          ]
+        },
+        "nodeIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true
+        },
+        "cameraId": {
+          "$ref": "#/$defs/Id"
+        },
+        "depthTest": {
+          "type": "boolean",
+          "default": true
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "blend": {
+          "type": "string",
+          "enum": [
+            "over",
+            "add",
+            "multiply",
+            "screen"
+          ],
+          "default": "over"
+        }
+      },
+      "required": [
+        "kind",
+        "nodeIds"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "world"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "cameraId"
+            ]
+          }
+        }
+      ],
+      "description": "Pass array is back-to-front. Canvas nodeIds back-to-front; world nodeIds are stable tie-break order, depth controls opaque occlusion."
+    },
+    "Transition": {
+      "type": "object",
+      "properties": {
+        "fromNodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "toNodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "cut",
+            "crossfade",
+            "wipe",
+            "external"
+          ]
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "up",
+            "down"
+          ]
+        },
+        "softnessPx": {
+          "type": "number",
+          "minimum": 0
+        },
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "fromNodeId",
+        "toNodeId",
+        "range",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "wipe"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "direction",
+              "softnessPx"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "external"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "operatorId",
+              "params"
+            ]
+          }
+        }
+      ]
+    },
+    "AudioProcessor": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "gain",
+            "limiter",
+            "external"
+          ]
+        },
+        "gainDb": {
+          "type": "number"
+        },
+        "ceilingDbTP": {
+          "type": "number"
+        },
+        "operatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "gain"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "gainDb"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "limiter"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ceilingDbTP",
+              "operatorId",
+              "params"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "external"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "operatorId",
+              "params"
+            ]
+          }
+        }
+      ]
+    },
+    "Send": {
+      "type": "object",
+      "properties": {
+        "busId": {
+          "$ref": "#/$defs/Id"
+        },
+        "gainDb": {
+          "type": "number"
+        },
+        "tap": {
+          "type": "string",
+          "enum": [
+            "pre_fader",
+            "post_fader"
+          ]
+        }
+      },
+      "required": [
+        "busId",
+        "gainDb",
+        "tap"
+      ],
+      "additionalProperties": false
+    },
+    "AudioBus": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "gainDb": {
+          "type": "number",
+          "default": 0
+        },
+        "mute": {
+          "type": "boolean",
+          "default": false
+        },
+        "processors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AudioProcessor"
+          }
+        },
+        "sends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Send"
+          }
+        }
+      },
+      "required": [
+        "channels"
+      ],
+      "additionalProperties": false
+    },
+    "Fade": {
+      "type": "object",
+      "properties": {
+        "duration": {
+          "$ref": "#/$defs/Time"
+        },
+        "curve": {
+          "type": "string",
+          "enum": [
+            "linear_amplitude",
+            "equal_power"
+          ]
+        }
+      },
+      "required": [
+        "duration",
+        "curve"
+      ],
+      "additionalProperties": false
+    },
+    "AudioClip": {
+      "type": "object",
+      "properties": {
+        "assetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "voice_over",
+            "dialogue",
+            "music",
+            "sfx",
+            "ambience"
+          ]
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "timeMap": {
+          "$ref": "#/$defs/TimeMap"
+        },
+        "busId": {
+          "$ref": "#/$defs/Id"
+        },
+        "gainDb": {
+          "type": "number",
+          "default": 0
+        },
+        "mute": {
+          "type": "boolean",
+          "default": false
+        },
+        "fadeIn": {
+          "$ref": "#/$defs/Fade"
+        },
+        "fadeOut": {
+          "$ref": "#/$defs/Fade"
+        },
+        "pan": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1,
+          "default": 0
+        },
+        "channelMatrix": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 1
+          },
+          "minItems": 1
+        },
+        "speaker": {
+          "type": "string"
+        },
+        "transcript": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "spatial": {
+          "type": "object",
+          "properties": {
+            "nodeId": {
+              "$ref": "#/$defs/Id"
+            },
+            "spatializerOperatorId": {
+              "$ref": "#/$defs/Id"
+            },
+            "params": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "nodeId",
+            "spatializerOperatorId",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        "retimeMode": {
+          "type": "string",
+          "enum": [
+            "resample",
+            "preserve_pitch"
+          ],
+          "default": "resample"
+        },
+        "retimeOperatorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "assetId",
+        "role",
+        "range",
+        "timeMap",
+        "busId"
+      ],
+      "additionalProperties": false
+    },
+    "TempoSegment": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "quarterBpm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "meterNumerator": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "meterDenominator": {
+          "type": "string",
+          "enum": [
+            "1",
+            "2",
+            "4",
+            "8",
+            "16",
+            "32"
+          ]
+        },
+        "quarterBeatAt": {
+          "$ref": "#/$defs/Rational"
+        }
+      },
+      "required": [
+        "at",
+        "quarterBpm",
+        "meterNumerator",
+        "meterDenominator",
+        "quarterBeatAt"
+      ],
+      "additionalProperties": false,
+      "description": "quarterBeatAt is a dimensionless quarter-note beat count; tempo changes are piecewise constant."
+    },
+    "Sync": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "tolerance": {
+          "$ref": "#/$defs/Time"
+        },
+        "policy": {
+          "type": "string",
+          "enum": [
+            "assert",
+            "snap"
+          ]
+        }
+      },
+      "required": [
+        "event",
+        "at",
+        "target",
+        "tolerance",
+        "policy"
+      ],
+      "additionalProperties": false,
+      "description": "Event must be defined by the referenced operator/media contract; snap is an explicit authoring edit compiled before render, never runtime drift correction."
+    },
+    "Audio": {
+      "type": "object",
+      "properties": {
+        "sampleRateHz": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "masterBusId": {
+          "$ref": "#/$defs/Id"
+        },
+        "buses": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/AudioBus"
+          }
+        },
+        "clips": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/AudioClip"
+          }
+        },
+        "tempo": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TempoSegment"
+          }
+        },
+        "sync": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Sync"
+          }
+        }
+      },
+      "required": [
+        "sampleRateHz",
+        "masterBusId",
+        "buses",
+        "clips"
+      ],
+      "additionalProperties": false
+    },
+    "Composition": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "2d",
+            "2.5d",
+            "3d",
+            "mixed"
+          ]
+        },
+        "canvas": {
+          "$ref": "#/$defs/Canvas"
+        },
+        "duration": {
+          "$ref": "#/$defs/Time"
+        },
+        "nodes": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Node"
+          }
+        },
+        "passes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Pass"
+          },
+          "minItems": 1
+        },
+        "tracks": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Track"
+          }
+        },
+        "drivers": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Driver"
+          }
+        },
+        "simulations": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Simulation"
+          }
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Constraint"
+          }
+        },
+        "rigs": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/Rig"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Transition"
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Effect"
+          }
+        },
+        "audio": {
+          "$ref": "#/$defs/Audio"
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "mode",
+        "canvas",
+        "duration",
+        "nodes",
+        "passes"
+      ],
+      "additionalProperties": false
+    },
+    "EditorialBinding": {
+      "type": "object",
+      "properties": {
+        "compositionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "nodeId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "compositionId",
+        "nodeId"
+      ],
+      "additionalProperties": false
+    },
+    "EditorialItem": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "chapter",
+            "sequence",
+            "scene",
+            "shot",
+            "take",
+            "beat"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "parentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "selectedTakeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "takeCompositionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sourceRange": {
+          "$ref": "#/$defs/Range"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EditorialBinding"
+          }
+        },
+        "continuityTags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "range"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "take"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "parentId",
+              "takeCompositionId",
+              "sourceRange"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "shot"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "selectedTakeId"
+            ]
+          }
+        }
+      ],
+      "description": "Ranges are entry/program time; alternative take sourceRange is in take composition time. Editorial does not automatically assemble the executable timeline."
+    },
+    "ContinuityRule": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "match_property",
+            "match_audio_phase",
+            "review"
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/EditorialBinding"
+        },
+        "to": {
+          "$ref": "#/$defs/EditorialBinding"
+        },
+        "path": {
+          "type": "string",
+          "format": "json-pointer"
+        },
+        "atFrom": {
+          "$ref": "#/$defs/Time"
+        },
+        "atTo": {
+          "$ref": "#/$defs/Time"
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "from",
+        "to",
+        "atFrom",
+        "atTo"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "match_property"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "path",
+              "tolerance"
+            ]
+          }
+        }
+      ],
+      "description": "Review rules are human checklists; match_property compares numeric/vector values in a common declared space at local sample times."
+    },
+    "Editorial": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/Id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/EditorialItem"
+          }
+        },
+        "continuity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContinuityRule"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "IntentScope": {
+      "type": "object",
+      "properties": {
+        "compositionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "nodeId": {
+          "$ref": "#/$defs/Id"
+        },
+        "editorialItemId": {
+          "$ref": "#/$defs/Id"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "Intent": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/IntentScope"
+        },
+        "attentionOrder": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "clarityGoal": {
+          "type": "string"
+        },
+        "emotionalTone": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "tension": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "anticipation": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "surprise": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rhythm": {
+          "type": "string"
+        },
+        "pacing": {
+          "type": "string"
+        },
+        "audienceResponse": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "string"
+        },
+        "rationale": {
+          "type": "string"
+        },
+        "visualStyle": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "artDirection": {
+          "type": "string"
+        },
+        "palette": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Color"
+          }
+        },
+        "typographyHierarchy": {
+          "type": "string"
+        },
+        "voiceDirection": {
+          "type": "string"
+        },
+        "hypothesis": {
+          "type": "string"
+        },
+        "reviewMethod": {
+          "type": "string"
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        },
+        "shotSize": {
+          "type": "string",
+          "enum": [
+            "extreme_wide",
+            "wide",
+            "full",
+            "medium",
+            "close_up",
+            "extreme_close_up",
+            "abstract"
+          ]
+        },
+        "framingIntent": {
+          "type": "string"
+        },
+        "focusIntent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "additionalProperties": false,
+      "description": "Non-executable creative intentions. Scores are author-authored relative intent, never predicted/verified audience psychology."
+    },
+    "LoudnessTarget": {
+      "type": "object",
+      "properties": {
+        "integratedLufs": {
+          "type": "number"
+        },
+        "integratedToleranceLu": {
+          "type": "number",
+          "minimum": 0
+        },
+        "maxShortTermLufs": {
+          "type": "number"
+        },
+        "maxMomentaryLufs": {
+          "type": "number"
+        },
+        "maxLraLu": {
+          "type": "number",
+          "minimum": 0
+        },
+        "maxTruePeakDbTP": {
+          "type": "number"
+        },
+        "policy": {
+          "type": "string",
+          "enum": [
+            "required",
+            "advisory"
+          ]
+        },
+        "measurementProfileId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "integratedLufs",
+        "integratedToleranceLu",
+        "maxTruePeakDbTP",
+        "policy",
+        "measurementProfileId"
+      ],
+      "additionalProperties": false
+    },
+    "MeasurementProfile": {
+      "type": "object",
+      "properties": {
+        "loudnessAlgorithm": {
+          "type": "string"
+        },
+        "meteringStandard": {
+          "type": "string"
+        },
+        "lraStandard": {
+          "type": "string"
+        },
+        "momentaryWindowSeconds": {
+          "const": 0.4
+        },
+        "shortTermWindowSeconds": {
+          "const": 3
+        },
+        "integratedGating": {
+          "const": "standard-defined"
+        },
+        "lraGating": {
+          "const": "standard-defined"
+        },
+        "truePeakAlgorithm": {
+          "type": "string"
+        },
+        "windowBoundary": {
+          "type": "string",
+          "enum": [
+            "full_windows_only",
+            "standard_defined"
+          ]
+        },
+        "seriesHop": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "loudnessAlgorithm",
+        "meteringStandard",
+        "lraStandard",
+        "momentaryWindowSeconds",
+        "shortTermWindowSeconds",
+        "integratedGating",
+        "lraGating",
+        "truePeakAlgorithm",
+        "windowBoundary",
+        "seriesHop"
+      ],
+      "additionalProperties": false
+    },
+    "MetricValue": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "unavailable"
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "measured"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "value"
+            ],
+            "not": {
+              "required": [
+                "reason"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "reason"
+            ],
+            "not": {
+              "required": [
+                "value"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "LoudnessPoint": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Time"
+        },
+        "momentaryLufs": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "shortTermLufs": {
+          "$ref": "#/$defs/MetricValue"
+        }
+      },
+      "required": [
+        "at",
+        "momentaryLufs",
+        "shortTermLufs"
+      ],
+      "additionalProperties": false
+    },
+    "LoudnessMeasurement": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "loudness"
+        },
+        "profileId": {
+          "$ref": "#/$defs/Id"
+        },
+        "deliveryId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifactAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "tool": {
+          "type": "string"
+        },
+        "toolVersion": {
+          "type": "string"
+        },
+        "measuredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "integratedLufs": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "maxShortTermLufs": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "maxMomentaryLufs": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "lraLu": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "maxTruePeakDbTP": {
+          "$ref": "#/$defs/MetricValue"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LoudnessPoint"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "profileId",
+        "deliveryId",
+        "artifactAssetId",
+        "range",
+        "channels",
+        "tool",
+        "toolVersion",
+        "measuredAt",
+        "integratedLufs",
+        "maxShortTermLufs",
+        "maxMomentaryLufs",
+        "lraLu",
+        "maxTruePeakDbTP"
+      ],
+      "additionalProperties": false,
+      "description": "Observed decoded output, tied to a hashed artifact asset. Omission means not measured; silence/insufficient duration use unavailable, never fabricated finite values or JSON Infinity."
+    },
+    "PropertyMeasurement": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "property"
+        },
+        "scope": {
+          "$ref": "#/$defs/IntentScope"
+        },
+        "metricUri": {
+          "$ref": "#/$defs/Uri"
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "toolVersion": {
+          "type": "string"
+        },
+        "artifactAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "measuredAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "kind",
+        "scope",
+        "metricUri",
+        "value",
+        "unit",
+        "method",
+        "toolVersion",
+        "artifactAssetId",
+        "measuredAt"
+      ],
+      "additionalProperties": false,
+      "description": "Objective measurement only if metric and method are operationally defined; audience testing additionally needs a study extension."
+    },
+    "Observation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LoudnessMeasurement"
+        },
+        {
+          "$ref": "#/$defs/PropertyMeasurement"
+        }
+      ]
+    },
+    "Shutter": {
+      "type": "object",
+      "properties": {
+        "openOffset": {
+          "$ref": "#/$defs/Time"
+        },
+        "closeOffset": {
+          "$ref": "#/$defs/Time"
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "weighting": {
+          "const": "box"
+        },
+        "boundary": {
+          "type": "string",
+          "enum": [
+            "error",
+            "clamp",
+            "transparent"
+          ]
+        }
+      },
+      "required": [
+        "openOffset",
+        "closeOffset",
+        "samples",
+        "weighting",
+        "boundary"
+      ],
+      "additionalProperties": false
+    },
+    "Render": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": "string"
+        },
+        "engineVersion": {
+          "type": "string"
+        },
+        "capabilityProfile": {
+          "type": "string"
+        },
+        "samplesPerPixel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "precision": {
+          "type": "string",
+          "enum": [
+            "float32",
+            "float64"
+          ]
+        },
+        "device": {
+          "type": "string",
+          "enum": [
+            "cpu",
+            "gpu"
+          ]
+        },
+        "shutter": {
+          "$ref": "#/$defs/Shutter"
+        },
+        "historyPolicy": {
+          "type": "string",
+          "enum": [
+            "replay",
+            "checkpoint",
+            "baked"
+          ]
+        },
+        "effectBoundary": {
+          "type": "string",
+          "enum": [
+            "error",
+            "transparent",
+            "clamp"
+          ]
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "engine",
+        "engineVersion",
+        "capabilityProfile",
+        "samplesPerPixel",
+        "seed",
+        "precision",
+        "device",
+        "shutter",
+        "historyPolicy",
+        "effectBoundary"
+      ],
+      "additionalProperties": false
+    },
+    "VideoCodec": {
+      "type": "object",
+      "properties": {
+        "codec": {
+          "type": "string"
+        },
+        "pixelFormat": {
+          "type": "string"
+        },
+        "bitDepth": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 32
+        },
+        "bitRateBps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "crf": {
+          "type": "number",
+          "minimum": 0
+        },
+        "gopFrames": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "profile": {
+          "type": "string"
+        },
+        "encoderVersion": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "codec",
+        "pixelFormat",
+        "bitDepth",
+        "encoderVersion"
+      ],
+      "additionalProperties": false,
+      "description": "Codec-specific params require a capability profile; no portable interpretation assumed."
+    },
+    "AudioCodec": {
+      "type": "object",
+      "properties": {
+        "codec": {
+          "type": "string"
+        },
+        "sampleRateHz": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "bitRateBps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "bitDepth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "encoderVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "codec",
+        "sampleRateHz",
+        "channels",
+        "encoderVersion"
+      ],
+      "additionalProperties": false
+    },
+    "OutputColor": {
+      "type": "object",
+      "properties": {
+        "space": {
+          "$ref": "#/$defs/Id"
+        },
+        "primariesTag": {
+          "type": "string"
+        },
+        "transferTag": {
+          "type": "string"
+        },
+        "matrixTag": {
+          "type": "string"
+        },
+        "range": {
+          "type": "string",
+          "enum": [
+            "full",
+            "limited"
+          ]
+        },
+        "iccAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "hdrMetadata": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "space",
+        "primariesTag",
+        "transferTag",
+        "matrixTag",
+        "range"
+      ],
+      "additionalProperties": false,
+      "description": "HDR metadata requires a registered delivery extension; tags and actual transform must agree."
+    },
+    "Delivery": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "still",
+            "video"
+          ]
+        },
+        "uri": {
+          "$ref": "#/$defs/Uri"
+        },
+        "widthPx": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "heightPx": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "pixelAspect": {
+          "$ref": "#/$defs/PositiveRatio"
+        },
+        "frameRate": {
+          "$ref": "#/$defs/PositiveRatio"
+        },
+        "range": {
+          "$ref": "#/$defs/Range"
+        },
+        "sampleTime": {
+          "$ref": "#/$defs/Time"
+        },
+        "container": {
+          "type": "string"
+        },
+        "video": {
+          "$ref": "#/$defs/VideoCodec"
+        },
+        "audio": {
+          "$ref": "#/$defs/AudioCodec"
+        },
+        "imageBitDepth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "alpha": {
+          "type": "string",
+          "enum": [
+            "none",
+            "straight",
+            "premultiplied"
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/OutputColor"
+        },
+        "render": {
+          "$ref": "#/$defs/Render"
+        },
+        "loudnessTarget": {
+          "$ref": "#/$defs/LoudnessTarget"
+        },
+        "extensions": {
+          "$ref": "#/$defs/Extensions"
+        }
+      },
+      "required": [
+        "kind",
+        "uri",
+        "widthPx",
+        "heightPx",
+        "pixelAspect",
+        "container",
+        "alpha",
+        "color",
+        "render"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "still"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sampleTime",
+              "imageBitDepth"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "frameRate"
+                  ]
+                },
+                {
+                  "required": [
+                    "range"
+                  ]
+                },
+                {
+                  "required": [
+                    "video"
+                  ]
+                },
+                {
+                  "required": [
+                    "audio"
+                  ]
+                },
+                {
+                  "required": [
+                    "loudnessTarget"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "video"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "frameRate",
+              "range",
+              "video"
+            ],
+            "not": {
+              "required": [
+                "sampleTime"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ToolLock": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "buildSha256": {
+          "$ref": "#/$defs/Hash"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "Production": {
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolLock"
+          }
+        },
+        "environment": {
+          "type": "object",
+          "properties": {
+            "os": {
+              "type": "string"
+            },
+            "architecture": {
+              "type": "string"
+            },
+            "gpu": {
+              "type": "string"
+            },
+            "driver": {
+              "type": "string"
+            },
+            "containerDigest": {
+              "type": "string"
+            },
+            "locale": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "os",
+            "architecture",
+            "locale"
+          ],
+          "additionalProperties": false
+        },
+        "reproducibility": {
+          "type": "string",
+          "enum": [
+            "best_effort",
+            "numeric_tolerance",
+            "bitwise"
+          ]
+        },
+        "numericTolerance": {
+          "type": "number",
+          "minimum": 0
+        },
+        "dependencyLockAssetId": {
+          "$ref": "#/$defs/Id"
+        },
+        "notes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tools",
+        "environment",
+        "reproducibility"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "reproducibility": {
+                "const": "numeric_tolerance"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "numericTolerance"
+            ]
+          }
+        }
+      ]
+    },
+    "ExtensionDeclaration": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "schemaUri": {
+          "$ref": "#/$defs/Uri"
+        },
+        "schemaSha256": {
+          "$ref": "#/$defs/Hash"
+        },
+        "requiredFor": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "render",
+              "edit",
+              "validate"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "fallback": {
+          "type": "string",
+          "enum": [
+            "error",
+            "ignore_annotation"
+          ]
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "schemaUri",
+        "schemaSha256",
+        "requiredFor",
+        "fallback"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "fallback": {
+                "const": "ignore_annotation"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "requiredFor": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

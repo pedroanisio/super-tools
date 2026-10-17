@@ -1,5 +1,8 @@
 numpy>=1.26,<3                 # frame arrays, regression, PCM statistics
-opencv-python-headless>=4.9,<6 # ECC registration, components and image morphology
-pillow>=10,<13                 # contact-sheet composition and OCR crop encoding
+opencv-python-headless>=4.9,<6 # ECC registration, grabCut sprite cut-outs, image morphology
+pillow>=10,<13                 # contact sheets, OCR crops and font matching (glyph masks)
+sr-core[validate] @ git+https://github.com/pedroanisio/sr-core  # scene-render scene authoring SDK
+mcp>=2,<3                      # Model Context Protocol server (video-rea mcp)
+jsonschema>=4.18,<5            # MCX document validation against the bundled schema
 # Optional, install only for offline transcription with --asr-model DIR:
 # faster-whisper>=1.1,<2       # CPU transcription; requires an already local model

@@ -14,7 +14,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg tesseract-ocr fontconfig fonts-dejavu-core
       - run: python -m venv tools/video-rea/.venv
       - run: tools/video-rea/.venv/bin/python -m pip install -r tools/video-rea/requirements.txt ruff mypy coverage
       - run: make -C tools/video-rea check
+        env:
+          SCENE_RENDER: ''  # engine-dependent tests skip; the stub engine covers the pass logic

@@ -1,0 +1,1460 @@
+"""Author a procedural scene-render document from video-rea evidence.
+
+Every measured element becomes a native construct: solid backgrounds and
+measured panels become <shape> rectangles, OCR tracks become <text> assets set
+in the best-matching installed open font, moving regions become cut-out image
+sprites animated along their measured boxes, and camera motion becomes group
+keyframes. The render is then compared shot by shot against the source; a shot
+that misses the fidelity target falls back to a still plate with the measured
+camera, or to a clipped footage layer, and the decision is recorded. Rights
+"third-party" (study mode) never exports source pixels, audio or text: such shots
+stay native with text and sprite envelopes in place of the words and cut-outs,
+no transcript cues, and their
+measured fidelity is reported instead.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+JSON = dict[str, Any]
+
+SCHEMA = "video-rea-evidence/1"
+MAX_KEYS = 48
+MAX_PASSES = 2
+FLAT_FRACTION = 0.5
+FLAT_DISTANCE = 12.0
+SNAP_SECONDS = 0.55
+MIN_TEXT_HEIGHT = 8
+FONT_FAMILIES = (
+    "Inter",
+    "Roboto",
+    "Roboto Condensed",
+    "Open Sans",
+    "Lato",
+    "Montserrat",
+    "Liberation Sans",
+    "Liberation Serif",
+    "Liberation Mono",
+    "DejaVu Sans",
+    "DejaVu Serif",
+    "DejaVu Sans Mono",
+    "Noto Sans",
+    "Noto Serif",
+    "Cantarell",
+)
+FONT_WEIGHTS = {
+    "thin": 100,
+    "extralight": 200,
+    "ultralight": 200,
+    "light": 300,
+    "regular": 400,
+    "book": 400,
+    "normal": 400,
+    "medium": 500,
+    "semibold": 600,
+    "demibold": 600,
+    "bold": 700,
+    "extrabold": 800,
+    "ultrabold": 800,
+    "black": 900,
+    "heavy": 900,
+}
+FONT_WIDTHS = ("condensed", "semicondensed", "narrow", "extended", "expanded")
+
+
+class RecreateError(Exception):
+    """Typed authoring or rendering failure with a stable code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _run(args: list[str], data: bytes | None = None) -> bytes:
+    proc = subprocess.run(args, input=data, capture_output=True)
+    if proc.returncode != 0:
+        raise RecreateError(
+            "subprocess_failed",
+            f"{args[0]} exited {proc.returncode}: {proc.stderr.decode(errors='replace')[-800:]}",
+        )
+    return proc.stdout
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# --------------------------------------------------------------------------- evidence
+
+
+@dataclass(frozen=True)
+class Box:
+    x: float
+    y: float
+    w: float
+    h: float
+
+    @staticmethod
+    def parse(raw: Any) -> Box:
+        if not isinstance(raw, list) or len(raw) != 4:
+            raise RecreateError(
+                "invalid_evidence", f"box must be [x, y, w, h]: {raw!r}"
+            )
+        x, y, w, h = (float(v) for v in raw)
+        if w <= 0 or h <= 0 or not all(math.isfinite(v) for v in (x, y, w, h)):
+            raise RecreateError("invalid_evidence", f"box has no area: {raw!r}")
+        return Box(x, y, w, h)
+
+
+@dataclass(frozen=True)
+class Shot:
+    index: int
+    t0: float
+    t1: float
+
+
+@dataclass(frozen=True)
+class CameraKey:
+    t: float
+    scale: float
+    rotation: float
+    tx: float
+    ty: float
+
+
+@dataclass(frozen=True)
+class Overlay:
+    t0: float
+    t1: float
+    box: Box
+    colour: tuple[int, int, int]
+    alpha: float
+
+
+@dataclass(frozen=True)
+class TextKey:
+    t: float
+    text: str
+    box: Box
+
+
+@dataclass(frozen=True)
+class TextTrack:
+    t0: float
+    t1: float
+    box: Box
+    colour: tuple[int, int, int]
+    keys: tuple[TextKey, ...]
+
+
+@dataclass(frozen=True)
+class BoxKey:
+    t: float
+    box: Box
+
+
+@dataclass(frozen=True)
+class Track:
+    kind: str
+    t0: float
+    t1: float
+    colour: tuple[int, int, int]
+    keys: tuple[BoxKey, ...]
+
+
+@dataclass(frozen=True)
+class Segment:
+    t0: float
+    t1: float
+    text: str
+
+
+@dataclass
+class Evidence:
+    source: Path
+    rights: str
+    start: float
+    end: float
+    width: int
+    height: int
+    fps: str
+    source_duration: float
+    has_audio: bool
+    shots: list[Shot]
+    cameras: dict[int, list[CameraKey]]
+    overlays: list[Overlay]
+    texts: list[TextTrack]
+    tracks: list[Track]
+    transcript: list[Segment]
+    transcript_status: str
+    dropped_texts: int = 0
+
+    @property
+    def duration(self) -> float:
+        return self.end - self.start
+
+    @property
+    def frame_seconds(self) -> float:
+        num, den = (int(v) for v in self.fps.split("/"))
+        return den / num
+
+    def shot_at(self, t: float) -> Shot:
+        for shot in self.shots:
+            if shot.t0 - 1e-6 <= t < shot.t1 + 1e-6:
+                return shot
+        return self.shots[-1]
+
+
+def _colour(raw: Any) -> tuple[int, int, int]:
+    if not isinstance(raw, list) or len(raw) != 3:
+        raise RecreateError(
+            "invalid_evidence", f"colour must have three channels: {raw!r}"
+        )
+    return tuple(int(min(255, max(0, round(float(v))))) for v in raw)  # type: ignore[return-value]
+
+
+def _time(raw: Any, name: str) -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise RecreateError(
+            "invalid_evidence", f"{name} is not a number: {raw!r}"
+        ) from exc
+    if not math.isfinite(value) or value < 0:
+        raise RecreateError(
+            "invalid_evidence", f"{name} must be finite and >= 0: {raw!r}"
+        )
+    return value
+
+
+def load_evidence(path: Path) -> Evidence:
+    """Parse evidence.json into typed records, rejecting anything malformed."""
+    try:
+        document = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise RecreateError("invalid_evidence", f"Cannot read evidence: {exc}") from exc
+    if not isinstance(document, dict) or document.get("schema") != SCHEMA:
+        raise RecreateError("invalid_evidence", f"Evidence schema must be {SCHEMA}")
+    try:
+        rights = document["rights"]
+        interval = document["interval"]
+        findings = document["findings"]
+        start, end = (
+            _time(interval["start"], "interval.start"),
+            _time(interval["end"], "interval.end"),
+        )
+        if end <= start:
+            raise RecreateError(
+                "invalid_evidence", "interval.end must exceed interval.start"
+            )
+        projects = [f for f in findings if f["kind"] == "project"]
+        if len(projects) != 1:
+            raise RecreateError(
+                "invalid_evidence", "Evidence must contain exactly one project finding"
+            )
+        project = projects[0]["value"]
+        width, height = int(project["width"]), int(project["height"])
+        fps = str(project["fps"])
+        num, den = (int(v) for v in fps.split("/"))
+        if width <= 0 or height <= 0 or num <= 0 or den <= 0:
+            raise RecreateError(
+                "invalid_evidence", "project geometry and fps must be positive"
+            )
+        shots: list[Shot] = []
+        for f in findings:
+            if f["kind"] == "shot":
+                t0, t1 = _time(f["t0"], "shot.t0"), _time(f["t1"], "shot.t1")
+                if t1 <= t0:
+                    raise RecreateError("invalid_evidence", f"shot {t0}-{t1} is empty")
+                shots.append(Shot(len(shots), t0, t1))
+        if not shots:
+            raise RecreateError("invalid_evidence", "Evidence has no shot findings")
+        for a, b in zip(shots, shots[1:]):
+            if abs(a.t1 - b.t0) > 1e-6:
+                raise RecreateError(
+                    "invalid_evidence", f"shots are not contiguous at {a.t1}"
+                )
+        duration = end - start
+        if abs(shots[-1].t1 - duration) > 0.5 / num * den + 1e-6:
+            raise RecreateError("invalid_evidence", "shots do not cover the interval")
+        cameras: dict[int, list[CameraKey]] = {}
+        overlays: list[Overlay] = []
+        texts: list[TextTrack] = []
+        dropped_texts = 0
+        tracks: list[Track] = []
+        transcript: list[Segment] = []
+        transcript_status = "skipped"
+        has_audio = False
+        for f in findings:
+            kind, value = f["kind"], f["value"]
+            if kind == "camera":
+                shot = next(s for s in shots if abs(s.t0 - float(f["t0"])) < 1e-6)
+                cameras[shot.index] = [
+                    CameraKey(
+                        _time(k["t"], "camera.t"),
+                        float(k["scale"]),
+                        float(k["rotation"]),
+                        float(k["tx"]),
+                        float(k["ty"]),
+                    )
+                    for k in value["keyframes"]
+                ]
+            elif kind == "overlay":
+                alpha = float(value["alpha"])
+                if not 0 <= alpha <= 1:
+                    raise RecreateError(
+                        "invalid_evidence", f"overlay alpha out of range: {alpha}"
+                    )
+                overlays.append(
+                    Overlay(
+                        _time(f["t0"], "overlay.t0"),
+                        _time(f["t1"], "overlay.t1"),
+                        Box.parse(value["box"]),
+                        _colour(value["colour"]),
+                        alpha,
+                    )
+                )
+            elif kind == "text":
+                keys = tuple(
+                    TextKey(
+                        _time(k["t"], "text.t"), str(k["text"]), Box.parse(k["box"])
+                    )
+                    for k in value["keys"]
+                )
+                if not keys:
+                    raise RecreateError("invalid_evidence", "text track without keys")
+                keys = tuple(k for k in keys if plausible_text(k.text, k.box))
+                if not keys:
+                    dropped_texts += 1
+                    continue
+                texts.append(
+                    TextTrack(
+                        _time(f["t0"], "text.t0"),
+                        _time(f["t1"], "text.t1"),
+                        Box.parse(value["box"]),
+                        _colour(value["keys"][-1]["colour"]),
+                        keys,
+                    )
+                )
+            elif kind in ("shape", "sprite"):
+                boxes = tuple(
+                    BoxKey(_time(k["t"], f"{kind}.t"), Box.parse(k["box"]))
+                    for k in value["keys"]
+                )
+                if not boxes:
+                    raise RecreateError(
+                        "invalid_evidence", f"{kind} track without keys"
+                    )
+                tracks.append(
+                    Track(
+                        kind,
+                        _time(f["t0"], f"{kind}.t0"),
+                        _time(f["t1"], f"{kind}.t1"),
+                        _colour(value["colour"]),
+                        boxes,
+                    )
+                )
+            elif kind == "audio":
+                has_audio = bool(value.get("streams"))
+                report = value["transcript"]
+                transcript_status = str(report["status"])
+                for s in report.get("segments", []):
+                    transcript.append(
+                        Segment(
+                            _time(s["t0"], "segment.t0"),
+                            _time(s["t1"], "segment.t1"),
+                            str(s["text"]),
+                        )
+                    )
+    except (KeyError, TypeError, ValueError, AttributeError, StopIteration) as exc:
+        raise RecreateError(
+            "invalid_evidence", f"Malformed evidence: {type(exc).__name__}: {exc}"
+        ) from exc
+    if rights not in ("own", "licensed", "third-party"):
+        raise RecreateError("invalid_evidence", f"Unknown rights value: {rights!r}")
+    return Evidence(
+        Path(document["source"]),
+        rights,
+        start,
+        end,
+        width,
+        height,
+        fps,
+        float(project["duration"]),
+        has_audio,
+        shots,
+        cameras,
+        overlays,
+        texts,
+        tracks,
+        transcript,
+        transcript_status,
+        dropped_texts,
+    )
+
+
+# --------------------------------------------------------------------------- frames
+
+
+_SIZES: dict[Path, tuple[int, int]] = {}
+
+
+def frame_size(path: Path) -> tuple[int, int]:
+    """Width and height of the first video stream, probed once per path."""
+    path = Path(path)
+    if path not in _SIZES:
+        size = json.loads(
+            _run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height",
+                    "-of",
+                    "json",
+                    str(path),
+                ]
+            )
+        )["streams"][0]
+        _SIZES[path] = (int(size["width"]), int(size["height"]))
+    return _SIZES[path]
+
+
+def frame_at(path: Path, t: float) -> np.ndarray:
+    """Decode one RGB frame at an absolute source time with ffmpeg."""
+    w, h = frame_size(path)
+    raw = _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-ss",
+            f"{max(0.0, t):.6f}",
+            "-i",
+            str(path),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ]
+    )
+    if len(raw) < w * h * 3:
+        raise RecreateError(
+            "decode_failed", f"No frame decoded at {t:.3f}s from {path}"
+        )
+    return np.frombuffer(raw[: w * h * 3], np.uint8).reshape(h, w, 3).copy()
+
+
+def ssim_gray(a: np.ndarray, b: np.ndarray) -> float:
+    """Mean Gaussian-window SSIM between two same-sized 8-bit RGB or gray frames."""
+    if a.shape[:2] != b.shape[:2]:
+        raise RecreateError(
+            "verify_failed", f"Frame sizes differ: {a.shape} vs {b.shape}"
+        )
+    fa: np.ndarray = (cv2.cvtColor(a, cv2.COLOR_RGB2GRAY) if a.ndim == 3 else a).astype(
+        np.float32
+    )
+    fb: np.ndarray = (cv2.cvtColor(b, cv2.COLOR_RGB2GRAY) if b.ndim == 3 else b).astype(
+        np.float32
+    )
+    c1, c2 = (0.01 * 255) ** 2, (0.03 * 255) ** 2
+    mu_a = cv2.GaussianBlur(fa, (11, 11), 1.5)
+    mu_b = cv2.GaussianBlur(fb, (11, 11), 1.5)
+    s_aa = cv2.GaussianBlur(fa * fa, (11, 11), 1.5) - mu_a**2
+    s_bb = cv2.GaussianBlur(fb * fb, (11, 11), 1.5) - mu_b**2
+    s_ab = cv2.GaussianBlur(fa * fb, (11, 11), 1.5) - mu_a * mu_b
+    m = ((2 * mu_a * mu_b + c1) * (2 * s_ab + c2)) / (
+        (mu_a**2 + mu_b**2 + c1) * (s_aa + s_bb + c2)
+    )
+    return float(m.mean())
+
+
+def sample_times(
+    shot: Shot, step: float = 0.5, frame_seconds: float = 1 / 30
+) -> list[float]:
+    """Deterministic sample instants inside a shot: every `step`, plus a frame near the end.
+
+    The last sample sits one and a half frames before the cut so that decoding
+    at that instant always lands on a frame the shot still owns."""
+    times = [
+        shot.t0 + i * step for i in range(int((shot.t1 - shot.t0 - 0.02) / step) + 1)
+    ]
+    last = shot.t1 - 1.5 * frame_seconds
+    if last > shot.t0 and last - times[-1] > 0.15:
+        times.append(last)
+    return [round(t, 3) for t in times]
+
+
+# --------------------------------------------------------------------------- analysis
+
+
+@dataclass(frozen=True)
+class Background:
+    colour: tuple[int, int, int]
+    flat_fraction: float
+
+    @property
+    def flat(self) -> bool:
+        return self.flat_fraction >= FLAT_FRACTION
+
+
+def background(frame: np.ndarray, exclude: list[Box] | None = None) -> Background:
+    """Dominant colour of a frame outside the excluded boxes and how much of it is that colour."""
+    mask = np.ones(frame.shape[:2], bool)
+    for b in exclude or []:
+        mask[int(b.y) : int(b.y + b.h), int(b.x) : int(b.x + b.w)] = False
+    pixels = frame.reshape(-1, 3)[mask.reshape(-1)]
+    if len(pixels) == 0:
+        pixels = frame.reshape(-1, 3)
+    bins = (pixels // 16).astype(np.int32)
+    codes = bins[:, 0] * 256 + bins[:, 1] * 16 + bins[:, 2]
+    code = int(np.bincount(codes).argmax())
+    members = pixels[codes == code]
+    centre = members.mean(axis=0)
+    distance = np.abs(pixels.astype(np.float32) - centre).max(axis=1)
+    flat = pixels[distance <= FLAT_DISTANCE]
+    colour = tuple(int(round(v)) for v in (flat.mean(axis=0) if len(flat) else centre))
+    return Background(colour, float(len(flat) / len(pixels)))  # type: ignore[arg-type]
+
+
+def downsample_keys(
+    keys: tuple[BoxKey, ...], limit: int = MAX_KEYS
+) -> tuple[BoxKey, ...]:
+    """Keep at most `limit` keys, always the first and last; the count is owned here."""
+    if len(keys) <= limit:
+        return keys
+    picks = np.unique(np.linspace(0, len(keys) - 1, limit).round().astype(int))
+    return tuple(keys[i] for i in picks)
+
+
+def cutout(frame: np.ndarray, box: Box, bg: Background) -> np.ndarray:
+    """RGBA crop of a sprite: colour-keyed on a flat background, GrabCut otherwise."""
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, int(box.x)), max(0, int(box.y))
+    x1, y1 = (
+        min(w, int(math.ceil(box.x + box.w))),
+        min(h, int(math.ceil(box.y + box.h))),
+    )
+    if x1 <= x0 or y1 <= y0:
+        raise RecreateError("invalid_evidence", f"sprite box outside the frame: {box}")
+    crop = frame[y0:y1, x0:x1]
+    if bg.flat:
+        distance = np.abs(
+            crop.astype(np.float32) - np.array(bg.colour, np.float32)
+        ).max(axis=2)
+        alpha = np.clip((distance - FLAT_DISTANCE) / (3 * FLAT_DISTANCE), 0, 1) * 255
+    else:
+        mask = np.zeros(crop.shape[:2], np.uint8)
+        bgd: np.ndarray = np.zeros((1, 65), np.float64)
+        fgd: np.ndarray = np.zeros((1, 65), np.float64)
+        inset = max(1, min(crop.shape[:2]) // 20)
+        rect = (
+            inset,
+            inset,
+            max(1, crop.shape[1] - 2 * inset),
+            max(1, crop.shape[0] - 2 * inset),
+        )
+        cv2.grabCut(
+            cv2.cvtColor(crop, cv2.COLOR_RGB2BGR),
+            mask,
+            rect,
+            bgd,
+            fgd,
+            3,
+            cv2.GC_INIT_WITH_RECT,
+        )
+        alpha = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(
+            np.float32
+        )
+    return np.dstack([crop, alpha.astype(np.uint8)])
+
+
+# --------------------------------------------------------------------------- fonts
+
+
+@dataclass(frozen=True)
+class FontFile:
+    path: Path
+    family: str
+    weight: int
+
+
+@dataclass(frozen=True)
+class FontMatch:
+    font: FontFile | None
+    size: float
+    score: float
+    origin_x: float
+    origin_y: float
+
+
+def font_candidates(families: tuple[str, ...] = FONT_FAMILIES) -> list[FontFile]:
+    """Installed upright TTF/OTF files of the candidate families, from fontconfig."""
+    if not shutil.which("fc-list"):
+        return []
+    fonts: list[FontFile] = []
+    for line in (
+        _run(["fc-list", ":", "family", "style", "file"])
+        .decode(errors="replace")
+        .splitlines()
+    ):
+        try:
+            file, rest = line.split(":", 1)
+            family_part, style_part = rest.split(":style=", 1)
+        except ValueError:
+            continue
+        family = family_part.strip().split(",")[0]
+        style = style_part.strip().split(",")[0]
+        if family not in families or not file.lower().endswith((".ttf", ".otf")):
+            continue
+        words = [w.lower() for w in style.replace("-", " ").split()]
+        if any(w in ("italic", "oblique") for w in words):
+            continue
+        if any(w in FONT_WIDTHS and w not in family.lower() for w in words):
+            continue
+        weight = next((FONT_WEIGHTS[w] for w in words if w in FONT_WEIGHTS), 400)
+        fonts.append(FontFile(Path(file.strip()), family, weight))
+    unique: dict[tuple[str, int], FontFile] = {}
+    for font in sorted(set(fonts), key=lambda f: (f.family, f.weight, str(f.path))):
+        unique.setdefault((font.family, font.weight), font)
+    return list(unique.values())
+
+
+def _ink(image: np.ndarray) -> tuple[np.ndarray, Box] | None:
+    ys, xs = np.where(image > 0)
+    if len(xs) == 0:
+        return None
+    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    return image[y0:y1, x0:x1], Box(
+        float(x0), float(y0), float(x1 - x0), float(y1 - y0)
+    )
+
+
+def text_colour(
+    crop: np.ndarray, measured: tuple[int, int, int]
+) -> tuple[int, int, int]:
+    """The ink colour of a text crop, corrected when the measurement names the surround.
+
+    The crop's border is the surround. When the measured colour is that
+    surround, the ink is the pixels farthest from it, so their mean is used.
+    """
+    pixels: np.ndarray = crop.reshape(-1, 3).astype(np.float32)
+    border = np.concatenate([crop[0], crop[-1], crop[:, 0], crop[:, -1]]).reshape(-1, 3)
+    surround = np.median(border, axis=0)
+    if np.abs(np.array(measured, np.float32) - surround).max() > FLAT_DISTANCE:
+        return measured
+    distance = np.abs(pixels - surround).max(axis=1)
+    far = pixels[distance >= max(distance.max() / 2, FLAT_DISTANCE)]
+    if len(far) == 0:
+        return measured
+    return tuple(int(round(v)) for v in far.mean(axis=0))  # type: ignore[return-value]
+
+
+def text_mask(crop: np.ndarray, colour: tuple[int, int, int]) -> np.ndarray:
+    """Binary mask of the glyph pixels: those nearer the text colour than the surround."""
+    distance = np.abs(crop.astype(np.float32) - np.array(colour, np.float32)).mean(
+        axis=2
+    )
+    border = np.concatenate(
+        [distance[0], distance[-1], distance[:, 0], distance[:, -1]]
+    )
+    threshold = float(np.median(border)) / 2
+    return (distance < max(threshold, 24.0)).astype(np.uint8) * 255
+
+
+def render_text(font: FontFile, text: str, size: float) -> np.ndarray:
+    """Glyph mask of `text` drawn at the origin; the canvas keeps the side bearings."""
+    face = ImageFont.truetype(str(font.path), max(1, int(round(size))))
+    _, _, right, bottom = face.getbbox(text)
+    canvas = Image.new("L", (max(1, right + 8), max(1, bottom + 8)), 0)
+    ImageDraw.Draw(canvas).text((0, 0), text, font=face, fill=255)
+    return np.array(canvas)
+
+
+def plausible_text(text: str, box: Box) -> bool:
+    """Whether an OCR key can be a real caption rather than a glyph-shaped artefact.
+
+    Two or more alphanumerics including a vowel or digit, in a box at least as
+    wide as tall and tall enough to set type in.
+    """
+    alnum = [c for c in text if c.isalnum()]
+    if len(alnum) < 2 or box.h < MIN_TEXT_HEIGHT or box.w < box.h:
+        return False
+    return any(c.isdigit() or c.lower() in "aeiouy" for c in alnum)
+
+
+def match_font(
+    crop: np.ndarray, text: str, colour: tuple[int, int, int], fonts: list[FontFile]
+) -> FontMatch:
+    """Pick the installed font whose rendering of `text` best overlaps the crop's glyph mask."""
+    target = _ink(text_mask(crop, colour))
+    if target is None or target[1].h < MIN_TEXT_HEIGHT:
+        return FontMatch(None, float(crop.shape[0]) * 0.75, 0.0, 0.0, 0.0)
+    ink, box = target
+    best = FontMatch(None, box.h * 1.3, -1.0, 0.0, 0.0)
+    for font in fonts:
+        probe = _ink(render_text(font, text, 100))
+        if probe is None:
+            continue
+        size = 100.0 * box.h / probe[1].h
+        rendered = _ink(render_text(font, text, size))
+        if rendered is None:
+            continue
+        glyphs, gbox = rendered
+        # Compare at the matched cap height and natural width, both left
+        # aligned on a shared canvas, so a condensed face cannot pass for a
+        # regular one by being stretched into the measured box.
+        width = max(int(box.w), glyphs.shape[1])
+        a = np.zeros((int(box.h), width), np.float32)
+        b = np.zeros((int(box.h), width), np.float32)
+        scaled = cv2.resize(
+            glyphs, (glyphs.shape[1], int(box.h)), interpolation=cv2.INTER_AREA
+        )
+        a[:, : glyphs.shape[1]] = scaled > 127
+        b[:, : int(box.w)] = (
+            cv2.resize(ink, (int(box.w), int(box.h)), interpolation=cv2.INTER_AREA)
+            > 127
+        )
+        union = float(np.maximum(a, b).sum())
+        score = float((a * b).sum() / union) if union else 0.0
+        if score > best.score:
+            # The text layer origin is the draw origin; the glyph ink starts
+            # gbox.x, gbox.y to the right of and below it at this size.
+            best = FontMatch(
+                font, round(size, 2), round(score, 4), box.x - gbox.x, box.y - gbox.y
+            )
+    return best
+
+
+# --------------------------------------------------------------------------- plan
+
+
+@dataclass
+class ShotPlan:
+    shot: Shot
+    mode: str
+    background: Background
+    native_ssim: float | None = None
+    plate_ssim: float | None = None
+    camera_ssim: float | None = None
+    reason: str = ""
+    elements: int = 0
+
+
+@dataclass
+class Plan:
+    fidelity: float
+    passes: int = 0
+    shots: list[ShotPlan] = field(default_factory=list)
+
+    def to_json(self) -> JSON:
+        native = sum(p.shot.t1 - p.shot.t0 for p in self.shots if p.mode == "native")
+        total = sum(p.shot.t1 - p.shot.t0 for p in self.shots)
+        return dict(
+            fidelity=self.fidelity,
+            passes=self.passes,
+            native_share=round(native / total, 4) if total else 0.0,
+            shots=[
+                dict(
+                    shot=p.shot.index + 1,
+                    t0=p.shot.t0,
+                    t1=p.shot.t1,
+                    mode=p.mode,
+                    background=dict(
+                        colour=list(p.background.colour),
+                        flat_fraction=round(p.background.flat_fraction, 4),
+                    ),
+                    native_ssim=p.native_ssim,
+                    plate_ssim=p.plate_ssim,
+                    camera_ssim=p.camera_ssim,
+                    elements=p.elements,
+                    reason=p.reason,
+                )
+                for p in self.shots
+            ],
+        )
+
+
+def camera_moves(keys: list[CameraKey]) -> bool:
+    return any(
+        abs(k.scale - 1) > 0.002
+        or abs(k.rotation) > 0.05
+        or abs(k.tx) > 1
+        or abs(k.ty) > 1
+        for k in keys
+    )
+
+
+def interpolate_camera(keys: list[CameraKey], t: float) -> CameraKey:
+    if not keys:
+        return CameraKey(t, 1.0, 0.0, 0.0, 0.0)
+    ts = [k.t for k in keys]
+    return CameraKey(
+        t,
+        float(np.interp(t, ts, [k.scale for k in keys])),
+        float(np.interp(t, ts, [k.rotation for k in keys])),
+        float(np.interp(t, ts, [k.tx for k in keys])),
+        float(np.interp(t, ts, [k.ty for k in keys])),
+    )
+
+
+def warp(plate: np.ndarray, cam: CameraKey) -> np.ndarray:
+    """Apply a measured similarity (scale about the origin, then translate) to a plate."""
+    h, w = plate.shape[:2]
+    angle = math.radians(cam.rotation)
+    a, b = cam.scale * math.cos(angle), cam.scale * math.sin(angle)
+    matrix = np.float32([[a, -b, cam.tx], [b, a, cam.ty]])
+    return cv2.warpAffine(
+        plate, matrix, (w, h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT
+    )
+
+
+def plate_fidelity(
+    evidence: Evidence, shot: Shot, reals: dict[float, np.ndarray]
+) -> tuple[float, float]:
+    """Mean SSIM of the shot's first frame, still and camera-warped, against the real frames."""
+    plate = (
+        reals[shot.t0]
+        if shot.t0 in reals
+        else frame_at(evidence.source, evidence.start + shot.t0)
+    )
+    keys = evidence.cameras.get(shot.index, [])
+    still, moved = [], []
+    for t, real in reals.items():
+        still.append(ssim_gray(plate, real))
+        moved.append(
+            ssim_gray(warp(plate, interpolate_camera(keys, t)), real)
+            if camera_moves(keys)
+            else still[-1]
+        )
+    return float(np.mean(still)), float(np.mean(moved))
+
+
+# --------------------------------------------------------------------------- authoring
+
+
+def _hex(colour: tuple[int, int, int], alpha: float | None = None) -> str:
+    rgb = "#%02x%02x%02x" % colour
+    return rgb if alpha is None else rgb + "%02x" % int(round(alpha * 255))
+
+
+def _snap(t0: float, t1: float, shot: Shot) -> tuple[float, float]:
+    if t0 - shot.t0 < SNAP_SECONDS:
+        t0 = shot.t0
+    if shot.t1 - t1 < SNAP_SECONDS:
+        t1 = shot.t1
+    return max(t0, shot.t0), min(max(t1, t0 + 1e-3), shot.t1)
+
+
+def _animate(node: Any, prop: str, keys: list[tuple[float, float]]) -> None:
+    values = {round(v, 3) for _, v in keys}
+    if len(keys) < 2 or len(values) == 1:
+        return
+    track = node.add_animate(property=prop, defaultInterpolation="linear")
+    for t, v in keys:
+        track.add_key(time=round(t, 4), value=str(round(v, 3)))
+
+
+class Author:
+    """Build one scene document from evidence and a plan with the sr_core SDK."""
+
+    def __init__(
+        self, evidence: Evidence, out_dir: Path, fonts: list[FontFile] | None = None
+    ) -> None:
+        self.ev = evidence
+        self.out = out_dir
+        self.assets_dir = out_dir / "assets"
+        self.fonts = font_candidates() if fonts is None else fonts
+        self.font_matches: list[JSON] = []
+        self._frames: dict[float, np.ndarray] = {}
+
+    def frame(self, t: float) -> np.ndarray:
+        key = round(t, 4)
+        if key not in self._frames:
+            self._frames[key] = frame_at(self.ev.source, self.ev.start + t)
+        return self._frames[key]
+
+    def _write_image(self, name: str, image: np.ndarray) -> tuple[Path, str]:
+        self.assets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = self.assets_dir / name
+        Image.fromarray(image, "RGBA" if image.shape[2] == 4 else "RGB").save(path)
+        path.chmod(0o600)
+        return path, _sha256(path)
+
+    def build(self, plan: Plan) -> bytes:
+        try:
+            from sr_core.scene import Scene
+        except ImportError as exc:  # pragma: no cover - environment without the SDK
+            raise RecreateError(
+                "sdk_missing", f"sr_core is not installed: {exc}"
+            ) from exc
+        ev = self.ev
+        allow_source = ev.rights != "third-party"
+        scene = Scene(version="auto")
+        scene.add_project(
+            width=ev.width,
+            height=ev.height,
+            fps=ev.fps,
+            duration=round(ev.duration, 6),
+            background="#000000",
+        )
+        meta = scene.add_metadata()
+        meta.add_meta(
+            name="generator",
+            value="video-rea recreate (sr_core SDK); model Claude Fable 5.1 wrote the tool, no model ran here",
+        )
+        meta.add_meta(
+            name="source",
+            value=f"{ev.source.name} interval={ev.start:.3f}-{ev.end:.3f} rights={ev.rights}",
+        )
+        assets = scene.add_assets()
+        comp = scene.add_composition()
+        needs_footage = allow_source and any(p.mode == "footage" for p in plan.shots)
+        if needs_footage:
+            assets.add_video(
+                id="footage",
+                src=str(ev.source.resolve()),
+                width=ev.width,
+                height=ev.height,
+                fps=ev.fps,
+                duration=round(ev.source_duration, 6),
+                hasAudio=ev.has_audio,
+                sha256=_sha256(ev.source),
+            )
+        self.font_matches = []
+        for p in plan.shots:
+            shot = p.shot
+            prefix = f"s{shot.index + 1}"
+            if p.mode == "footage":
+                comp.add_layer(
+                    id=f"{prefix}-footage",
+                    name=f"shot {shot.index + 1} footage {shot.t0:.3f}-{shot.t1:.3f}",
+                    asset="footage",
+                    start=round(shot.t0, 4),
+                    end=round(shot.t1, 4),
+                    clipIn=round(ev.start + shot.t0, 4),
+                    clipOut=round(ev.start + shot.t1, 4),
+                    mute=True,
+                )
+                p.elements = 1
+                continue
+            if p.mode in ("plate", "plate+camera"):
+                path, sha = self._write_image(
+                    f"{prefix}-plate.png", self.frame(shot.t0)
+                )
+                assets.add_image(
+                    id=f"{prefix}-plate",
+                    src=str(path.resolve()),
+                    width=ev.width,
+                    height=ev.height,
+                    sha256=sha,
+                )
+                layer = comp.add_layer(
+                    id=f"{prefix}-plate-layer",
+                    name=f"shot {shot.index + 1} {p.mode} {shot.t0:.3f}-{shot.t1:.3f}",
+                    asset=f"{prefix}-plate",
+                    start=round(shot.t0, 4),
+                    end=round(shot.t1, 4),
+                    x=0,
+                    y=0,
+                    anchorX=0,
+                    anchorY=0,
+                )
+                if p.mode == "plate+camera":
+                    self._camera(layer, shot)
+                p.elements = 1
+                continue
+            p.elements = self._native(assets, comp, shot, p, prefix)
+        if allow_source and ev.has_audio:
+            wav = self._audio()
+            assets.add_audio(
+                id="voice",
+                src=str(wav.resolve()),
+                duration=round(ev.duration, 6),
+                sampleRate=48000,
+                channels=2,
+            )
+            scene.add_audioMix().add_audioTrack(
+                id="voice-track", asset="voice", start=0, role="dialogue"
+            )
+        if allow_source and ev.transcript:
+            # Study mode (third-party) exports no source text, so no transcript cues.
+            track = scene.add_captions().add_captionTrack(
+                id="transcript", language="en", preset="classic", mode="sidecar"
+            )
+            for i, seg in enumerate(ev.transcript):
+                t1 = min(seg.t1, ev.duration)
+                if t1 <= seg.t0 or not seg.text.strip():
+                    continue
+                track.add_cue(
+                    start=round(seg.t0, 3), end=round(t1, 3), text=seg.text.strip()
+                )
+        output = dict(
+            id="main",
+            path=str((self.out / "recreate.mp4").resolve()),
+            codec="h264",
+            container="mp4",
+            crf=18,
+        )
+        if allow_source and ev.has_audio:
+            output["audioTracks"] = "voice-track"
+        scene.add_output(**output)
+        findings = scene.check(schema=True)
+        errors = [
+            str(f)
+            for f in findings
+            if getattr(f, "severity", "error") in ("error", "fatal")
+        ]
+        if errors:
+            raise RecreateError(
+                "scene_rejected",
+                "SDK check rejected the scene: " + "; ".join(errors)[:1500],
+            )
+        return bytes(scene.to_bytes(layout="pretty"))
+
+    def _audio(self) -> Path:
+        self.assets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        wav = self.assets_dir / "audio.wav"
+        _run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-ss",
+                f"{self.ev.start:.6f}",
+                "-t",
+                f"{self.ev.duration:.6f}",
+                "-i",
+                str(self.ev.source),
+                "-vn",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-c:a",
+                "pcm_s16le",
+                str(wav),
+            ]
+        )
+        wav.chmod(0o600)
+        return wav
+
+    def _camera(self, node: Any, shot: Shot) -> None:
+        keys = self.ev.cameras.get(shot.index, [])
+        if not camera_moves(keys):
+            return
+        _animate(node, "scaleX", [(k.t, k.scale) for k in keys])
+        _animate(node, "scaleY", [(k.t, k.scale) for k in keys])
+        _animate(node, "x", [(k.t, k.tx) for k in keys])
+        _animate(node, "y", [(k.t, k.ty) for k in keys])
+        _animate(node, "rotation", [(k.t, k.rotation) for k in keys])
+
+    def _native(
+        self, assets: Any, comp: Any, shot: Shot, p: ShotPlan, prefix: str
+    ) -> int:
+        ev = self.ev
+        keys = ev.cameras.get(shot.index, [])
+        parent = comp
+        if camera_moves(keys):
+            parent = comp.add_group(
+                id=f"{prefix}-camera",
+                name=f"shot {shot.index + 1} camera",
+                start=round(shot.t0, 4),
+                end=round(shot.t1, 4),
+                x=0,
+                y=0,
+                anchorX=0,
+                anchorY=0,
+            )
+            self._camera(parent, shot)
+        count = 0
+        bg = p.background
+        if bg.flat or ev.rights == "third-party":
+            parent.add_shape(
+                id=f"{prefix}-bg",
+                name="background",
+                shape="rect",
+                x=0,
+                y=0,
+                width=ev.width,
+                height=ev.height,
+                fill=_hex(bg.colour),
+                start=round(shot.t0, 4),
+                end=round(shot.t1, 4),
+            )
+        else:
+            path, sha = self._write_image(f"{prefix}-plate.png", self.frame(shot.t0))
+            assets.add_image(
+                id=f"{prefix}-plate",
+                src=str(path.resolve()),
+                width=ev.width,
+                height=ev.height,
+                sha256=sha,
+            )
+            parent.add_layer(
+                id=f"{prefix}-plate-layer",
+                name="photographic background plate",
+                asset=f"{prefix}-plate",
+                start=round(shot.t0, 4),
+                end=round(shot.t1, 4),
+                x=0,
+                y=0,
+                anchorX=0,
+                anchorY=0,
+            )
+        count += 1
+        for j, o in enumerate(ev.overlays):
+            if not (shot.t0 - 1e-6 <= o.t0 < shot.t1):
+                continue
+            t0, t1 = _snap(o.t0, o.t1, shot)
+            parent.add_shape(
+                id=f"{prefix}-overlay{j + 1}",
+                name="measured panel",
+                shape="rect",
+                x=round(o.box.x, 2),
+                y=round(o.box.y, 2),
+                width=round(o.box.w, 2),
+                height=round(o.box.h, 2),
+                fill=_hex(o.colour, o.alpha),
+                start=round(t0, 4),
+                end=round(t1, 4),
+            )
+            count += 1
+        for j, track in enumerate(ev.tracks):
+            if not (shot.t0 - 1e-6 <= track.t0 < shot.t1):
+                continue
+            keys_ = downsample_keys(track.keys)
+            t0, t1 = _snap(track.t0, track.t1 + ev.frame_seconds, shot)
+            first = keys_[0].box
+            if track.kind == "shape":
+                node = parent.add_shape(
+                    id=f"{prefix}-shape{j + 1}",
+                    name="measured shape",
+                    shape="rect",
+                    x=round(first.x, 2),
+                    y=round(first.y, 2),
+                    width=round(first.w, 2),
+                    height=round(first.h, 2),
+                    fill=_hex(track.colour),
+                    start=round(t0, 4),
+                    end=round(t1, 4),
+                )
+                _animate(node, "x", [(k.t, k.box.x) for k in keys_])
+                _animate(node, "y", [(k.t, k.box.y) for k in keys_])
+                _animate(node, "width", [(k.t, k.box.w) for k in keys_])
+                _animate(node, "height", [(k.t, k.box.h) for k in keys_])
+            else:
+                if ev.rights == "third-party":
+                    node = parent.add_shape(
+                        id=f"{prefix}-sprite{j + 1}",
+                        name="sprite envelope (study mode: no source pixels)",
+                        shape="rect",
+                        x=round(first.x, 2),
+                        y=round(first.y, 2),
+                        width=round(first.w, 2),
+                        height=round(first.h, 2),
+                        fill=_hex(track.colour, 0.5),
+                        start=round(t0, 4),
+                        end=round(t1, 4),
+                    )
+                    _animate(node, "x", [(k.t, k.box.x) for k in keys_])
+                    _animate(node, "y", [(k.t, k.box.y) for k in keys_])
+                    count += 1
+                    continue
+                ref = max(track.keys, key=lambda k: k.box.w * k.box.h)
+                image = cutout(self.frame(ref.t), ref.box, bg)
+                path, sha = self._write_image(f"{prefix}-sprite{j + 1}.png", image)
+                assets.add_image(
+                    id=f"{prefix}-sprite{j + 1}",
+                    src=str(path.resolve()),
+                    width=image.shape[1],
+                    height=image.shape[0],
+                    sha256=sha,
+                )
+                node = parent.add_layer(
+                    id=f"{prefix}-sprite{j + 1}-layer",
+                    name="cut-out sprite",
+                    asset=f"{prefix}-sprite{j + 1}",
+                    start=round(t0, 4),
+                    end=round(t1, 4),
+                    x=round(first.x, 2),
+                    y=round(first.y, 2),
+                    anchorX=0,
+                    anchorY=0,
+                )
+                _animate(node, "x", [(k.t, k.box.x) for k in keys_])
+                _animate(node, "y", [(k.t, k.box.y) for k in keys_])
+                _animate(
+                    node, "scaleX", [(k.t, k.box.w / image.shape[1]) for k in keys_]
+                )
+                _animate(
+                    node, "scaleY", [(k.t, k.box.h / image.shape[0]) for k in keys_]
+                )
+            count += 1
+        for j, text in enumerate(ev.texts):
+            if not (shot.t0 - 1e-6 <= text.t0 < shot.t1):
+                continue
+            count += self._text(assets, parent, shot, text, f"{prefix}-text{j + 1}")
+        return count
+
+    def _text(
+        self, assets: Any, parent: Any, shot: Shot, track: TextTrack, ident: str
+    ) -> int:
+        runs: list[list[TextKey]] = []
+        for key in track.keys:
+            if runs and runs[-1][-1].text == key.text:
+                runs[-1].append(key)
+            else:
+                runs.append([key])
+        count = 0
+        for r, run in enumerate(runs):
+            key = run[0]
+            text = key.text.strip()
+            if not text:
+                continue
+            t0 = key.t
+            t1 = runs[r + 1][0].t if r + 1 < len(runs) else track.t1
+            t0, t1 = _snap(t0, t1, shot)
+            box = key.box
+            if self.ev.rights == "third-party":
+                # Study mode: the words are source text, so only their envelope is authored.
+                parent.add_shape(
+                    id=f"{ident}-{r + 1}",
+                    name="text envelope (study mode: no source text)",
+                    shape="rect",
+                    x=round(box.x, 2),
+                    y=round(box.y, 2),
+                    width=round(box.w, 2),
+                    height=round(box.h, 2),
+                    fill=_hex(track.colour, 0.5),
+                    start=round(t0, 4),
+                    end=round(t1, 4),
+                )
+                count += 1
+                continue
+            frame = self.frame(key.t)
+            x0, y0 = max(0, int(box.x) - 2), max(0, int(box.y) - 2)
+            crop = frame[y0 : int(box.y + box.h) + 2, x0 : int(box.x + box.w) + 2]
+            colour = text_colour(crop, track.colour)
+            match = match_font(crop, text, colour, self.fonts)
+            self.font_matches.append(
+                dict(
+                    id=f"{ident}-{r + 1}",
+                    text=text,
+                    family=match.font.family if match.font else None,
+                    weight=match.font.weight if match.font else None,
+                    size=match.size,
+                    score=match.score,
+                    colour=list(colour),
+                )
+            )
+            attrs: JSON = dict(
+                id=f"{ident}-{r + 1}",
+                text=text,
+                width=int(math.ceil(box.w + 16)),
+                height=int(math.ceil(max(box.h * 2, match.size * 1.5))),
+                size=round(match.size, 2),
+                color=_hex(colour),
+                align="start",
+                verticalAlign="top",
+                wrap="none",
+            )
+            if match.font is not None:
+                attrs.update(
+                    font=match.font.family,
+                    fontFile=str(match.font.path),
+                    weight=match.font.weight,
+                )
+            else:
+                attrs.update(font="sans-serif")
+            assets.add_text(**attrs)
+            parent.add_layer(
+                id=f"{ident}-{r + 1}-layer",
+                name=f"text {text[:24]!r}",
+                asset=f"{ident}-{r + 1}",
+                start=round(t0, 4),
+                end=round(t1, 4),
+                x=round(x0 + match.origin_x, 2),
+                y=round(y0 + match.origin_y, 2),
+                anchorX=0,
+                anchorY=0,
+            )
+            count += 1
+        return count
+
+
+# --------------------------------------------------------------------------- engine
+
+
+def find_engine(explicit: Path | None) -> Path:
+    for candidate in (
+        explicit,
+        os.environ.get("SCENE_RENDER"),
+        shutil.which("scene-render"),
+    ):
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    raise RecreateError(
+        "engine_missing",
+        "scene-render binary not found: pass --engine or set SCENE_RENDER",
+    )
+
+
+def engine_json(engine: Path, args: list[str]) -> JSON:
+    proc = subprocess.run(
+        [str(engine), *args, "--json"], capture_output=True, text=True
+    )
+    try:
+        envelope = json.loads(proc.stdout) if proc.stdout.strip() else {}
+    except ValueError as exc:
+        raise RecreateError(
+            "engine_protocol", f"scene-render printed invalid JSON: {exc}"
+        ) from exc
+    if proc.returncode != 0:
+        diagnostics = envelope.get("diagnostics") or []
+        detail = (
+            "; ".join(json.dumps(d)[:300] for d in diagnostics[:5])
+            or proc.stderr[-800:]
+        )
+        raise RecreateError(
+            "engine_failed",
+            f"scene-render {args[0]} exited {proc.returncode}: {detail}",
+        )
+    return envelope
+
+
+def encode(engine: Path, scene_path: Path) -> JSON:
+    engine_json(engine, ["validate", str(scene_path)])
+    return engine_json(engine, ["encode", str(scene_path)])
+
+
+# --------------------------------------------------------------------------- pipeline
+
+
+def shot_fidelity(render: Path, reals: dict[float, np.ndarray]) -> float:
+    """Mean SSIM between the render and the source over the shot's sample instants."""
+    scores = [ssim_gray(frame_at(render, t), real) for t, real in reals.items()]
+    return float(np.mean(scores))
+
+
+def recreate(
+    evidence_path: Path,
+    source: Path | None,
+    out_dir: Path,
+    engine_path: Path | None = None,
+    fidelity: float = 0.95,
+) -> JSON:
+    """Author, render and refine a recreation; returns the recorded plan."""
+    if not 0 < fidelity <= 1:
+        raise RecreateError(
+            "invalid_argument", f"fidelity must be in (0, 1]: {fidelity}"
+        )
+    ev = load_evidence(evidence_path)
+    if source is not None:
+        ev.source = Path(source)
+    if not ev.source.is_file():
+        raise RecreateError("source_missing", f"Source video not found: {ev.source}")
+    engine = find_engine(engine_path)
+    out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    out_dir.chmod(0o700)
+    author = Author(ev, out_dir)
+    allow_source = ev.rights != "third-party"
+    plan = Plan(fidelity=fidelity)
+    reals: dict[int, dict[float, np.ndarray]] = {}
+    for shot in ev.shots:
+        reals[shot.index] = {
+            t: author.frame(t)
+            for t in sample_times(shot, frame_seconds=ev.frame_seconds)
+        }
+        exclude = [o.box for o in ev.overlays if shot.t0 - 1e-6 <= o.t0 < shot.t1]
+        bg = background(author.frame(shot.t0), exclude)
+        plan.shots.append(
+            ShotPlan(shot, "native", bg, reason="pass 1: every shot authored natively")
+        )
+    scene_path = out_dir / "recreate.scene.xml"
+    for pass_number in range(1, MAX_PASSES + 1):
+        plan.passes = pass_number
+        xml = author.build(plan)
+        old = os.umask(0o077)
+        try:
+            scene_path.write_bytes(xml)
+        finally:
+            os.umask(old)
+        result = encode(engine, scene_path)
+        render = out_dir / "recreate.mp4"
+        if not render.is_file():
+            raise RecreateError(
+                "engine_failed", f"encode reported success but {render} is missing"
+            )
+        changed = False
+        for p in plan.shots:
+            score = shot_fidelity(render, reals[p.shot.index])
+            if p.mode == "native":
+                p.native_ssim = round(score, 4)
+            if score >= fidelity or p.mode != "native" or pass_number == MAX_PASSES:
+                continue
+            still, moved = plate_fidelity(ev, p.shot, reals[p.shot.index])
+            p.plate_ssim, p.camera_ssim = round(still, 4), round(moved, 4)
+            if not allow_source:
+                p.reason = f"native SSIM {score:.3f} below {fidelity}; study mode keeps native authoring (no source pixels)"
+                continue
+            changed = True
+            if moved >= fidelity and moved > still:
+                p.mode, p.reason = (
+                    "plate+camera",
+                    f"native SSIM {score:.3f} below {fidelity}; measured camera over a still plate reaches {moved:.3f}",
+                )
+            elif still >= fidelity:
+                p.mode, p.reason = (
+                    "plate",
+                    f"native SSIM {score:.3f} below {fidelity}; still plate reaches {still:.3f}",
+                )
+            else:
+                p.mode, p.reason = (
+                    "footage",
+                    f"native SSIM {score:.3f}, plate {still:.3f}, camera {moved:.3f} all below {fidelity}; clipped source footage",
+                )
+        if not changed:
+            break
+    report = plan.to_json()
+    report.update(
+        scene=str(scene_path),
+        render=str(out_dir / "recreate.mp4"),
+        engine=str(engine),
+        fonts=author.font_matches,
+        dropped_texts=ev.dropped_texts,
+        encode=result.get("result"),
+        mcx=str(out_dir / "recreate.mcx.json"),
+    )
+    old = os.umask(0o077)
+    try:
+        (out_dir / "recreation.json").write_text(
+            json.dumps(report, indent=2, allow_nan=False) + "\n"
+        )
+    finally:
+        os.umask(old)
+    from mcx import export_mcx  # the exporter imports this module's contracts
+
+    report["mcx_summary"] = export_mcx(evidence_path, out_dir, ev.source, engine)
+    return report
