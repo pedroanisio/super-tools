@@ -33,7 +33,9 @@ bin/st-man video-rea
 moving sprites, loudness, silence and (offline, optional) a transcript.
 
 `recreate` authors the scene with the `sr_core` SDK and nothing in it is a
-copy of the source: flat backgrounds and panels become shapes, a textured
+copy of the source: flat backgrounds and panels become shapes, measured
+shapes keep their outline (rounded rectangles with their corner radius and an
+inside stroke, ellipses, polygons as closed paths), a textured
 background becomes a fitted linear gradient paint plus traced colour layers
 (k-means posterization at reduced resolution, contours as path shapes), OCR
 text becomes text assets in one font per text track (glyph-mask comparison
@@ -89,8 +91,9 @@ document, validated against the bundled
 [mcx-1.0.0.schema.json](mcx-1.0.0.schema.json) and a semantic subset
 (identifiers resolve, rationals are reduced, ranges fit their composition,
 every root node is in a pass, shots select a take, observations point at a
-hashed artifact). Rectangles, ellipses and path shapes map to MCX primitives
-with their path commands and fill rule; a gradient paint, which MCX cannot
+hashed artifact). Rectangles, rounded rectangles (corner radius), ellipses
+and path shapes map to MCX primitives with their path commands, fill rule,
+stroke colour and stroke width; a gradient paint, which MCX cannot
 express, becomes the mean stop colour on the node with the exact gradient
 kept under the `videorea.paint.gradient` extension. A document that fails
 either check, references an unknown paint or carries path data outside

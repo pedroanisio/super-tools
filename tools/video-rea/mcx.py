@@ -529,6 +529,10 @@ class Exporter:
                     shape["fillRule"] = element.get("fillRule", "nonzero")
                 if kind == "rounded-rect":
                     shape["cornerRadius"] = float(element.get("radius", 0))
+                stroke_width = float(element.get("strokeWidth", 0))
+                if stroke_width > 0:
+                    shape["stroke"] = colour(element.get("stroke", "#000000"))
+                    shape["strokeWidth"] = stroke_width
                 node["shape"] = shape
             elif element.tag == "group":
                 node_id, node = self._base_node(element, "group", parent)

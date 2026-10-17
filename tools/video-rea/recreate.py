@@ -180,6 +180,27 @@ class BoxKey:
     box: Box
 
 
+GEOMETRY_KINDS = ("rectangle", "rounded_rectangle", "ellipse", "polygon")
+
+
+@dataclass(frozen=True)
+class Geometry:
+    """A measured outline: the kind, the corner radius (rounded_rectangle) and the
+    polygon vertices in frame pixels (polygon)."""
+
+    kind: str
+    radius: float
+    points: tuple[tuple[float, float], ...]
+
+
+@dataclass(frozen=True)
+class Stroke:
+    """A measured outline stroke inside the shape's box."""
+
+    width: float
+    colour: tuple[int, int, int]
+
+
 @dataclass(frozen=True)
 class Track:
     kind: str
@@ -187,6 +208,8 @@ class Track:
     t1: float
     colour: tuple[int, int, int]
     keys: tuple[BoxKey, ...]
+    geometry: Geometry | None = None
+    stroke: Stroke | None = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +261,61 @@ def _colour(raw: Any) -> tuple[int, int, int]:
             "invalid_evidence", f"colour must have three channels: {raw!r}"
         )
     return tuple(int(min(255, max(0, round(float(v))))) for v in raw)  # type: ignore[return-value]
+
+
+def _length(raw: Any, name: str) -> float:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise RecreateError(
+            "invalid_evidence", f"{name} is not a number: {raw!r}"
+        ) from exc
+    if not math.isfinite(value) or value < 0:
+        raise RecreateError(
+            "invalid_evidence", f"{name} must be a finite non-negative number: {raw!r}"
+        )
+    return value
+
+
+def _geometry(raw: Any) -> Geometry | None:
+    """The optional measured outline of a shape finding, or a typed error."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or raw.get("type") not in GEOMETRY_KINDS:
+        raise RecreateError(
+            "invalid_evidence",
+            f"geometry.type must be one of {', '.join(GEOMETRY_KINDS)}: {raw!r}",
+        )
+    kind = str(raw["type"])
+    radius = _length(raw.get("radius_px", 0), "geometry.radius_px")
+    points: tuple[tuple[float, float], ...] = ()
+    if kind == "polygon":
+        vertices = raw.get("points")
+        if (
+            not isinstance(vertices, list)
+            or len(vertices) < 3
+            or any(not isinstance(v, list) or len(v) != 2 for v in vertices)
+        ):
+            raise RecreateError(
+                "invalid_evidence",
+                f"polygon geometry needs at least three [x, y] points: {vertices!r}",
+            )
+        points = tuple(
+            (_length(v[0], "geometry.points.x"), _length(v[1], "geometry.points.y"))
+            for v in vertices
+        )
+    return Geometry(kind, radius, points)
+
+
+def _stroke(raw: Any) -> Stroke | None:
+    """The optional measured outline stroke of a shape finding, or a typed error."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or "width_px" not in raw or "colour" not in raw:
+        raise RecreateError(
+            "invalid_evidence", f"stroke must carry width_px and colour: {raw!r}"
+        )
+    return Stroke(_length(raw["width_px"], "stroke.width_px"), _colour(raw["colour"]))
 
 
 def _time(raw: Any, name: str) -> float:
@@ -384,6 +462,8 @@ def load_evidence(path: Path) -> Evidence:
                         _time(f["t1"], f"{kind}.t1"),
                         _colour(value["colour"]),
                         boxes,
+                        _geometry(value.get("geometry")),
+                        _stroke(value.get("stroke")),
                     )
                 )
             elif kind == "audio":
@@ -1247,6 +1327,47 @@ def _animate(node: Any, prop: str, keys: list[tuple[float, float]]) -> None:
         track.add_key(time=round(t, 4), value=str(round(v, 3)))
 
 
+def _polygon_path(points: tuple[tuple[float, float], ...], origin: Box) -> str:
+    """A closed path of the polygon vertices in the shape's own box coordinates."""
+    moves = []
+    for i, (x, y) in enumerate(points):
+        px, py = _num(x - origin.x), _num(y - origin.y)
+        moves.append(f"{'M' if i == 0 else 'L'}{px} {py}")
+    return " ".join(moves) + " Z"
+
+
+def _num(value: float) -> str:
+    rounded = round(value, 2)
+    return str(int(rounded)) if rounded == int(rounded) else str(rounded)
+
+
+def shape_attributes(track: Track, box: Box) -> dict[str, Any]:
+    """The scene-render primitive for a measured shape: its kind, corner radius,
+    polygon path and inside stroke. Without geometry the shape is a rectangle."""
+    attrs: dict[str, Any] = dict(
+        shape="rect",
+        x=round(box.x, 2),
+        y=round(box.y, 2),
+        width=round(box.w, 2),
+        height=round(box.h, 2),
+    )
+    geometry = track.geometry
+    if geometry is not None and geometry.kind == "rounded_rectangle":
+        attrs["shape"] = "rounded-rect"
+        attrs["radius"] = min(geometry.radius, box.w / 2, box.h / 2)
+    elif geometry is not None and geometry.kind == "ellipse":
+        attrs["shape"] = "ellipse"
+    elif geometry is not None and geometry.kind == "polygon":
+        attrs["shape"] = "path"
+        attrs["path"] = _polygon_path(geometry.points, box)
+        attrs["fillRule"] = "nonzero"
+    if track.stroke is not None and track.stroke.width > 0:
+        attrs["stroke"] = _hex(track.stroke.colour)
+        attrs["strokeWidth"] = _num(track.stroke.width)
+        attrs["strokePosition"] = "inside"
+    return attrs
+
+
 class Author:
     """Build one scene document from evidence and a plan with the sr_core SDK."""
 
@@ -1548,22 +1669,25 @@ class Author:
             t0, t1 = _snap(track.t0, track.t1 + ev.frame_seconds, shot)
             first = keys_[0].box
             if track.kind == "shape":
+                attrs = shape_attributes(track, first)
                 node = parent.add_shape(
                     id=f"{prefix}-shape{j + 1}",
                     name="measured shape",
-                    shape="rect",
-                    x=round(first.x, 2),
-                    y=round(first.y, 2),
-                    width=round(first.w, 2),
-                    height=round(first.h, 2),
                     fill=_hex(track.colour),
                     start=round(t0, 4),
                     end=round(t1, 4),
+                    **attrs,
                 )
-                _animate(node, "x", [(k.t, k.box.x) for k in keys_])
-                _animate(node, "y", [(k.t, k.box.y) for k in keys_])
-                _animate(node, "width", [(k.t, k.box.w) for k in keys_])
-                _animate(node, "height", [(k.t, k.box.h) for k in keys_])
+                if attrs["shape"] == "path":
+                    # A traced polygon is its outline; moving it is the only
+                    # animation its vertices support.
+                    _animate(node, "x", [(k.t, k.box.x) for k in keys_])
+                    _animate(node, "y", [(k.t, k.box.y) for k in keys_])
+                else:
+                    _animate(node, "x", [(k.t, k.box.x) for k in keys_])
+                    _animate(node, "y", [(k.t, k.box.y) for k in keys_])
+                    _animate(node, "width", [(k.t, k.box.w) for k in keys_])
+                    _animate(node, "height", [(k.t, k.box.h) for k in keys_])
             else:
                 if ev.rights == "third-party":
                     node = parent.add_shape(

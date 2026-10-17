@@ -18,6 +18,8 @@
 #     sprites, loudness, silence and optional offline transcription.
 #     recreate authors recreate.scene.xml with the sr_core SDK from that evidence
 #     as a fully procedural scene: flat backgrounds and panels as shapes,
+#     measured shapes with their outline (rounded rectangles with corner radius
+#     and inside stroke, ellipses, polygons as closed paths),
 #     textured backgrounds as a fitted gradient paint plus traced colour layers
 #     (path shapes vectorized at reduced resolution), OCR text as text assets
 #     in one font per track (the best match over several probed instants, OCR

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -276,6 +277,58 @@ class EvidenceTests(Base):
         self.assertEqual([t.kind for t in ev.tracks], ["shape", "sprite"])
         self.assertEqual(ev.transcript[0].text, " hello ")
         self.assertFalse(ev.has_audio)
+
+    def test_shape_geometry_and_stroke_are_typed(self):
+        # V1g-a shape findings carry the measured outline (rectangle,
+        # rounded_rectangle with radius_px, ellipse, polygon with points) and an
+        # optional stroke (width_px, colour). Both are optional and both are
+        # validated: a shape with an unknown outline or a negative width is
+        # evidence the author cannot act on.
+        document = evidence_document()
+        shape = next(f for f in document["findings"] if f["kind"] == "shape")
+        ev = load_evidence(self.write_evidence(document))
+        self.assertIsNone(ev.tracks[0].geometry)
+        self.assertIsNone(ev.tracks[0].stroke)
+        shape["value"]["geometry"] = dict(type="rounded_rectangle", radius_px=7.0)
+        shape["value"]["stroke"] = dict(width_px=4, colour=[17.5, 12.0, 17.5])
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(
+            ev.tracks[0].geometry, R.Geometry("rounded_rectangle", 7.0, ())
+        )
+        self.assertEqual(ev.tracks[0].stroke, R.Stroke(4.0, (18, 12, 18)))
+        shape["value"]["geometry"] = dict(
+            type="polygon", points=[[10, 10], [15, 10], [12, 15]]
+        )
+        ev = load_evidence(self.write_evidence(document))
+        assert ev.tracks[0].geometry is not None
+        self.assertEqual(
+            ev.tracks[0].geometry.points, ((10.0, 10.0), (15.0, 10.0), (12.0, 15.0))
+        )
+        bad_geometry = (
+            dict(type="blob"),
+            dict(type="rounded_rectangle", radius_px=-1),
+            dict(type="rounded_rectangle", radius_px="wide"),
+            dict(type="polygon", points=[[0, 0], [1, 1]]),
+            dict(type="polygon", points=[[0, 0, 0], [1, 1], [2, 2]]),
+            "rectangle",
+        )
+        for bad in bad_geometry:
+            shape["value"]["geometry"] = bad
+            with self.assertRaises(RecreateError, msg=repr(bad)) as ctx:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(ctx.exception.code, "invalid_evidence")
+        shape["value"]["geometry"] = dict(type="rectangle")
+        bad_stroke = (
+            dict(width_px=-1, colour=[0, 0, 0]),
+            dict(width_px=2),
+            dict(width_px="thin", colour=[0, 0, 0]),
+            3,
+        )
+        for bad in bad_stroke:
+            shape["value"]["stroke"] = bad
+            with self.assertRaises(RecreateError, msg=repr(bad)) as ctx:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(ctx.exception.code, "invalid_evidence")
 
     def test_unidentifiable_camera_keeps_the_shot_still(self):
         document = evidence_document()
@@ -575,10 +628,17 @@ class AuthorTests(Base):
         return self.clip(frames, audio=True)
 
     def build(
-        self, rights: str, modes: list[str], allow_raster: bool = False
+        self,
+        rights: str,
+        modes: list[str],
+        allow_raster: bool = False,
+        shape_value: dict | None = None,
     ) -> tuple[str, R.Author, Plan]:
         source = self.source()
         document = evidence_document(rights=rights, source=str(source))
+        if shape_value is not None:
+            shape = next(f for f in document["findings"] if f["kind"] == "shape")
+            shape["value"].update(shape_value)
         document["findings"][8]["value"]["streams"] = [
             dict(index=1, codec_type="audio")
         ]
@@ -621,6 +681,62 @@ class AuthorTests(Base):
         self.assertEqual(
             stat.S_IMODE((self.dir / "out/assets/audio.wav").stat().st_mode), 0o600
         )
+
+    def shape_node(self, xml: str) -> ET.Element:
+        node = ET.fromstring(xml).find(".//shape[@name='measured shape']")
+        assert node is not None
+        return node
+
+    def test_measured_geometry_authors_native_primitives(self):
+        # A measured outline is authored as the engine's own primitive, not as
+        # a plain rectangle: rounded cards keep their radius and their outline
+        # as an inside stroke (the measured box is the outer bound), ellipses
+        # are ellipses, polygons are a closed path in box coordinates.
+        xml, _, _ = self.build(
+            "own",
+            ["native", "native"],
+            shape_value=dict(
+                geometry=dict(type="rounded_rectangle", radius_px=2.5),
+                stroke=dict(width_px=1, colour=[17, 12, 17]),
+            ),
+        )
+        node = self.shape_node(xml)
+        self.assertEqual(node.get("shape"), "rounded-rect")
+        self.assertEqual(node.get("radius"), "2.5")
+        self.assertEqual(node.get("stroke"), "#110c11")
+        self.assertEqual(node.get("strokeWidth"), "1")
+        self.assertEqual(node.get("strokePosition"), "inside")
+        self.assertEqual(node.get("fill"), "#0000ff")
+        self.assertEqual(
+            {a.get("property") for a in node.findall("animate")}, {"width", "height"}
+        )
+        xml, _, _ = self.build(
+            "third-party",
+            ["native", "native"],
+            shape_value=dict(geometry=dict(type="ellipse")),
+        )
+        node = self.shape_node(xml)
+        self.assertEqual(node.get("shape"), "ellipse")
+        self.assertIsNone(node.get("stroke"))
+        xml, _, _ = self.build(
+            "own",
+            ["native", "native"],
+            shape_value=dict(
+                geometry=dict(type="polygon", points=[[10, 10], [15, 10], [12, 15]])
+            ),
+        )
+        node = self.shape_node(xml)
+        self.assertEqual(node.get("shape"), "path")
+        self.assertEqual(node.get("path"), "M0 0 L5 0 L2 5 Z")
+        self.assertEqual((node.get("x"), node.get("y")), ("10", "10"))
+        # A traced polygon has no size to animate; its path is the outline.
+        self.assertEqual(node.findall("animate"), [])
+        xml, _, _ = self.build(
+            "own",
+            ["native", "native"],
+            shape_value=dict(geometry=dict(type="rectangle")),
+        )
+        self.assertEqual(self.shape_node(xml).get("shape"), "rect")
 
     def test_background_fit_excludes_every_measured_element(self):
         # The gradient medians and the traced residual must not see panels,
@@ -1541,6 +1657,22 @@ class McxTests(Base):
             >= {"video-rea", "ffmpeg", "scene-render"},
             True,
         )
+
+    def test_stroked_rounded_rect_exports_stroke_and_corner_radius(self):
+        plain = 'shape="rect" width="10" height="5" fill="#c80a0a80"'
+        self.assertIn(plain, self.SCENE)
+        scene = self.SCENE.replace(
+            plain,
+            'shape="rounded-rect" radius="2" stroke="#000000" strokeWidth="1" '
+            'strokePosition="inside" width="10" height="5" fill="#c80a0a80"',
+        )
+        document = self.exporter(scene).document()
+        self.assertEqual(X.validate_mcx(document), [])
+        shape = document["compositions"]["main"]["nodes"]["box"]["shape"]
+        self.assertEqual(shape["primitive"], "rectangle")
+        self.assertEqual(shape["cornerRadius"], 2.0)
+        self.assertEqual(shape["stroke"]["rgba"], [0.0, 0.0, 0.0, 1.0])
+        self.assertEqual(shape["strokeWidth"], 1.0)
 
     def test_study_mode_export_has_no_source_material(self):
         source = self.clip(self.motion_graphics(), audio=True)
