@@ -303,6 +303,11 @@ def load_evidence(path: Path) -> Evidence:
             kind, value = f["kind"], f["value"]
             if kind == "camera":
                 shot = next(s for s in shots if abs(s.t0 - float(f["t0"])) < 1e-6)
+                if value.get("identifiable", True) is False:
+                    # measure could not identify a camera; a fit it reports
+                    # anyway is not evidence of motion, so the shot stays still
+                    cameras[shot.index] = []
+                    continue
                 cameras[shot.index] = [
                     CameraKey(
                         _time(k["t"], "camera.t"),

@@ -276,6 +276,19 @@ class EvidenceTests(Base):
         self.assertEqual(ev.transcript[0].text, " hello ")
         self.assertFalse(ev.has_audio)
 
+    def test_unidentifiable_camera_keeps_the_shot_still(self):
+        document = evidence_document()
+        camera = document["findings"][3]["value"]
+        camera["identifiable"] = False
+        camera["reason"] = "Camera not identifiable: textured support too small."
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.cameras[0], [])
+        self.assertFalse(camera_moves(ev.cameras[0]))
+        camera["identifiable"] = True
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(len(ev.cameras[0]), 2)
+        self.assertTrue(camera_moves(ev.cameras[0]))
+
     def test_malformed_documents_raise_typed_errors(self):
         cases = {
             "schema": evidence_document(schema="other/1"),
