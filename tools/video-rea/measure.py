@@ -425,6 +425,42 @@ def _texture(frame: np.ndarray) -> np.ndarray:
     )
 
 
+def _registration_texture(frame: np.ndarray) -> np.ndarray:
+    """Include dense fine noise that downsampling removes from edge texture.
+
+    Nine-pixel neighbourhood high-pass energy above two squared display levels,
+    eroded by nine pixels, requires distributed detail, not an isolated edge.
+    Sigma-six RGB noise retains about 3--4 squared levels at analysis resolution;
+    flat fields, smooth gradients and near-flat quantization do not qualify.
+    """
+    gray = frame.astype(np.float32).mean(axis=2)
+    high = gray - cv2.GaussianBlur(gray, (5, 5), 0)
+    fine = cv2.erode(
+        (cv2.blur(high * high, (9, 9)) > 2).astype(np.uint8),
+        np.ones((9, 9), np.uint8),
+    )
+    return np.maximum(_texture(frame), fine)
+
+
+def _camera_texture(frames: list[np.ndarray]) -> np.ndarray:
+    """Admit fine texture only when identity already explains its majority.
+
+    Moving-camera registration retains the dense-texture criterion: stationary
+    graphic outlines must not seed a photographic camera fit. Fine noise adds
+    support only when at least 12% of the image, and 75% of that fine detail,
+    repeats within two display levels throughout the sampled shot.
+    """
+    texture = _texture(frames[0])
+    fine = _registration_texture(frames[0]) > 0
+    stable = np.ones(fine.shape, bool)
+    for frame in frames[1:]:
+        stable &= np.max(np.abs(frame.astype(float) - frames[0]), axis=2) <= 2
+    persistent = float(np.mean(fine & stable))
+    if persistent >= 0.12 and persistent >= float(np.mean(fine)) * 0.75:
+        return np.maximum(texture, fine.astype(np.uint8))
+    return texture
+
+
 def _shared_background(a: np.ndarray, b: np.ndarray) -> bool:
     """Veto foreground-only boundaries on a persistent dominant flat field."""
     textures = [_texture(frame) for frame in (a, b)]
@@ -470,7 +506,7 @@ def camera_exclusions(frames: list[np.ndarray], mask: np.ndarray) -> np.ndarray:
         axis=0,
     )
     fixed = stable & (gradient > 30)
-    textured = _texture(frames[0]) > 0
+    textured = _camera_texture(frames) > 0
     fixed_mask = cv2.dilate(fixed.astype(np.uint8), np.ones((3, 3), np.uint8))
     remaining = cv2.erode(
         ((mask == 0) & (fixed_mask == 0)).astype(np.uint8), np.ones((9, 9), np.uint8)
@@ -517,7 +553,12 @@ def refine_box(frame: np.ndarray, box: list[int], colour: list[float]) -> list[i
 def refine_panel(frame: np.ndarray, box: list[int], pad: int = 8) -> list[int]:
     """Locate straight rectangle boundaries by median edge contrast."""
     x, y, w, h = box
-    gray = frame.astype(float).mean(axis=2)
+    # Edge searches inspect only the box and its padding. Preserve the exact
+    # stencil while avoiding full-resolution image derivatives for every key.
+    origin_x, origin_y = max(0, x - pad - 1), max(0, y - pad - 1)
+    tile = frame[origin_y : y + h + pad + 2, origin_x : x + w + pad + 2]
+    x, y = x - origin_x, y - origin_y
+    gray = tile.astype(float).mean(axis=2)
     dx = np.abs(np.diff(gray, axis=1))
     dy = np.abs(np.diff(gray, axis=0))
 
@@ -534,7 +575,7 @@ def refine_panel(frame: np.ndarray, box: list[int], pad: int = 8) -> list[int]:
     right = edge(dx, x + w, y + 3, y + h - 3, True)
     top = edge(dy, y, x + 3, x + w - 3, False)
     bottom = edge(dy, y + h, x + 3, x + w - 3, False)
-    return [left, top, max(1, right - left), max(1, bottom - top)]
+    return [origin_x + left, origin_y + top, max(1, right - left), max(1, bottom - top)]
 
 
 SELECT_TERMS_PER_PASS = 40
@@ -854,14 +895,38 @@ def camera(
     reference = cv2.cvtColor(frames[0], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
     valid = cv2.erode(((1 - mask) * 255).astype(np.uint8), np.ones((9, 9), np.uint8))
     keys = [dict(t=times[0], scale=1.0, rotation=0.0, tx=0.0, ty=0.0, correlation=1.0)]
-    support = float(np.mean((_texture(frames[0]) > 0) & (valid > 0)))
+    texture = _camera_texture(frames) > 0
+    supported = texture & (valid > 0)
+    support = float(np.mean(supported))
+    dense_support = float(np.mean(texture))
+    # Identity is independently testable on a persistent textured majority.
+    # Exclude changing foreground before assessing its residual; require 75% of
+    # registration support to survive, so a small fixed graphic cannot certify
+    # an otherwise moving view.
+    delta = np.max(
+        np.stack([np.max(np.abs(f.astype(float) - frames[0]), axis=2) for f in frames]),
+        axis=0,
+    )
+    persistent = supported & (delta <= 2)
+    static_support = float(np.mean(persistent))
+    static = static_support >= 0.12 and static_support >= support * 0.75
     limits = []
-    if float(np.mean(_texture(frames[0]))) < 0.12 or support < 0.01:
-        limits.append(
-            "Camera not identifiable: textured non-graphics registration support is too small (12% dense texture, 1% unmasked support required)."
-        )
+    if dense_support < 0.12 or support < 0.01:
+        failures = []
+        if support < 0.01:
+            failures.append(f"textured support {support:.1%} < 1% required")
+        if dense_support < 0.12:
+            failures.append(f"dense texture {dense_support:.1%} < 12% required")
+        limits.append("Camera not identifiable: " + "; ".join(failures) + ".")
+    if static:
+        for frame, t in zip(frames[1:], times[1:]):
+            gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+            correlation = float(
+                np.corrcoef(reference[persistent], gray[persistent])[0, 1]
+            )
+            keys.append(dict(keys[0], t=t, correlation=correlation))
     last: np.ndarray = np.eye(2, 3, dtype=np.float32)
-    for f, t in zip(frames[1:] if not limits else [], times[1:]):
+    for f, t in zip(frames[1:] if not limits and not static else [], times[1:]):
         target = cv2.cvtColor(f, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
         try:
             corr, last = _similarity(reference, target, valid, last)
@@ -900,9 +965,18 @@ def camera(
         rotation_dropped=small_rotation,
         rotation_threshold_degrees=0.05,
         identifiable=not limits,
-        reason="; ".join(limits)
+        reason=(
+            f"Textured registration support {support:.1%} (1% required); "
+            + "; ".join(limits)
+        )
         if limits
-        else "Sufficient textured support and consistent similarity registration.",
+        else (
+            f"Static identity: persistent textured support {static_support:.1%} >= 12% required; "
+            f"identity residual {float(np.max(delta[persistent])):.2f}/255 <= 2/255 "
+            "on at least 75% of registration support."
+            if static
+            else f"Textured support {support:.1%} >= 1% required; consistent similarity registration."
+        ),
         textured_support_fraction=support,
     )
     return keys, metric, limits
@@ -1555,7 +1629,7 @@ def _rigid_sprite(track: JSON, frames: list[np.ndarray], times: list[float]) -> 
     keys = track["value"]["keys"]
     area = max(k["box"][2] * k["box"][3] for k in keys)
     complete = [k for k in keys if k["box"][2] * k["box"][3] >= area * 0.8]
-    if len(complete) < 3:
+    if len(complete) < 3 or complete[-1]["t"] - complete[0]["t"] < 0.2:
         return False
     selected = [
         complete[i]
@@ -1599,9 +1673,66 @@ def events(
     OCR envelopes are excluded before segmentation. Uniform fills are recovered
     from the current image, so a disappearing strip never becomes the bar box.
     """
-    baseline: np.ndarray = frames[0].astype(np.float32)
-    # Global plate colour support rejects misregistration of existing photo
-    # texture while retaining newly introduced foreground colours.
+    reference: np.ndarray = frames[0].astype(np.float32)
+    h, w = reference.shape[:2]
+
+    def transform(t: float) -> np.ndarray:
+        vals = (
+            {
+                name: float(
+                    np.interp(
+                        t, [k["t"] for k in camera_keys], [k[name] for k in camera_keys]
+                    )
+                )
+                for name in ("scale", "rotation", "tx", "ty")
+            }
+            if camera_keys
+            else dict(scale=1.0, rotation=0.0, tx=0.0, ty=0.0)
+        )
+        angle = math.radians(vals["rotation"])
+        aa, bb = vals["scale"] * math.cos(angle), vals["scale"] * math.sin(angle)
+        return np.array([[aa, -bb, vals["tx"]], [bb, aa, vals["ty"]]], dtype=np.float32)
+
+    # Odd, bounded sampling limits memory and avoids averaging two appearances.
+    sample = np.unique(np.linspace(0, len(frames) - 1, min(25, len(frames)), dtype=int))
+    registered = [
+        cv2.warpAffine(
+            frames[i].astype(np.float32),
+            cv2.invertAffineTransform(transform(times[i])),
+            (w, h),
+            borderMode=cv2.BORDER_REFLECT,
+        )
+        for i in sample
+    ]
+    # Reflected warp borders are synthetic pixels, not background evidence.
+    # Only the common observed footprint supports median-based segmentation.
+    common = np.ones((h, w), np.uint8)
+    for i in sample:
+        common &= cv2.warpAffine(
+            np.ones((h, w), np.uint8),
+            cv2.invertAffineTransform(transform(times[i])),
+            (w, h),
+            flags=cv2.INTER_NEAREST,
+        )
+        # A fixed translucent overlay can be registered as a composite only
+        # where every sample has the same covered/uncovered status.
+        registered_mask = cv2.warpAffine(
+            mask,
+            cv2.invertAffineTransform(transform(times[i])),
+            (w, h),
+            flags=cv2.INTER_NEAREST,
+        )
+        common &= (registered_mask == mask).astype(np.uint8)
+    common = cv2.erode(common, np.ones((3, 3), np.uint8))
+    samples = np.stack(registered)
+    baseline = np.median(samples, axis=0).astype(np.float32)
+    # Registration/interpolation spread is background uncertainty, not motion
+    # evidence. A robust MAD keeps minority foreground out of this tolerance.
+    tolerance = np.maximum(
+        25, 4 * np.median(np.abs(samples - baseline), axis=0).max(axis=2)
+    )
+    # The first observation complements the median for long-lived late reveals.
+    # Their pixels can occupy the temporal majority, unlike a travelling asset.
     palette: np.ndarray = np.zeros((16, 16, 16), np.uint8)
     bins: np.ndarray = (frames[0] // 16).reshape(-1, 3)
     palette[bins[:, 0], bins[:, 1], bins[:, 2]] = 1
@@ -1614,6 +1745,15 @@ def events(
             for k in range(3)
         ]
     )
+    model_bins = np.clip(baseline, 0, 255).astype(np.uint8) // 16
+    late_fill = (
+        palette[model_bins[:, :, 0], model_bins[:, :, 1], model_bins[:, :, 2]] == 0
+    )
+    baseline = np.where(late_fill[:, :, None], reference, baseline)
+    # A one-analysis-pixel registration error can expose either side of a
+    # background edge. Require foreground to exceed that local colour range.
+    lower = cv2.erode(baseline, np.ones((3, 3), np.uint8))
+    upper = cv2.dilate(baseline, np.ones((3, 3), np.uint8))
     h, w = baseline.shape[:2]
     excluded = np.zeros((h, w), np.uint8)
     overlay_excluded = np.zeros((h, w), np.uint8)
@@ -1639,39 +1779,52 @@ def events(
     tracks: list[JSON] = []
     for index, (frame, t) in enumerate(zip(frames, times)):
         f: np.ndarray = frame.astype(np.float32)
-        expected = baseline
-        if camera_keys and len(camera_keys) > 1:
-            vals = {
-                name: float(
-                    np.interp(
-                        t, [k["t"] for k in camera_keys], [k[name] for k in camera_keys]
-                    )
+        colour_cache: dict[tuple[float, ...], np.ndarray] = {}
+
+        def colour_pixels(colour: np.ndarray) -> np.ndarray:
+            """Reuse exact per-frame colour selections with bounded storage."""
+            key = tuple(float(v) for v in colour)
+            if key not in colour_cache:
+                if len(colour_cache) >= 32:
+                    colour_cache.pop(next(iter(colour_cache)))
+                colour_cache[key] = np.max(np.abs(f - colour), axis=2) < 8
+            return colour_cache[key]
+
+        matrix = transform(t)
+        first = cv2.warpAffine(reference, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
+        first = np.where(mask[:, :, None] > 0, reference, first)
+        valid_warp = cv2.warpAffine(np.ones((h, w), np.uint8), matrix, (w, h))
+        allowed = (excluded == 0) & ((overlay_excluded == 0) | (np.ptp(f, axis=2) > 50))
+        observed = cv2.warpAffine(common, matrix, (w, h), flags=cv2.INTER_NEAREST)
+        uncertainty = cv2.warpAffine(
+            tolerance, matrix, (w, h), borderMode=cv2.BORDER_REFLECT
+        )
+        low = cv2.warpAffine(lower, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
+        high = cv2.warpAffine(upper, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
+        residual = np.maximum(low - f, f - high).max(axis=2)
+        region_cache: dict[tuple[float, ...], tuple[np.ndarray, np.ndarray]] = {}
+
+        def colour_regions(colour: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            """Cache compact labels/stats, not full-frame masks per component."""
+            key = tuple(float(v) for v in colour)
+            if key not in region_cache:
+                if len(region_cache) >= 32:
+                    region_cache.pop(next(iter(region_cache)))
+                _, labels, stats, _ = cv2.connectedComponentsWithStats(
+                    (colour_pixels(colour) & allowed).astype(np.uint8)
                 )
-                for name in ("scale", "rotation", "tx", "ty")
-            }
-            angle = math.radians(vals["rotation"])
-            aa, bb = vals["scale"] * math.cos(angle), vals["scale"] * math.sin(angle)
-            matrix = np.float32([[aa, -bb, vals["tx"]], [bb, aa, vals["ty"]]])
-            warped = cv2.warpAffine(
-                baseline, matrix, (w, h), borderMode=cv2.BORDER_REFLECT
-            )
-            expected = np.where(mask[:, :, None] > 0, baseline, warped)
-        valid_warp = np.ones((h, w), np.uint8)
-        if camera_keys and len(camera_keys) > 1:
-            valid_warp = cv2.warpAffine(valid_warp, matrix, (w, h))
-        colour_bins: np.ndarray = frame // 16
-        novel = (
-            palette[colour_bins[:, :, 0], colour_bins[:, :, 1], colour_bins[:, :, 2]]
-            == 0
-        )
-        allowed = (excluded == 0) & (
-            (overlay_excluded == 0) | (novel & (np.ptp(f, axis=2) > 50))
-        )
+                region_cache[key] = (labels, stats)
+            return region_cache[key]
+
+        median_changed = (residual > uncertainty) & (observed > 0)
+        first_changed = np.max(np.abs(f - first), axis=2) > 25
+        # Preserve the late-reveal detector when a new fill occupies the
+        # temporal majority. Novelty only supplements the background residual;
+        # it never gates a foreground region measured against the median.
+        bins = frame // 16
+        novel = palette[bins[:, :, 0], bins[:, :, 1], bins[:, :, 2]] == 0
         changed = (
-            (np.max(np.abs(f - expected), axis=2) > 25)
-            & allowed
-            & (valid_warp > 0)
-            & novel
+            (median_changed | (first_changed & novel)) & allowed & (valid_warp > 0)
         )
         seeds = _components(
             cv2.morphologyEx(
@@ -1696,14 +1849,21 @@ def events(
                 if float(np.max(np.std(f[region], axis=0))) < 1 and support < 0.2:
                     colours.append((colour, [0, 0, w, h]))
         for colour, prior_box in colours:
-            coloured = (np.max(np.abs(f - colour), axis=2) < 8) & allowed
-            seeds += [
-                (box, region)
-                for box, region in _components(coloured, 4)
-                if box[2] * box[3] < h * w * 0.65 and _overlap(prior_box, box) > 0.1
-            ]
+            labels, stats = colour_regions(colour)
+            for label_value in np.flatnonzero(stats[1:, 4] >= 4).tolist():
+                label = int(label_value) + 1
+                box = list(map(int, stats[label, :4]))
+                if box[2] * box[3] < h * w * 0.65 and _overlap(prior_box, box) > 0.1:
+                    seeds.append((box, labels == label))
         detections: list[JSON] = []
+        seen: dict[tuple[int, ...], list[np.ndarray]] = {}
         for box, component in seeds:
+            signature = tuple(box)
+            if any(
+                np.array_equal(component, prior) for prior in seen.get(signature, [])
+            ):
+                continue
+            seen.setdefault(signature, []).append(component)
             x, y, bw, bh = box
             if bw * bh > h * w * 0.65:
                 continue
@@ -1713,15 +1873,17 @@ def events(
             colour = np.median(pixels, axis=0)
             uniform = float(np.mean(np.max(np.abs(pixels - colour), axis=1) < 8))
             if uniform > 0.85:
-                coloured = (np.max(np.abs(f - colour), axis=2) < 8) & allowed
-                matches = [
-                    (int(np.sum(region & component)), candidate, region)
-                    for candidate, region in _components(coloured, 4)
-                ]
-                if matches:
-                    count, box, component = max(matches, key=lambda item: item[0])
-                    if not count:
+                if np.mean(colour_pixels(colour)) > 0.2:
+                    continue
+                labels, stats = colour_regions(colour)
+                eligible: np.ndarray = np.flatnonzero(stats[1:, 4] >= 4) + 1
+                if len(eligible):
+                    counts = np.bincount(labels[component], minlength=len(stats))
+                    label = int(eligible[np.argmax(counts[eligible])])
+                    if not counts[label]:
                         continue
+                    box = list(map(int, stats[label, :4]))
+                    component = labels == label
             x, y, bw, bh = box
             if bw * bh > h * w * 0.65:
                 continue
@@ -1731,7 +1893,7 @@ def events(
                 min(bw, bh) < 3 or bw * bh < 20 or max(bw, bh) > 30 * min(bw, bh)
             ):
                 continue
-            if index == 0 and (kind != "shape" or bw * bh < 64):
+            if index == 0 and kind == "sprite" and np.mean(changed[component]) < 0.5:
                 continue
             if any(
                 _overlap(d["box"], box) > 0.8
@@ -1749,8 +1911,7 @@ def events(
         accepted: list[JSON] = []
         for detection in detections:
             if any(
-                d["kind"] == "shape"
-                and _overlap(
+                _overlap(
                     [
                         d["box"][0] - 3,
                         d["box"][1] - 3,
@@ -1759,7 +1920,7 @@ def events(
                     ],
                     detection["box"],
                 )
-                > 0.15
+                > (0.15 if d["kind"] == "shape" else 0.9)
                 for d in accepted
             ):
                 continue
@@ -1792,7 +1953,7 @@ def events(
                     [
                         "Overlapping or occluded regions can merge; colour and connectivity determine identity.",
                         "Appearance and reveal are bounded by decoded frame timestamps.",
-                        "Foreground colours already present in the reference palette can be missed; nearby same-colour strokes can merge.",
+                        "Temporal-majority foreground can contaminate the median; nearby same-colour strokes can merge.",
                     ],
                 )
                 tracks.append(track)
@@ -1808,6 +1969,13 @@ def events(
         if len(tr["value"]["keys"]) >= 3
         and (tr["kind"] != "sprite" or tr["t1"] - tr["t0"] >= 0.2)
         and (tr["kind"] != "sprite" or _rigid_sprite(tr, frames, times))
+        and (
+            tr["t0"] > times[0]
+            # A later shot boundary is also an interval-relative appearance;
+            # retain its solid primitives (e.g. bars introduced by a cut).
+            or (tr["kind"] == "shape" and times[0] > 0)
+            or np.max(np.ptp([k["box"] for k in tr["value"]["keys"]], axis=0)) > 2
+        )
     ]
     for track in tracks:
         keys = track["value"]["keys"]
