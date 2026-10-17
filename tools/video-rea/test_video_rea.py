@@ -454,7 +454,9 @@ class VideoReaTests(unittest.TestCase):
         keys, metric, limits = camera(frames, [0, 0.5, 1], np.zeros((48, 64), np.uint8))
         self.assertEqual(len(keys), 1)
         self.assertEqual(metric["estimated_frames"], 1)
-        self.assertEqual(len(limits), 2)
+        self.assertTrue(limits)
+        self.assertFalse(metric["identifiable"])
+        self.assertIn("registration support", metric["reason"])
 
     def test_transcript_offline_local_model_and_failure(self):
         path = self.dir / "tone.wav"

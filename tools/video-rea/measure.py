@@ -196,7 +196,9 @@ def _components(
     ]
 
 
-def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
+def overlays(
+    frames: list[np.ndarray], box_tolerance: float = 2.0
+) -> tuple[np.ndarray, list[JSON]]:
     """Locate static rectangular fills by temporal attenuation and stable edges.
 
     Alpha's initial estimate uses local high-frequency energy. The camera pass
@@ -301,6 +303,8 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
     for box in sorted(candidates, key=lambda b: b[2] * b[3], reverse=True):
         box = refine_panel(frames[0], box, 2)
         x, y, bw, bh = box
+        if not _stable_panel(frames, box, box_tolerance):
+            continue
         if np.mean(mask[y : y + bh, x : x + bw]) > 0.5:
             continue
         # Compare interior texture to a surrounding ring, removing boundaries.
@@ -372,6 +376,84 @@ def overlays(frames: list[np.ndarray]) -> tuple[np.ndarray, list[JSON]]:
     return mask, result
 
 
+def _stable_panel(
+    frames: list[np.ndarray], box: list[int], tolerance: float = 2.0
+) -> bool:
+    """Require fixed edges and mean RGB within 8/255 over the whole lifetime.
+
+    Colour is the interior mean, excluding a two-pixel boundary. Translucent
+    plates can vary within this tolerance; stronger variation is unidentifiable
+    as a fixed fill here. Edge tolerance is supplied in analysis-pixel units.
+    """
+    colours = [_panel_colour(frame, box, tolerance) for frame in frames]
+    if any(colour is None for colour in colours):
+        return False
+    return bool(np.max(np.ptp(colours, axis=0)) <= 8)
+
+
+def _panel_colour(
+    frame: np.ndarray, box: list[int], tolerance: float
+) -> np.ndarray | None:
+    """Observe one panel in a padded crop, rejecting a displaced boundary."""
+    x, y, w, h = box
+    left, top = max(0, x - 8), max(0, y - 8)
+    tile = frame[top : y + h + 8, left : x + w + 8]
+    measured = refine_panel(tile, [x - left, y - top, w, h], 4)
+    edges = np.array(
+        [
+            measured[0] + left,
+            measured[1] + top,
+            measured[0] + left + measured[2],
+            measured[1] + top + measured[3],
+        ]
+    )
+    if np.max(np.abs(edges - [x, y, x + w, y + h])) > tolerance:
+        return None
+    pixels = frame[y + 2 : y + h - 2, x + 2 : x + w - 2]
+    return pixels.mean(axis=(0, 1)) if pixels.size else None
+
+
+def _texture(frame: np.ndarray) -> np.ndarray:
+    """Dense local texture, eroded to exclude isolated glyph and graphic edges."""
+    gray = frame.astype(np.float32).mean(axis=2)
+    variance = np.maximum(
+        0, cv2.blur(gray * gray, (5, 5)) - cv2.blur(gray, (5, 5)) ** 2
+    )
+    contrast = float(np.clip(np.mean(gray) / 128, 0.15, 1))
+    return cv2.erode(
+        (variance > 9 * contrast**2).astype(np.uint8), np.ones((5, 5), np.uint8)
+    )
+
+
+def _shared_background(a: np.ndarray, b: np.ndarray) -> bool:
+    """Veto foreground-only boundaries on a persistent dominant flat field."""
+    textures = [_texture(frame) for frame in (a, b)]
+    # Shared letterboxing is not evidence that the photographic views agree.
+    if all(float(texture.mean()) > 0.4 for texture in textures):
+        return False
+    unchanged = np.max(np.abs(a.astype(float) - b), axis=2) < 8
+    if (
+        min(float(texture.mean()) for texture in textures) < 0.12
+        and np.mean(unchanged & (textures[0] == 0) & (textures[1] == 0)) > 0.25
+    ):
+        return True
+    colours = []
+    for frame, texture in zip((a, b), textures):
+        quantized: np.ndarray = (frame // 8).astype(np.int32)
+        bins = quantized[:, :, 0] * 1024 + quantized[:, :, 1] * 32 + quantized[:, :, 2]
+        counts = np.bincount(bins[texture == 0], minlength=32768)
+        supported = np.flatnonzero(counts >= frame.shape[0] * frame.shape[1] * 0.2)
+        colours.append([np.median(frame[bins == index], axis=0) for index in supported])
+    unchanged = np.max(np.abs(a.astype(float) - b), axis=2) < 8
+    for first in colours[0]:
+        for last in colours[1]:
+            if np.max(np.abs(first - last)) <= 8:
+                background = np.max(np.abs(a.astype(float) - first), axis=2) < 8
+                if np.mean(unchanged & background) > 0.05:
+                    return True
+    return False
+
+
 def camera_exclusions(frames: list[np.ndarray], mask: np.ndarray) -> np.ndarray:
     """Mask fixed edges and uniform graphics, including late appearances."""
     a = np.stack(frames).astype(np.float32)
@@ -388,6 +470,15 @@ def camera_exclusions(frames: list[np.ndarray], mask: np.ndarray) -> np.ndarray:
         axis=0,
     )
     fixed = stable & (gradient > 30)
+    textured = _texture(frames[0]) > 0
+    fixed_mask = cv2.dilate(fixed.astype(np.uint8), np.ones((3, 3), np.uint8))
+    remaining = cv2.erode(
+        ((mask == 0) & (fixed_mask == 0)).astype(np.uint8), np.ones((9, 9), np.uint8)
+    )
+    # Near-static photos also have fixed edges. Do not remove their dense
+    # texture when the fixed-edge hypothesis would erase registration support.
+    if np.mean(textured & (remaining > 0)) < 0.02:
+        fixed &= ~textured
     result = mask.copy()
     result[cv2.dilate(fixed.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0] = 1
     for f in a:
@@ -398,7 +489,11 @@ def camera_exclusions(frames: list[np.ndarray], mask: np.ndarray) -> np.ndarray:
             x, y, bw, bh = box
             pixels = f[region]
             if bw * bh < mask.size * 0.7 and np.max(np.std(pixels, axis=0)) < 3:
-                result[max(0, y - 4) : y + bh + 4, max(0, x - 4) : x + bw + 4] = 1
+                # Mask the observed graphics, not their bounding rectangle:
+                # an outline can surround valid photographic registration area.
+                result[
+                    cv2.dilate(region.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+                ] = 1
     return result
 
 
@@ -556,10 +651,14 @@ def source_geometry(
         for key in shape["value"]["keys"]:
             i = int(np.argmin(np.abs(times - key["t"])))
             shape_keys.setdefault(i, []).append((key, shape))
-    wanted = sorted(set(sampled if boxes else []) | set(shape_keys))
+    # Every source frame must support an overlay's fixed box and colour;
+    # downscaled integer edges alone cannot certify a two-source-pixel bound.
+    wanted = sorted(set(range(len(rows)) if boxes else []) | set(shape_keys))
     full_frames: list[np.ndarray] = []
     full_keys: list[JSON] = []
     full_boxes = [dict(b, box=[round(v / factor) for v in b["box"]]) for b in boxes]
+    panel_colours: list[list[np.ndarray]] = [[] for _ in boxes]
+    panel_valid = [True for _ in boxes]
     by_frame = {rows[i]["frame"]: i for i in wanted}
     for number, frame in decode_selected(
         path, stream, [rows[i]["frame"] for i in wanted]
@@ -570,12 +669,20 @@ def source_geometry(
             key["box"] = [
                 v * factor for v in refine_box(frame, coarse, shape["value"]["colour"])
             ]
-        if boxes and i in sampled:
-            if not full_frames:
+        if boxes:
+            if i == 0:
                 for box in full_boxes:
                     box["box"] = refine_panel(
                         frame, box["box"], max(4, round(3 / factor))
                     )
+            for j, box in enumerate(full_boxes):
+                if panel_valid[j]:
+                    colour = _panel_colour(frame, box["box"], 2)
+                    if colour is None:
+                        panel_valid[j] = False
+                    else:
+                        panel_colours[j].append(colour)
+        if boxes and i in sampled:
             full_frames.append(frame)
             k = {
                 name: float(
@@ -591,9 +698,13 @@ def source_geometry(
             full_keys.append(k)
     if boxes:
         _refine_alpha(full_frames, full_keys, full_boxes)
-        for box, full in zip(boxes, full_boxes):
-            box.update(full)
-            box["box"] = [v * factor for v in full["box"]]
+        accepted_boxes = []
+        for j, (box, full) in enumerate(zip(boxes, full_boxes)):
+            if panel_valid[j] and np.max(np.ptp(panel_colours[j], axis=0)) <= 8:
+                box.update(full)
+                box["box"] = [v * factor for v in full["box"]]
+                accepted_boxes.append(box)
+        boxes[:] = accepted_boxes
     for shape in shapes:
         shape["value"]["size_segments"] = _size_segments(shape["value"]["keys"])
 
@@ -731,9 +842,14 @@ def camera(
     reference = cv2.cvtColor(frames[0], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
     valid = cv2.erode(((1 - mask) * 255).astype(np.uint8), np.ones((9, 9), np.uint8))
     keys = [dict(t=times[0], scale=1.0, rotation=0.0, tx=0.0, ty=0.0, correlation=1.0)]
+    support = float(np.mean((_texture(frames[0]) > 0) & (valid > 0)))
     limits = []
+    if float(np.mean(_texture(frames[0]))) < 0.12 or support < 0.01:
+        limits.append(
+            "Camera not identifiable: textured non-graphics registration support is too small (12% dense texture, 1% unmasked support required)."
+        )
     last: np.ndarray = np.eye(2, 3, dtype=np.float32)
-    for f, t in zip(frames[1:], times[1:]):
+    for f, t in zip(frames[1:] if not limits else [], times[1:]):
         target = cv2.cvtColor(f, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
         try:
             corr, last = _similarity(reference, target, valid, last)
@@ -752,6 +868,14 @@ def camera(
             limits.append(
                 f"ECC did not converge at {t:.6f}s; no transform estimated for this frame."
             )
+    if len(keys) > 1 and (
+        len(keys) < len(frames) * 0.8
+        or np.median([k["correlation"] for k in keys[1:]]) < 0.8
+    ):
+        limits.append(
+            "Camera not identifiable: registration support is inconsistent across the shot."
+        )
+        keys = keys[:1]
     fitted, metric = _fit(keys)
     small_rotation = all(abs(k["rotation"]) < 0.05 for k in keys)
     if small_rotation:
@@ -763,6 +887,11 @@ def camera(
         requested_frames=len(frames),
         rotation_dropped=small_rotation,
         rotation_threshold_degrees=0.05,
+        identifiable=not limits,
+        reason="; ".join(limits)
+        if limits
+        else "Sufficient textured support and consistent similarity registration.",
+        textured_support_fraction=support,
     )
     return keys, metric, limits
 
@@ -784,6 +913,8 @@ def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
         typical = float(np.median(neighbours)) if len(neighbours) else 0.0
         jump = differences[i] / max(typical, 0.25)
         if rows[i]["score"] < 0.3 and (jump < 4 or differences[i] < 4):
+            continue
+        if _shared_background(frames[i - 1], frames[i]):
             continue
         prev = cv2.cvtColor(frames[i - 1], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
         curr = cv2.cvtColor(frames[i], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
@@ -813,6 +944,78 @@ def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
                 correlation=correlation,
             )
     return result
+
+
+def gradual_spans(
+    frames: list[np.ndarray], rows: list[JSON], breaks: dict[int, JSON]
+) -> list[tuple[int, int]]:
+    """Find sustained replacement before partitioning shots; retain real impulses.
+
+    Scene-score runs catch irregular wipes; absolute-difference runs also catch
+    constant-speed wipes and dissolves whose scene-score derivative cancels.
+    A persistent shared background identifies foreground animation instead.
+    """
+    differences = np.array(
+        [0.0]
+        + [
+            float(np.mean(np.abs(b.astype(float) - a)))
+            for a, b in zip(frames, frames[1:])
+        ]
+    )
+    candidates: list[tuple[int, int]] = []
+    for active in (
+        np.array([r["score"] > 0.005 for r in rows]),
+        differences > 0.8,
+    ):
+        begin = None
+        for i in range(1, len(rows) + 1):
+            if i < len(rows) and active[i]:
+                if begin is None:
+                    begin = i
+                continue
+            if begin is not None:
+                end = i - 1
+                if (
+                    end - begin >= 3
+                    and rows[end]["t"] - rows[begin]["t"] <= 1.5
+                    and differences[begin:i].sum() > 8
+                    and differences[begin:i].max() < differences[begin:i].sum() * 0.6
+                    and np.mean(
+                        np.max(
+                            np.abs(frames[begin - 1].astype(float) - frames[end]),
+                            axis=2,
+                        )
+                        > 16
+                    )
+                    > 0.75
+                    and not _shared_background(frames[begin - 1], frames[end])
+                    and not any(
+                        first <= end and begin <= last for first, last in candidates
+                    )
+                ):
+                    # An abrupt replacement of almost the whole frame is still
+                    # a hard cut even when surrounded by animated content.
+                    abrupt = any(
+                        np.mean(
+                            np.max(
+                                np.abs(frames[k].astype(float) - frames[k - 1]), axis=2
+                            )
+                            < 8
+                        )
+                        < 0.15
+                        for k in breaks
+                        if begin <= k <= end
+                    )
+                    if not abrupt:
+                        candidates.append((begin, end))
+                begin = None
+    merged: list[tuple[int, int]] = []
+    for begin, end in sorted(candidates):
+        if merged and begin <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((begin, end))
+    return merged
 
 
 def _refine_alpha(
@@ -1074,13 +1277,39 @@ def _merge_strokes(tracks: list[JSON]) -> list[JSON]:
                 ):
                     continue
                 b = envelope(other)
-                if (
-                    _overlap(
-                        [a[0] - 4, a[1] - 4, a[2] + 8, a[3] + 8],
-                        [b[0] - 4, b[1] - 4, b[2] + 8, b[3] + 8],
+
+                def touching(first: list[int], second: list[int]) -> bool:
+                    return (
+                        _overlap(
+                            [first[0] - 4, first[1] - 4, first[2] + 8, first[3] + 8],
+                            [
+                                second[0] - 4,
+                                second[1] - 4,
+                                second[2] + 8,
+                                second[3] + 8,
+                            ],
+                        )
+                        > 0
                     )
-                    == 0
-                ):
+
+                if not touching(a, b):
+                    continue
+                # Trajectories crossing at different times do not prove identity.
+                # Adjacent frames may split an antialiased reveal into fragments.
+                other_boxes = {k["t"]: k["box"] for k in other["value"]["keys"]}
+                other_times = sorted(other_boxes)
+                coexist = False
+                for key in pending["value"]["keys"]:
+                    j = int(np.searchsorted(other_times, key["t"]))
+                    if any(
+                        0 <= k < len(other_times)
+                        and abs(other_times[k] - key["t"]) <= 0.1
+                        and touching(key["box"], other_boxes[other_times[k]])
+                        for k in (j - 1, j)
+                    ):
+                        coexist = True
+                        break
+                if not coexist:
                     continue
                 merged: dict[float, list[int]] = {}
                 for key in other["value"]["keys"] + pending["value"]["keys"]:
@@ -1107,6 +1336,47 @@ def _merge_strokes(tracks: list[JSON]) -> list[JSON]:
                 break
         result.append(pending)
     return result
+
+
+def _rigid_sprite(track: JSON, frames: list[np.ndarray], times: list[float]) -> bool:
+    """A textured asset must preserve its pixels after box alignment.
+
+    Check the near-complete reveal at native resolution up to 96px. An RMS
+    Accept RMS <=8 display levels, or spatial correlation >=0.9 when
+    antialiasing/exposure changes preserve the asset's structure.
+    """
+    keys = track["value"]["keys"]
+    area = max(k["box"][2] * k["box"][3] for k in keys)
+    complete = [k for k in keys if k["box"][2] * k["box"][3] >= area * 0.8]
+    if len(complete) < 3:
+        return False
+    selected = [
+        complete[i]
+        for i in np.unique(
+            np.linspace(0, len(complete) - 1, min(12, len(complete)), dtype=int)
+        )
+    ]
+    width, height = selected[-1]["box"][2:]
+    patches = []
+    by_time = {t: f for t, f in zip(times, frames)}
+    for key in selected:
+        x, y, w, h = key["box"]
+        patch = by_time[key["t"]][y : y + h, x : x + w]
+        patches.append(
+            cv2.resize(patch, (min(96, width), min(96, height))).astype(float)
+        )
+    pixels = np.stack(patches)
+    reference = np.median(pixels, axis=0)
+    residual = float(np.sqrt(np.mean((pixels - reference) ** 2)))
+    if residual <= 8:
+        return True
+    ref = reference - reference.mean(axis=(0, 1))
+    correlations = []
+    for patch in pixels:
+        observed = patch - patch.mean(axis=(0, 1))
+        denominator = float(np.linalg.norm(ref) * np.linalg.norm(observed))
+        correlations.append(float(np.sum(ref * observed)) / max(denominator, 1e-9))
+    return bool(np.median(correlations) >= 0.9)
 
 
 def events(
@@ -1213,7 +1483,10 @@ def events(
             variance = np.maximum(0, cv2.blur(f * f, (3, 3)) - mean * mean).mean(axis=2)
             for _, region in _components((variance < 1) & allowed, 64):
                 colour = np.median(f[region], axis=0)
-                if float(np.max(np.std(f[region], axis=0))) < 1:
+                # OCR masks can fragment a flat background into rectangles;
+                # the reference field itself is not a foreground shape.
+                support = np.mean(np.max(np.abs(baseline - colour), axis=2) < 8)
+                if float(np.max(np.std(f[region], axis=0))) < 1 and support < 0.2:
                     colours.append((colour, [0, 0, w, h]))
         for colour, prior_box in colours:
             coloured = (np.max(np.abs(f - colour), axis=2) < 8) & allowed
@@ -1322,7 +1595,13 @@ def events(
             track["evidence"]["frames"].append(t)
             track["evidence"]["metric"]["occupancy"] = detection["fill"]
             track["evidence"]["metric"]["uniform"] = detection["uniform"]
-    tracks = _merge_strokes(tracks)
+    tracks = [
+        tr
+        for tr in _merge_strokes(tracks)
+        if len(tr["value"]["keys"]) >= 3
+        and (tr["kind"] != "sprite" or tr["t1"] - tr["t0"] >= 0.2)
+        and (tr["kind"] != "sprite" or _rigid_sprite(tr, frames, times))
+    ]
     for track in tracks:
         keys = track["value"]["keys"]
         areas = np.array([k["box"][2] * k["box"][3] for k in keys])
@@ -1593,6 +1872,12 @@ def measure(
         )
     ]
     breaks = cut_breaks(frames, rows)
+    spans = gradual_spans(frames, rows, breaks)
+    breaks = {
+        i: value
+        for i, value in breaks.items()
+        if not any(a <= i <= b for a, b in spans)
+    }
     boundaries = [0] + sorted(breaks) + [len(rows)]
     statuses = []
     scratch_root = Path(__file__).resolve().parents[2] / "_tmp"
@@ -1603,26 +1888,15 @@ def measure(
             shot_times = times[a:b]
             t0 = times[a]
             t1 = times[b] if b < len(times) else end - start
-            gradual = []
-            begin = None
-            for i in range(a, b + 1):
-                moderate = i < b and 0.005 < rows[i]["score"] < 0.3
-                if moderate and begin is None:
-                    begin = i
-                if not moderate and begin is not None:
-                    if i - begin >= 3 and sum(v["score"] for v in rows[begin:i]) > 0.12:
-                        gradual.append(
-                            dict(
-                                t0=times[begin],
-                                t1=times[i - 1],
-                                type="possible gradual transition",
-                            )
-                        )
-                    begin = None
+            gradual = [
+                dict(t0=times[first], t1=times[last], type="possible wipe / dissolve")
+                for first, last in spans
+                if a <= first and last < b
+            ]
             # Scene-score differences cancel during constant-rate fades. A sustained
             # monotonic luminance ramp supplies a separate, explicitly heuristic flag.
             luma = np.array([float(np.mean(f)) for f in shot_frames])
-            if len(luma) >= 4 and abs(luma[-1] - luma[0]) > 20:
+            if not gradual and len(luma) >= 4 and abs(luma[-1] - luma[0]) > 20:
                 delta = np.diff(luma)
                 sign = np.sign(luma[-1] - luma[0])
                 if float(np.mean(delta * sign > 0.1)) > 0.8:
@@ -1648,7 +1922,26 @@ def measure(
                     ),
                     0.95,
                     [
-                        "Scene score can confuse flashes or rapid camera motion with cuts; gradual flags are heuristic."
+                        "Scene score can confuse flashes or rapid camera motion with cuts; gradual flags are heuristic.",
+                        *(
+                            [
+                                f"Boundary at frame {rows[a]['frame']} ({t0:.6f}s) is ambiguous: low-texture graphics can represent an element change or a different view; retained as a cut from the available evidence."
+                            ]
+                            if a in breaks
+                            and min(
+                                float(_texture(frames[a - 1]).mean()),
+                                float(_texture(frames[a]).mean()),
+                            )
+                            < 0.15
+                            else []
+                        ),
+                        *[
+                            f"Ambiguous scene-score flag at frame {rows[i]['frame']} ({times[i]:.6f}s): persistent background supports a foreground element change rather than a cut."
+                            for i in range(max(1, a), b)
+                            if rows[i]["score"] >= 0.3
+                            and i not in breaks
+                            and not any(first <= i <= last for first, last in spans)
+                        ],
                     ],
                 )
             )
@@ -1664,7 +1957,16 @@ def measure(
                 sample.append(len(shot_times) - 1)
             sf = [shot_frames[i] for i in sample]
             st = [shot_times[i] for i in sample]
-            mask, boxes = overlays(sf)
+            mask, boxes = overlays(sf, 2 * factor)
+            boxes = [
+                box
+                for box in boxes
+                if _stable_panel(shot_frames, box["box"], 2 * factor)
+            ]
+            mask[:] = 0
+            for box in boxes:
+                x, y, bw, bh = box["box"]
+                mask[y : y + bh, x : x + bw] = 1
             camera_mask = camera_exclusions(sf, mask)
             keys, metric, limits = camera(sf, st, camera_mask)
             _refine_alpha(sf, keys, boxes)
@@ -1690,7 +1992,12 @@ def measure(
                     "camera",
                     t0,
                     t1,
-                    dict(samples=keys, keyframes=metric.pop("keyframes")),
+                    dict(
+                        samples=keys,
+                        keyframes=metric.pop("keyframes"),
+                        identifiable=metric["identifiable"],
+                        reason=metric["reason"],
+                    ),
                     "normalized-correlation similarity with free rotation; static-overlay mask excluded",
                     st,
                     metric,
@@ -1714,7 +2021,10 @@ def measure(
                         st,
                         dict(residual=box["residual"]),
                         0.65,
-                        box["limitations"],
+                        box["limitations"]
+                        + [
+                            "Every decoded source frame retains its box edges within 2 px and its interior mean RGB within an 8/255 per-channel range."
+                        ],
                     )
                 )
             statuses.append(dict(t0=t0, t1=t1, **status))
