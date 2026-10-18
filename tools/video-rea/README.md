@@ -137,7 +137,11 @@ one rectangle per word, trimmed to the word's ink and painted at the ink's
 share of it, so the envelopes carry the words' mean luminance and layout
 without the words; a sprite track becomes one rectangle that follows its
 keyed box in position and size, painted at the sprite's measured occupancy
-so thin line art stays faint and a solid asset stays dense), no plate or
+so thin line art stays faint and a solid asset stays dense, with its edge
+feathered by a blur of an eighth of the box's shorter side at every key,
+scaled by the share of the sprite that is not its flat colour, so line art
+and texture carry their mean without a rectangular outline the source does
+not have while a flat solid keeps its real edge), no plate or
 footage fallback is ever taken even with `--allow-raster`, no audio track or captions
 are written, and the MCX document carries no source asset. Every background
 is one flat shape, painted with whichever of the dominant colour and the mean

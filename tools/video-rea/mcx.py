@@ -362,7 +362,7 @@ class Exporter:
         return node_id, node
 
     def _effects(self, names: str | None, node_id: str) -> list[JSON]:
-        """The effects a node references, by id; MCX has no effect type, so they ride in an extension."""
+        """The effects a node references, by id, with any keyed parameter; MCX has no effect type, so they ride in an extension."""
         if not names:
             return []
         root = self.scene.find("effects")
@@ -381,6 +381,12 @@ class Exporter:
                     entry[key] = float(value)
                 except ValueError:
                     entry[key] = value
+            keyed = self._animations(effect)
+            if keyed:
+                entry["keys"] = {
+                    prop: [dict(time=seconds(str(t)), value=v) for t, v in keys]
+                    for prop, keys in keyed.items()
+                }
             found.append(entry)
         return found
 

@@ -463,6 +463,23 @@ class EvidenceTests(Base):
                 load_evidence(self.write_evidence(document))
             self.assertEqual(caught.exception.code, "invalid_evidence", bad)
 
+    def test_sprite_uniform_is_typed(self):
+        # A sprite finding's evidence.metric.uniform is the share of its
+        # pixels within a few levels of its median colour: 1 is a flat solid
+        # with its own edge, near 0 is texture or line art.
+        ev = load_evidence(self.write_evidence(evidence_document()))
+        self.assertIsNone(ev.tracks[1].uniform)
+        document = evidence_document()
+        document["findings"][7]["evidence"] = dict(metric=dict(uniform=0.75))
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.tracks[1].uniform, 0.75)
+        for bad in (1.5, -0.1, "flat", float("nan")):
+            document = evidence_document()
+            document["findings"][7]["evidence"] = dict(metric=dict(uniform=bad))
+            with self.assertRaises(RecreateError) as caught:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(caught.exception.code, "invalid_evidence", bad)
+
     def test_shape_fill_and_texture_are_typed(self):
         # V1g-c panel findings carry fill "textured" and the per-channel
         # texture_std of their pixels; both are optional, a shape without them
@@ -1649,6 +1666,72 @@ class AuthorTests(Base):
         root = ET.fromstring(xml)
         node = next(e for e in root.iter() if e.get("id") == "s2-sprite2")
         self.assertEqual(node.get("fill"), "#00ff0080")
+
+    def test_study_sprite_envelope_edge_is_feathered_with_its_box(self):
+        # The source figure has no rectangular outline, so the envelope's
+        # edge is softened by a blur whose radius follows the box: an eighth
+        # of the shorter side at every key, which keeps the central half of
+        # the box at the painted alpha while the false edge goes away.
+        xml, _, _ = self.build(
+            "third-party",
+            ["native", "native"],
+            sprite=dict(
+                value=dict(
+                    colour=[0, 0, 0],
+                    keys=[
+                        dict(t=1.2, box=[30, 0, 27, 55]),
+                        dict(t=1.9, box=[40, 12, 6, 27]),
+                    ],
+                ),
+                evidence=dict(metric=dict(occupancy=0.1)),
+            ),
+        )
+        root = ET.fromstring(xml)
+        node = next(e for e in root.iter() if e.get("id") == "s2-sprite2")
+        self.assertEqual(node.get("effects"), "s2-sprite2-feather")
+        effect = root.find(".//effects/effect[@id='s2-sprite2-feather']")
+        self.assertEqual(effect.get("type"), "blur")
+        self.assertEqual(effect.get("radius"), "3.375")
+        radius = next(a for a in effect.iter() if a.get("property") == "radius")
+        self.assertEqual(
+            [
+                (float(k.get("time")), float(k.get("value")))
+                for k in radius.findall("key")
+            ],
+            [(1.2, 3.375), (1.9, 0.75)],
+        )
+        # A box that keeps its size has a fixed radius and no key track.
+        xml, _, _ = self.build("third-party", ["native", "native"])
+        root = ET.fromstring(xml)
+        effect = root.find(".//effects/effect[@id='s2-sprite2-feather']")
+        self.assertIsNotNone(effect)
+        self.assertEqual(effect.findall("animate"), [])
+        # The feather is the share of the sprite that is not its flat colour:
+        # a half-uniform sprite gets half the radius, a flat solid (uniform 1)
+        # has a real edge at its outline and is not feathered at all.
+        for uniform, radius in ((0.5, "1.688"), (1.0, None)):
+            xml, _, _ = self.build(
+                "third-party",
+                ["native", "native"],
+                sprite=dict(
+                    value=dict(
+                        colour=[0, 0, 0], keys=[dict(t=1.2, box=[30, 0, 27, 55])]
+                    ),
+                    evidence=dict(metric=dict(occupancy=0.7, uniform=uniform)),
+                ),
+            )
+            root = ET.fromstring(xml)
+            node = next(e for e in root.iter() if e.get("id") == "s2-sprite2")
+            effect = root.find(".//effects/effect[@id='s2-sprite2-feather']")
+            if radius is None:
+                self.assertIsNone(node.get("effects"), uniform)
+                self.assertIsNone(effect, uniform)
+            else:
+                self.assertEqual(node.get("effects"), "s2-sprite2-feather")
+                self.assertEqual(effect.get("radius"), radius)
+        # Own footage traces the sprite and feathers nothing.
+        xml, _, _ = self.build("own", ["native", "native"])
+        self.assertNotIn("-feather", xml)
 
     def test_textured_background_is_a_gradient_paint_with_vector_layers(self):
         frame = np.zeros((36, 64, 3), np.uint8)
@@ -3160,6 +3243,34 @@ class McxTests(Base):
                         self.SCENE.replace(old, new), name=f"run{i}"
                     ).document()
                 self.assertEqual(ctx.exception.code, "invalid_mcx")
+
+    def test_keyed_effect_parameters_ride_in_the_effects_extension(self):
+        # An effect whose radius is animated exports its key track beside the
+        # static attributes, so a consumer reproduces the feather over time.
+        scene = self.SCENE.replace(
+            '<effect id="soft" type="blur" radius="1.5"/>',
+            '<effect id="soft" type="blur" radius="1.5">'
+            '<animate property="radius"><key time="0" value="1.5"/>'
+            '<key time="2" value="4"/></animate></effect>',
+        )
+        document = self.exporter(scene).document()
+        self.assertEqual(X.validate_mcx(document), [])
+        group = document["compositions"]["main"]["nodes"]["g"]
+        self.assertEqual(
+            group["extensions"]["videorea.node.effects"],
+            [
+                dict(
+                    type="blur",
+                    radius=1.5,
+                    keys=dict(
+                        radius=[
+                            dict(time=dict(n=0, d=1), value=1.5),
+                            dict(time=dict(n=2, d=1), value=4.0),
+                        ]
+                    ),
+                )
+            ],
+        )
 
     def test_malformed_scenes_are_typed_errors(self):
         for scene, message in (

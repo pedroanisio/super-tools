@@ -138,6 +138,20 @@ STUDY_ENVELOPE_MIN_ALPHA = 0.05
 # carry the ink's share), so thin line art is not a half-opaque slab; a track
 # measured without occupancy keeps the half-opaque default.
 STUDY_SPRITE_ALPHA = 0.5
+# A line-art or textured sprite has no outline where its box edge is, so the
+# envelope's edge is softened by a blur whose radius is this share of the
+# box's shorter side at every key: the blur reaches about a quarter of the
+# side in from each edge, so the central half of the box keeps the painted
+# alpha and the mean inside the box is kept while the false edge goes. A flat
+# solid (measure's `uniform` near 1: the share of the sprite's pixels at its
+# median colour) has a real edge of its own, so the share is scaled by the
+# part of the sprite that is not flat colour and a solid is left sharp. A
+# head-window sweep on a walking line-art figure (box 272 to 48 px wide)
+# moved SSIM 0.967661 to 0.968527 at this share and PSNR 21.852 to 21.835 dB
+# (a quarter gained another 0.0002 SSIM for 0.05 dB); the same share on a
+# flat solid (uniform 1.0) in its window cost 0.0020 SSIM and 0.43 dB, and
+# on a textured sprite (uniform 0.003) gained 0.0001 for 0.01 dB.
+STUDY_ENVELOPE_FEATHER = 0.125
 STUDY_ENVELOPE_GAP = 0.35
 STUDY_ENVELOPE_CELLS = 24
 # OpenType features are tried for text with figures: counters are set in
@@ -356,6 +370,7 @@ class Track:
     fill: str = "flat"
     texture: tuple[float, float, float] | None = None
     occupancy: float | None = None
+    uniform: float | None = None
 
 
 @dataclass(frozen=True)
@@ -475,14 +490,15 @@ def _fill(raw: Any) -> str:
     return str(raw)
 
 
-def _occupancy(raw: Any) -> float | None:
-    """A sprite's measured mask share of its box, in [0, 1], when the finding has one."""
+def _share(raw: Any, name: str) -> float | None:
+    """An optional measured share in [0, 1]: a sprite's mask share of its box
+    (occupancy) or the share of its pixels at its flat colour (uniform)."""
     if raw is None:
         return None
-    value = _length(raw, "occupancy")
+    value = _length(raw, name)
     if value > 1:
         raise RecreateError(
-            "invalid_evidence", f"occupancy must be a share in [0, 1]: {raw!r}"
+            "invalid_evidence", f"{name} must be a share in [0, 1]: {raw!r}"
         )
     return value
 
@@ -686,8 +702,13 @@ def load_evidence(path: Path) -> Evidence:
                         _stroke(value.get("stroke")),
                         _fill(value.get("fill")),
                         _texture(value.get("texture_std")),
-                        _occupancy(
-                            f.get("evidence", {}).get("metric", {}).get("occupancy")
+                        _share(
+                            f.get("evidence", {}).get("metric", {}).get("occupancy"),
+                            "occupancy",
+                        ),
+                        _share(
+                            f.get("evidence", {}).get("metric", {}).get("uniform"),
+                            "uniform",
                         ),
                     )
                 )
@@ -2704,6 +2725,20 @@ class Author:
                         if track.occupancy is None
                         else max(STUDY_ENVELOPE_MIN_ALPHA, track.occupancy)
                     )
+                    share = STUDY_ENVELOPE_FEATHER * (1.0 - (track.uniform or 0.0))
+                    effects: dict[str, str] = {}
+                    if share > 0:
+                        feather = self._effect_root().add_effect(
+                            id=f"{prefix}-sprite{j + 1}-feather",
+                            type="blur",
+                            radius=round(share * min(first.w, first.h), 3),
+                        )
+                        _animate(
+                            feather,
+                            "radius",
+                            [(k.t, share * min(k.box.w, k.box.h)) for k in keys_],
+                        )
+                        effects["effects"] = f"{prefix}-sprite{j + 1}-feather"
                     node = comp.add_shape(
                         id=f"{prefix}-sprite{j + 1}",
                         name="sprite envelope (study mode: no source pixels)",
@@ -2715,6 +2750,7 @@ class Author:
                         fill=_hex(track.colour, round(alpha, 4)),
                         start=round(t0, 4),
                         end=round(t1, 4),
+                        **effects,
                     )
                     _animate(node, "x", [(k.t, k.box.x) for k in keys_])
                     _animate(node, "y", [(k.t, k.box.y) for k in keys_])

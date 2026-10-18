@@ -42,7 +42,9 @@
 #     variants of one caption merged,
 #     numeric counters interpolated per frame; study mode draws one envelope
 #     per word, trimmed to its ink and at the ink's share of it, and one per
-#     sprite following its keyed box at the sprite's measured occupancy),
+#     sprite following its keyed box at the sprite's measured occupancy, its
+#     edge feathered by an eighth of the box's shorter side scaled by the
+#     share of the sprite that is not its flat colour),
 #     moving regions as vectorized sprites (traced colour layers as path
 #     shapes), a dissolve or wipe inside a shot as a second background faded
 #     in over it (each background measured from the sampled frame that agrees
