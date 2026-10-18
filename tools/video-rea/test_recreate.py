@@ -491,16 +491,19 @@ class AnalysisTests(Base):
         curtain[:48] = np.stack([folds, thirty, thirty], -1)[None]
         curtain[48:] = (13, 12, 13)
         bg = background(curtain)
-        self.assertEqual(bg.colour, (13, 12, 13))
-        self.assertEqual(bg.fill, bg.mean)
-        self.assertEqual(bg.fill, (104, 24, 24))
+        self.assertEqual((bg.colour, bg.mean), ((13, 12, 13), (104, 24, 24)))
+        # The chosen candidate is then refined in luminance (see choose_fill).
+        self.assertEqual(luminance_factor(bg.fill, bg.mean), 1.1)
+        self.assertIsNone(luminance_factor(bg.fill, bg.colour))
         backdrop = np.full((72, 128, 3), (238, 229, 216), np.uint8)
         backdrop[:, 30:100] = np.random.default_rng(0).integers(
             20, 120, (72, 70, 3), dtype=np.uint8
         )
         bg = background(backdrop)
         self.assertFalse(bg.flat)
-        self.assertEqual(bg.fill, (238, 229, 216))
+        self.assertEqual(bg.colour, (238, 229, 216))
+        self.assertEqual(luminance_factor(bg.fill, bg.colour), 0.9)
+        self.assertIsNone(luminance_factor(bg.fill, bg.mean or (0, 0, 0)))
         flat = np.full((40, 60, 3), (200, 210, 220), np.uint8)
         flat[5:15, 5:25] = (10, 10, 10)
         self.assertEqual(background(flat).fill, (200, 210, 220))
