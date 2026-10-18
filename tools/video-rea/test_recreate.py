@@ -586,11 +586,14 @@ class AnalysisTests(Base):
         self.assertGreater(ssim_gray(R.render_background(fit, 64, 36), blocked), 0.9)
         horizontal = np.ascontiguousarray(np.transpose(frame, (1, 0, 2)))
         self.assertEqual(R.procedural_background(horizontal).axis, "x")
-        # A photographic frame is traced at a bounded resolution, speckle-free,
-        # into at most BACKGROUND_COLOURS layers that still resemble it.
+        # A 1080p photographic frame is traced at half resolution (540 rows:
+        # on argon's document photo 540 rows and 24 colours scored 0.8818
+        # against 0.8686 for 270 rows and 12 colours, and full resolution
+        # scored below 540), speckle-free, into at most BACKGROUND_COLOURS
+        # layers that still resemble it.
         rng = np.random.default_rng(7)
         smooth = cv2.GaussianBlur(
-            rng.random((540, 960, 3)).astype(np.float32), (0, 0), 16
+            rng.random((1080, 1920, 3)).astype(np.float32), (0, 0), 32
         )
         smooth = (smooth - smooth.min()) / (smooth.max() - smooth.min())
         photo = np.clip(smooth * 255 + rng.normal(0, 6, smooth.shape), 0, 255).astype(
@@ -598,6 +601,7 @@ class AnalysisTests(Base):
         )
         fit = R.procedural_background(photo)
         self.assertEqual(fit.scale, 2)
+        self.assertEqual(R.BACKGROUND_COLOURS, 24)
         self.assertLessEqual(len(fit.layers), R.BACKGROUND_COLOURS)
 
         def mae(a: np.ndarray, b: np.ndarray) -> float:
@@ -605,9 +609,9 @@ class AnalysisTests(Base):
 
         flat = np.full_like(photo, photo.mean(axis=(0, 1)).astype(np.uint8))
         self.assertLess(
-            mae(R.render_background(fit, 960, 540), photo), 0.6 * mae(flat, photo)
+            mae(R.render_background(fit, 1920, 1080), photo), 0.6 * mae(flat, photo)
         )
-        self.assertLess(sum(len(layer.path) for layer in fit.layers), 400_000)
+        self.assertLess(sum(len(layer.path) for layer in fit.layers), 1_600_000)
 
     def test_ssim_and_camera_helpers(self):
         a = np.random.default_rng(3).integers(0, 255, (36, 64, 3), np.uint8)

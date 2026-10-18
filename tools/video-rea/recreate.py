@@ -48,8 +48,12 @@ TRACE_SCALE = 4
 PATH_EPSILON = 0.01
 GRADIENT_STOPS = 6
 BACKGROUND_DISTANCE = 24.0
-BACKGROUND_COLOURS = 12
-BACKGROUND_TRACE_HEIGHT = 270
+# Textured backgrounds are posterized into this many colours and traced at
+# this many rows (1080p is traced at half resolution). On a document photograph
+# 540 rows and 24 colours scored 0.8818 SSIM against 0.8686 for 270 rows and 12
+# colours; full resolution scored below 540 rows (the trace follows the noise).
+BACKGROUND_COLOURS = 24
+BACKGROUND_TRACE_HEIGHT = 540
 # The traced layers are posterized contours: hard edges where the source is
 # soft. They are blurred by this fraction of one trace cell, in the layer
 # group's own units (the group is scaled by the trace factor, so one unit is
