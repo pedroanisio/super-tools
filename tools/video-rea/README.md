@@ -40,8 +40,11 @@ the box corners or one whose box changes size is a rectangle, since a path
 cannot scale), a textured
 background becomes a fitted linear gradient paint plus traced colour layers
 (k-means posterization at reduced resolution, contours as path shapes,
-softened by a blur effect of half a trace cell because the source is soft
-where the contours are hard; the plate under a translucent panel is recovered
+softened by a blur effect of one trace cell because the source is soft
+where the contours are hard; the local luminance detail the posterized layers
+miss, a document's print or an object's edges, is traced at full resolution
+from the frame's grey high-pass into translucent black and white path layers
+with fitted opacities; the plate under a translucent panel is recovered
 from the panel's measured alpha and colour before the trace, so what shows
 through the panel is traced once and the panel is painted over it; text and
 tracked boxes are excluded from the fit), OCR

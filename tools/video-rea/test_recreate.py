@@ -655,6 +655,39 @@ class AnalysisTests(Base):
         )
         self.assertLess(sum(len(layer.path) for layer in fit.layers), 1_600_000)
 
+    def test_procedural_background_traces_local_detail_as_translucent_layers(self):
+        # A document's print sits within BACKGROUND_DISTANCE of the gradient,
+        # so the posterized layers never see it; the detail layers trace the
+        # grey high-pass at full resolution into translucent black and white
+        # whose alpha reproduces the frame over the base.
+        frame = np.full((120, 160, 3), 150, np.uint8)
+        for y in range(20, 100, 8):
+            frame[y : y + 2, 20:140] = 135
+        frame[60:62, 20:140] = 170
+        fit = R.procedural_background(frame)
+        self.assertEqual(fit.layers, [])
+        self.assertTrue(fit.detail)
+        for layer in fit.detail:
+            self.assertIn(layer.colour, [(0, 0, 0), (255, 255, 255)])
+            self.assertTrue(0.0 < layer.alpha <= 1.0, layer.alpha)
+        plain = R.render_background(
+            R.BackgroundFit(fit.axis, fit.stops, [], fit.scale), 160, 120
+        )
+        self.assertGreater(
+            ssim_gray(R.render_background(fit, 160, 120), frame),
+            ssim_gray(plain, frame) + 0.1,
+        )
+        self.assertEqual(R.DETAIL_RADIUS, 3.0)
+        self.assertEqual(R.procedural_background(np.full_like(frame, 150)).detail, [])
+
+    def test_paint_blends_translucent_layers_over_the_canvas(self):
+        canvas = np.full((16, 20, 3), 128, np.uint8)
+        layer = R.VectorLayer("M2 2 L18 2 L18 14 L2 14 Z", (255, 255, 255), 192, 0.5)
+        R._paint(canvas, [layer], 1.0)
+        self.assertEqual(tuple(canvas[8, 10]), (192, 192, 192))
+        self.assertEqual(tuple(canvas[0, 0]), (128, 128, 128))
+        self.assertEqual(R.VectorLayer("M0 0 L1 0 L1 1 Z", (0, 0, 0), 1).alpha, 1.0)
+
     def test_ssim_and_camera_helpers(self):
         a = np.random.default_rng(3).integers(0, 255, (36, 64, 3), np.uint8)
         self.assertAlmostEqual(ssim_gray(a, a), 1.0, places=5)
@@ -1348,7 +1381,7 @@ class AuthorTests(Base):
         )
         self.assertIn('name="background layer"', xml)
         # The traced contours are hard edges where the source is soft, so the
-        # layer group is softened by half a trace cell (local units: the group
+        # layer group is softened by one trace cell (local units: the group
         # is scaled by the trace factor, so the radius is the fraction itself).
         layers = ET.fromstring(xml).find(".//group[@id='s1-bg-layers']")
         assert layers is not None
@@ -1520,6 +1553,42 @@ class AuthorTests(Base):
         for value in (0, 2, 4, 6):
             self.assertIn(f'text="{value}.00%"', xml)
         self.assertNotIn('text="1.00%"', xml)
+
+    def test_detail_layers_are_translucent_shapes_at_full_resolution(self):
+        frame = np.zeros((36, 64, 3), np.uint8)
+        frame[..., 0] = np.linspace(20, 220, 36)[:, None]
+        frame[..., 2] = np.linspace(220, 20, 36)[:, None]
+        frame[24:34, 40:60] = (250, 250, 250)
+        frame[10:12, 4:30, 0] -= 20
+        frame[10:12, 4:30, 2] -= 20
+        source = self.clip([frame] * 24)
+        ev = load_evidence(self.write_evidence(evidence_document(source=str(source))))
+        author = R.Author(ev, self.dir / "out", fonts=[])
+        plan = Plan(
+            fidelity=0.9,
+            shots=[
+                ShotPlan(s, "native", background(author.frame(s.t0))) for s in ev.shots
+            ],
+        )
+        root = ET.fromstring(author.build(plan).decode())
+        # The detail layers are traced in frame pixels, so their group is not
+        # scaled, and it is softened by the same screen distance as the
+        # reduced-resolution layer group.
+        group = root.find(".//group[@id='s1-bg-detail']")
+        assert group is not None
+        self.assertEqual(float(group.get("scaleX", 1)), 1.0)
+        self.assertEqual(group.get("effects"), "s1-bg-soften-detail")
+        soften = root.find(".//effects/effect[@id='s1-bg-soften-detail']")
+        assert soften is not None
+        self.assertEqual(soften.get("type"), "blur")
+        self.assertEqual(float(soften.get("radius", 0)), R.BACKGROUND_SOFTEN * 1)
+        shapes = group.findall("shape")
+        self.assertTrue(shapes)
+        for shape in shapes:
+            self.assertEqual(shape.get("shape"), "path")
+            self.assertEqual(shape.get("fillRule"), "evenodd")
+            self.assertIn(shape.get("fill"), ("#000000", "#ffffff"))
+            self.assertTrue(0.0 < float(shape.get("opacity", 0)) <= 1.0)
 
     def test_textured_background_becomes_a_plate_only_with_raster_opt_in(self):
         source = self.clip(

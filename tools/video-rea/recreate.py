@@ -59,10 +59,25 @@ OPAQUE_ALPHA = 0.97
 BACKGROUND_COLOURS = 24
 BACKGROUND_TRACE_HEIGHT = 540
 # The traced layers are posterized contours: hard edges where the source is
-# soft. They are blurred by this fraction of one trace cell, in the layer
-# group's own units (the group is scaled by the trace factor, so one unit is
-# one cell on screen).
-BACKGROUND_SOFTEN = 0.5
+# soft. They are blurred by this many trace cells, in the layer group's own
+# units (the group is scaled by the trace factor, so one unit is one cell on
+# screen); the detail group is blurred by the same screen distance. With the
+# detail layers, argon's real runs scored 0.9089 at half a cell, 0.9139 at
+# three quarters and 0.9147 at one cell.
+BACKGROUND_SOFTEN = 1.0
+# Local luminance detail the posterized layers miss (a document's print, the
+# edges of an object; SSIM loses most of its score there) is traced at full
+# resolution from the high-pass of the frame's grey (the grey minus its blur
+# of this radius, in pixels) into translucent black and white layers, one per
+# band of high-pass values, each with the alpha that best reproduces the frame
+# over the base. A band whose fitted alpha is below the minimum paints nothing.
+DETAIL_RADIUS = 3.0
+DETAIL_BANDS = ((-math.inf, -16.0), (-16.0, -5.0), (5.0, 16.0), (16.0, math.inf))
+DETAIL_MIN_ALPHA = 0.02
+# Detail strokes are long and thin (print is two or three pixels wide), so
+# their contours are simplified to within this many frame pixels rather than
+# PATH_EPSILON of their perimeter, which would collapse a long stroke.
+DETAIL_TOLERANCE = 0.5
 # A flat stand-in is scored by SSIM, which compares local luminances by ratio,
 # so the best flat colour for a frame of dark and bright regions is darker than
 # the mean; each candidate is tried at these luminance factors.
@@ -838,15 +853,21 @@ def cutout(frame: np.ndarray, box: Box, bg: Background) -> np.ndarray:
 
 @dataclass(frozen=True)
 class VectorLayer:
-    """One traced colour layer of a sprite: an SVG path (even-odd) in cut-out pixels."""
+    """One traced colour layer: an SVG path (even-odd) in the pixels it was traced
+    from. An alpha below 1 blends the colour over what is already painted
+    (background detail); sprites and posterized layers are opaque."""
 
     path: str
     colour: tuple[int, int, int]
     area: int
+    alpha: float = 1.0
 
 
-def _trace(mask: np.ndarray) -> str:
-    """Trace a binary mask into subpaths; holes become further subpaths (even-odd fill)."""
+def _trace(mask: np.ndarray, tolerance: float | None = None) -> str:
+    """Trace a binary mask into subpaths; holes become further subpaths (even-odd fill).
+
+    Contours are simplified to within PATH_EPSILON of their perimeter, capped
+    at `tolerance` mask pixels when given (thin strokes keep their width)."""
     big = cv2.resize(
         mask.astype(np.uint8) * 255,
         (mask.shape[1] * TRACE_SCALE, mask.shape[0] * TRACE_SCALE),
@@ -856,6 +877,8 @@ def _trace(mask: np.ndarray) -> str:
     parts = []
     for contour in contours:
         epsilon = max(1.0, PATH_EPSILON * cv2.arcLength(contour, True))
+        if tolerance is not None:
+            epsilon = min(epsilon, tolerance * TRACE_SCALE)
         points = cv2.approxPolyDP(contour, epsilon, True).reshape(-1, 2)
         if len(points) < 3:
             continue
@@ -918,7 +941,17 @@ def _paint(canvas: np.ndarray, layers: list[VectorLayer], scale: float) -> None:
             np.round((poly * scale - 0.5) * 16).astype(np.int32)
             for poly in _subpaths(layer.path)
         ]
-        cv2.fillPoly(canvas, polygons, layer.colour, lineType=cv2.LINE_8, shift=4)
+        if layer.alpha >= 1.0:
+            cv2.fillPoly(canvas, polygons, layer.colour, lineType=cv2.LINE_8, shift=4)
+            continue
+        coverage = np.zeros(canvas.shape[:2], np.uint8)
+        cv2.fillPoly(coverage, polygons, 255, lineType=cv2.LINE_8, shift=4)
+        inside = coverage > 0
+        mixed = (
+            canvas[inside].astype(np.float32) * (1.0 - layer.alpha)
+            + np.array(layer.colour, np.float32) * layer.alpha
+        )
+        canvas[inside] = mixed.round().astype(np.uint8)
 
 
 @dataclass
@@ -927,12 +960,15 @@ class BackgroundFit:
 
     The layers are traced at 1/scale resolution (about BACKGROUND_TRACE_HEIGHT
     rows), so their paths are in reduced pixels and the author scales them up.
+    The detail layers (`detail_layers`) are translucent black and white traced
+    in frame pixels, painted over the gradient and the layers.
     """
 
     axis: str
     stops: list[tuple[float, tuple[int, int, int]]]
     layers: list[VectorLayer]
     scale: int = 1
+    detail: list[VectorLayer] = field(default_factory=list)
 
 
 def _gradient_image(fit: BackgroundFit, width: int, height: int) -> np.ndarray:
@@ -1026,6 +1062,50 @@ def uncomposite(frame: np.ndarray, overlays: Sequence[Overlay]) -> np.ndarray:
     return plate
 
 
+def detail_layers(
+    frame: np.ndarray, base: np.ndarray, keep: np.ndarray
+) -> list[VectorLayer]:
+    """Local luminance detail the base misses, as translucent layers in frame pixels.
+
+    The grey high-pass of the frame (its grey minus a DETAIL_RADIUS blur) is
+    split into DETAIL_BANDS; each band's pixels are traced, speckle-free, into
+    one layer of black (dark bands) or white (light bands) whose alpha is the
+    least-squares fit of that flat colour over the base to the frame. Bands
+    are fitted in turn, each over the base with the earlier bands painted. A
+    band that traces nothing or wants less than DETAIL_MIN_ALPHA is dropped.
+    """
+    grey = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    high_pass = grey - cv2.GaussianBlur(grey, (0, 0), DETAIL_RADIUS)
+    painted = base.copy()
+    layers: list[VectorLayer] = []
+    for low, high in DETAIL_BANDS:
+        mask = (high_pass >= low) & (high_pass < high) & keep
+        if min(mask.shape) >= 3:
+            mask = cv2.medianBlur(mask.astype(np.uint8), 3).astype(bool)
+        if not mask.any():
+            continue
+        colour = (0, 0, 0) if high <= 0 else (255, 255, 255)
+        target = frame[mask].astype(np.float32)
+        under = painted[mask].astype(np.float32)
+        step = np.array(colour, np.float32) - under
+        alpha = float(
+            np.clip(
+                ((target - under) * step).sum() / max(float((step * step).sum()), 1e-6),
+                0.0,
+                1.0,
+            )
+        )
+        if alpha < DETAIL_MIN_ALPHA:
+            continue
+        path = _trace(mask, DETAIL_TOLERANCE)
+        if not path:
+            continue
+        layer = VectorLayer(path, colour, int(mask.sum()), round(alpha, 3))
+        _paint(painted, [layer], 1.0)
+        layers.append(layer)
+    return layers
+
+
 def procedural_background(
     frame: np.ndarray, exclude: list[Box] | None = None
 ) -> BackgroundFit:
@@ -1033,7 +1113,8 @@ def procedural_background(
 
     The residual (pixels farther than BACKGROUND_DISTANCE from the gradient) is
     posterized into at most BACKGROUND_COLOURS traced layers at a bounded
-    resolution, so a photograph becomes a vector poster rather than a mosaic.
+    resolution, so a photograph becomes a vector poster rather than a mosaic;
+    the local luminance detail both miss is traced over them (`detail_layers`).
     """
     h, w = frame.shape[:2]
     keep = np.ones((h, w), bool)
@@ -1071,6 +1152,7 @@ def procedural_background(
     else:
         small, mask = frame, deviating
     fit.layers = posterize(small, mask, BACKGROUND_COLOURS)
+    fit.detail = detail_layers(frame, render_background(fit, w, h), keep)
     return fit
 
 
@@ -1080,6 +1162,7 @@ def render_background(fit: BackgroundFit, width: int, height: int) -> np.ndarray
         np.array(_gradient_image(fit, width, height)).round().astype(np.uint8)
     )
     _paint(canvas, fit.layers, float(fit.scale))
+    _paint(canvas, fit.detail, 1.0)
     return canvas
 
 
@@ -2187,41 +2270,79 @@ class Author:
             start=start,
             end=end,
         )
-        if not fit.layers:
-            return 1
-        width, height = ev.width // fit.scale, ev.height // fit.scale
-        self._effect_root().add_effect(
-            id=f"{bg_id}-soften", type="blur", radius=BACKGROUND_SOFTEN
-        )
-        group = parent.add_group(
-            id=f"{bg_id}-layers",
-            name="background layers (traced at reduced resolution)",
-            start=start,
-            end=end,
-            x=0,
-            y=0,
-            anchorX=0,
-            anchorY=0,
-            scaleX=fit.scale,
-            scaleY=fit.scale,
-            effects=f"{bg_id}-soften",
-        )
-        for i, layer in enumerate(fit.layers):
-            group.add_shape(
-                id=f"{bg_id}-layer{i + 1}",
-                name="background layer",
-                shape="path",
-                path=layer.path,
-                fillRule="evenodd",
-                x=0,
-                y=0,
-                width=width,
-                height=height,
-                fill=_hex(layer.colour),
+        count = 1
+        if fit.layers:
+            width, height = ev.width // fit.scale, ev.height // fit.scale
+            self._effect_root().add_effect(
+                id=f"{bg_id}-soften", type="blur", radius=BACKGROUND_SOFTEN
+            )
+            group = parent.add_group(
+                id=f"{bg_id}-layers",
+                name="background layers (traced at reduced resolution)",
                 start=start,
                 end=end,
+                x=0,
+                y=0,
+                anchorX=0,
+                anchorY=0,
+                scaleX=fit.scale,
+                scaleY=fit.scale,
+                effects=f"{bg_id}-soften",
             )
-        return 1 + len(fit.layers)
+            for i, layer in enumerate(fit.layers):
+                group.add_shape(
+                    id=f"{bg_id}-layer{i + 1}",
+                    name="background layer",
+                    shape="path",
+                    path=layer.path,
+                    fillRule="evenodd",
+                    x=0,
+                    y=0,
+                    width=width,
+                    height=height,
+                    fill=_hex(layer.colour),
+                    start=start,
+                    end=end,
+                )
+            count += len(fit.layers)
+        if fit.detail:
+            # Traced in frame pixels, so the group is not scaled; softened by
+            # the same screen distance as the layer group (its units are
+            # frame pixels, the layer group's are trace cells).
+            self._effect_root().add_effect(
+                id=f"{bg_id}-soften-detail",
+                type="blur",
+                radius=BACKGROUND_SOFTEN * fit.scale,
+            )
+            detail = parent.add_group(
+                id=f"{bg_id}-detail",
+                name="background detail (translucent luminance layers)",
+                start=start,
+                end=end,
+                x=0,
+                y=0,
+                anchorX=0,
+                anchorY=0,
+                effects=f"{bg_id}-soften-detail",
+            )
+            for i, layer in enumerate(fit.detail):
+                detail.add_shape(
+                    id=f"{bg_id}-detail{i + 1}",
+                    name="background detail layer",
+                    shape="path",
+                    path=layer.path,
+                    fillRule="evenodd",
+                    x=0,
+                    y=0,
+                    width=ev.width,
+                    height=ev.height,
+                    fill=_hex(layer.colour),
+                    opacity=layer.alpha,
+                    start=start,
+                    end=end,
+                )
+            count += len(fit.detail)
+        return count
 
     def _vector_sprite(
         self,
