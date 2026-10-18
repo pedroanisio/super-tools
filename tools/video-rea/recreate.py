@@ -18,12 +18,14 @@ cut-outs, no transcript cues, and their measured fidelity is reported instead.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -684,6 +686,7 @@ class Background:
     colour: tuple[int, int, int]
     flat_fraction: float
     mean: tuple[int, int, int] | None = None
+    stand_in: tuple[int, int, int] | None = None
 
     @property
     def flat(self) -> bool:
@@ -691,16 +694,33 @@ class Background:
 
     @property
     def fill(self) -> tuple[int, int, int]:
-        """The one colour a flat stand-in for this background is painted with:
-        the dominant colour when the frame is flat, otherwise the mean, which
-        is the single colour closest to a textured frame in least squares."""
-        if self.flat or self.mean is None:
-            return self.colour
-        return self.mean
+        """The one colour a flat stand-in for this background is painted with.
+
+        `background()` picks it between the dominant and the mean colour by
+        their agreement with the frame; a Background built without a frame
+        falls back to its dominant colour."""
+        return self.stand_in if self.stand_in is not None else self.colour
 
 
-def background(frame: np.ndarray, exclude: list[Box] | None = None) -> Background:
-    """Dominant colour of a frame outside the excluded boxes and how much of it is that colour."""
+def choose_fill(
+    candidates: Sequence[tuple[int, int, int]], frames: Sequence[np.ndarray]
+) -> tuple[int, int, int]:
+    """The candidate colour whose flat frame agrees best, by mean SSIM, with the frames."""
+    return max(
+        candidates,
+        key=lambda c: sum(ssim_gray(np.full(f.shape, c, np.uint8), f) for f in frames),
+    )
+
+
+def background(
+    frame: np.ndarray,
+    exclude: list[Box] | None = None,
+    against: Sequence[np.ndarray] = (),
+) -> Background:
+    """Dominant colour of a frame outside the excluded boxes, how much of it is
+    that colour, the mean colour, and the stand-in to paint when the background
+    is one flat shape. `against` are the frames the stand-in has to cover (the
+    sampled frame itself when empty)."""
     mask = np.ones(frame.shape[:2], bool)
     for b in exclude or []:
         mask[int(b.y) : int(b.y + b.h), int(b.x) : int(b.x + b.w)] = False
@@ -716,7 +736,11 @@ def background(frame: np.ndarray, exclude: list[Box] | None = None) -> Backgroun
     flat = pixels[distance <= FLAT_DISTANCE]
     colour = tuple(int(round(v)) for v in (flat.mean(axis=0) if len(flat) else centre))
     mean = tuple(int(round(float(v))) for v in pixels.mean(axis=0))
-    return Background(colour, float(len(flat) / len(pixels)), mean)  # type: ignore[arg-type]
+    # Neither candidate is right everywhere: a frame that is mostly one colour
+    # with a dark subject wants the dominant colour, a dark floor under a lit
+    # curtain wants the mean. The frames decide, by the SSIM verify scores.
+    stand_in = choose_fill((colour, mean), against or (frame,))  # type: ignore[arg-type]
+    return Background(colour, float(len(flat) / len(pixels)), mean, stand_in)  # type: ignore[arg-type]
 
 
 def downsample_keys(
@@ -1527,6 +1551,29 @@ class Author:
             self._frames[key] = frame_at(self.ev.source, self.ev.start + t)
         return self._frames[key]
 
+    def _segment_background(
+        self,
+        planned: Background | None,
+        shot: Shot,
+        segment: BackgroundSegment,
+        exclude: list[Box],
+    ) -> Background:
+        """The background of one segment, its flat stand-in chosen against the
+        instants verify samples inside the segment (the sampled frame when none
+        falls inside). The planned background keeps its colour and flatness,
+        which decided the shot's mode; only the stand-in is re-chosen."""
+        frames = [
+            self.frame(t)
+            for t in sample_times(shot, frame_seconds=self.ev.frame_seconds)
+            if segment.start - 1e-6 <= t <= segment.end + 1e-6
+        ] or [self.frame(segment.sample)]
+        if planned is None:
+            return background(self.frame(segment.sample), exclude, against=frames)
+        candidates = (planned.colour,) + (
+            (planned.mean,) if planned.mean is not None else ()
+        )
+        return dataclasses.replace(planned, stand_in=choose_fill(candidates, frames))
+
     def _write_image(self, name: str, image: np.ndarray) -> tuple[Path, str]:
         self.assets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         path = self.assets_dir / name
@@ -1737,10 +1784,8 @@ class Author:
         for k, segment in enumerate(background_segments(shot, ev.frame_seconds)):
             suffix = "" if k == 0 else str(k + 1)
             bg_id = f"{prefix}-bg{suffix}"
-            bg = (
-                p.background
-                if k == 0
-                else background(self.frame(segment.sample), exclude)
+            bg = self._segment_background(
+                p.background if k == 0 else None, shot, segment, exclude
             )
             holder = parent
             start, end = round(segment.start, 4), round(segment.end, 4)

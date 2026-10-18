@@ -451,9 +451,9 @@ class AnalysisTests(Base):
         self.assertEqual(downsample_keys(keys[:10]), keys[:10])
 
     def test_background_reports_the_mean_colour_outside_exclusions(self):
-        # A textured frame has no background colour; the flat stand-in that
-        # study mode must draw is the mean outside the measured elements. Three
-        # equal bands keep every colour under the flat share.
+        # A textured frame has no background colour. Three equal bands keep
+        # every colour under the flat share; the mean is taken outside the
+        # measured elements.
         frame = np.zeros((40, 60, 3), np.uint8)
         frame[:, :20] = (10, 20, 30)
         frame[:, 20:40] = (50, 60, 70)
@@ -465,10 +465,40 @@ class AnalysisTests(Base):
         self.assertEqual(excluded.mean, (52, 62, 72))
         self.assertEqual(background(frame).mean, (60, 70, 79))
         self.assertFalse(excluded.flat)
-        self.assertEqual(excluded.fill, (52, 62, 72), "textured")
+
+    def test_background_fill_is_the_candidate_that_agrees_with_the_frame(self):
+        # The flat stand-in is whichever of the dominant and the mean colour
+        # scores higher against the frame by the SSIM verify uses. Neither wins
+        # everywhere: fixture3's curtain shot (largest bin: the black floor)
+        # wants the mean, its bright backdrop with a dark subject wants the
+        # dominant colour.
+        curtain = np.zeros((72, 128, 3), np.uint8)
+        folds = (np.sin(np.arange(128) / 3.0) * 30 + 150).astype(np.uint8)
+        thirty = np.full(128, 30, np.uint8)
+        curtain[:48] = np.stack([folds, thirty, thirty], -1)[None]
+        curtain[48:] = (13, 12, 13)
+        bg = background(curtain)
+        self.assertEqual(bg.colour, (13, 12, 13))
+        self.assertEqual(bg.fill, bg.mean)
+        self.assertEqual(bg.fill, (104, 24, 24))
+        backdrop = np.full((72, 128, 3), (238, 229, 216), np.uint8)
+        backdrop[:, 30:100] = np.random.default_rng(0).integers(
+            20, 120, (72, 70, 3), dtype=np.uint8
+        )
+        bg = background(backdrop)
+        self.assertFalse(bg.flat)
+        self.assertEqual(bg.fill, (238, 229, 216))
         flat = np.full((40, 60, 3), (200, 210, 220), np.uint8)
         flat[5:15, 5:25] = (10, 10, 10)
-        self.assertEqual(background(flat).fill, (200, 210, 220), "dominant when flat")
+        self.assertEqual(background(flat).fill, (200, 210, 220))
+        # A Background built without a frame falls back to its colour.
+        self.assertEqual(Background((1, 2, 3), 0.2).fill, (1, 2, 3))
+        # The candidates come from the sampled frame, the choice from the
+        # frames the stand-in has to cover: a segment that starts at the end of
+        # a dissolve is judged on what follows, not on the fading frame.
+        later = np.full((72, 128, 3), (146, 142, 136), np.uint8)
+        bg = background(backdrop, against=[later, later])
+        self.assertEqual((bg.colour, bg.fill), ((238, 229, 216), (146, 142, 136)))
 
     def test_cutout_keys_flat_backgrounds_and_segments_textured_ones(self):
         frame = np.full((60, 80, 3), (235, 235, 235), np.uint8)
@@ -914,14 +944,28 @@ class AuthorTests(Base):
         self.assertEqual(attrs["shape"], "rect")
         self.assertNotIn("path", attrs)
 
-    def test_study_mode_textured_background_is_the_mean_colour(self):
-        # Three equal bands: no colour reaches the flat share, the mean is the
-        # middle band.
+    def test_study_mode_background_fill_is_chosen_against_the_frame(self):
+        # A curtain over a dark floor: the largest colour bin is the floor, the
+        # stand-in that agrees with the frame is the mean, and study mode
+        # paints that.
         frame = np.zeros((36, 64, 3), np.uint8)
-        frame[:12] = (10, 20, 30)
-        frame[12:24] = (50, 60, 70)
-        frame[24:] = (90, 100, 110)
-        source = self.clip([frame] * 24)
+        folds = (np.sin(np.arange(64) / 3.0) * 30 + 150).astype(np.uint8)
+        thirty = np.full(64, 30, np.uint8)
+        frame[:24] = np.stack([folds, thirty, thirty], -1)[None]
+        frame[24:] = (13, 12, 13)
+        # The second shot opens on a bright backdrop with a dark noisy subject
+        # (the dominant colour wins on that frame alone) and then holds a frame
+        # of that frame's mean colour; scored on the shot's sample instants the
+        # mean wins.
+        backdrop = np.full((36, 64, 3), (238, 229, 216), np.uint8)
+        backdrop[:, 14:50] = np.random.default_rng(0).integers(
+            20, 120, (36, 36, 3), dtype=np.uint8
+        )
+        alone = background(backdrop)
+        self.assertEqual((alone.flat, alone.fill), (False, (238, 229, 216)))
+        assert alone.mean is not None
+        later = np.full((36, 64, 3), alone.mean, np.uint8)
+        source = self.clip([frame] * 12 + [backdrop] + [later] * 11)
         document = evidence_document(rights="third-party", source=str(source))
         ev = load_evidence(self.write_evidence(document))
         author = R.Author(ev, self.dir / "out", fonts=[])
@@ -931,14 +975,16 @@ class AuthorTests(Base):
                 ShotPlan(s, "native", background(author.frame(s.t0))) for s in ev.shots
             ],
         )
+        self.assertEqual(plan.shots[0].background.fill, plan.shots[0].background.mean)
         root = ET.fromstring(author.build(plan).decode())
-        bg = root.find(".//shape[@id='s1-bg']")
-        assert bg is not None
-        fill = bg.get("fill") or ""
-        rgb = [int(fill[i : i + 2], 16) for i in (1, 3, 5)]
-        self.assertLessEqual(
-            max(abs(a - b) for a, b in zip(rgb, (50, 60, 70))), 4, fill
-        )
+        for shot_id, expected in (("s1-bg", (104, 24, 24)), ("s2-bg", alone.mean)):
+            bg = root.find(f".//shape[@id='{shot_id}']")
+            assert bg is not None
+            fill = bg.get("fill") or ""
+            rgb = [int(fill[i : i + 2], 16) for i in (1, 3, 5)]
+            self.assertLessEqual(
+                max(abs(a - b) for a, b in zip(rgb, expected)), 10, (shot_id, fill)
+            )
 
     def test_background_fit_excludes_every_measured_element(self):
         # The gradient medians and the traced residual must not see panels,

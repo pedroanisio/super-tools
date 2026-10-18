@@ -86,9 +86,10 @@ from any per-video setting: the recreation emits no source pixels, audio or
 text. Text and sprite findings become envelope shapes, no plate or footage
 fallback is ever taken even with `--allow-raster`, no audio track or captions
 are written, and the MCX document carries no source asset. Every background
-is one flat shape: the dominant colour when the frame is flat, otherwise the
-mean colour outside the measured elements. The evidence itself stays
-complete.
+is one flat shape, painted with whichever of the dominant colour and the mean
+colour outside the measured elements agrees better, by the SSIM `verify`
+scores, with the frames sampled inside that background segment. The
+evidence itself stays complete.
 
 ## MCX export
 
