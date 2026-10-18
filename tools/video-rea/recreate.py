@@ -114,6 +114,13 @@ TEXT_CANDIDATES = 5
 TEXT_WEIGHT_PASSES = 2
 TEXT_STROKE_MIN = 0.1
 TEXT_STROKE_LIMIT = 2.0
+# Video softens the edges of type and the engine's ink is crisp, so the
+# chosen still's coverage is softened by each of these sigmas (in frame
+# pixels) before it is composited, in numpy with no further render, and the
+# sigma whose composite reproduces the crop best becomes a blur effect on the
+# track's layers; none when the crisp ink scores best. The engine renders a
+# blur of radius r as a Gaussian of sigma r and skips radii under 0.375.
+TEXT_SOFTEN_SIGMAS = (0.5, 0.75, 1.0, 1.25)
 # Study mode draws a text track as envelopes that follow its ink: one cell per
 # run of ink columns separated by a gap wider than STUDY_ENVELOPE_GAP of the
 # inked line height (a word gap, not a letter gap: bold sans letter gaps reach
@@ -1670,6 +1677,7 @@ def still_fidelity(
     still: np.ndarray,
     colour: tuple[int, int, int],
     origin: tuple[float, float],
+    sigma: float = 0.0,
 ) -> float:
     """SSIM of the source crop against the engine's ink composited over the crop's plate.
 
@@ -1678,7 +1686,8 @@ def still_fidelity(
     ink coverage. The layer frame, TEXT_SEAT_MARGIN in, is placed at `origin`
     in crop pixels (rounded to whole pixels, as the still was rendered) and
     blended in the text colour over `text_plate`; what falls outside the crop
-    is not scored.
+    is not scored. A `sigma` softens the coverage by that Gaussian first, as
+    a blur effect of that radius on the layer would.
     """
     margin = TEXT_SEAT_MARGIN
     grey = cv2.cvtColor(still, cv2.COLOR_RGB2GRAY).astype(np.float32)
@@ -1688,7 +1697,7 @@ def still_fidelity(
         coverage = grey / max(luma, 1.0)
     else:
         coverage = (255.0 - grey) / max(255.0 - luma, 1.0)
-    coverage = np.clip(coverage, 0.0, 1.0)
+    coverage = soften(np.clip(coverage, 0.0, 1.0), sigma)
     composite: np.ndarray = text_plate(crop, colour).astype(np.float32)
     h, w = composite.shape[:2]
     ox, oy = int(round(origin[0])), int(round(origin[1]))
@@ -1702,6 +1711,29 @@ def still_fidelity(
             window * (1 - alpha) + np.array(colour, np.float32) * alpha
         )
     return ssim_gray(composite.round().astype(np.uint8), crop)
+
+
+def fit_soften(
+    crop: np.ndarray,
+    still: np.ndarray,
+    colour: tuple[int, int, int],
+    origin: tuple[float, float],
+    fidelity: float,
+) -> tuple[float, JSON]:
+    """The sigma of TEXT_SOFTEN_SIGMAS whose softened ink reproduces the crop best.
+
+    `fidelity` is the crisp still's score at `origin`; the sigma is 0.0 when
+    no softened composite beats it. The record lists the crisp score first
+    and then one per sigma, in order.
+    """
+    scores = [round(fidelity, 4)]
+    best, best_sigma = fidelity, 0.0
+    for sigma in TEXT_SOFTEN_SIGMAS:
+        scored = still_fidelity(crop, still, colour, origin, sigma)
+        scores.append(round(scored, 4))
+        if scored > best:
+            best, best_sigma = scored, sigma
+    return best_sigma, dict(sigma=best_sigma, fidelity=scores)
 
 
 def stem_width(mask: np.ndarray) -> float:
@@ -3042,6 +3074,8 @@ class Author:
         ]
         stroke = 0.0
         stroke_fit: JSON | None = None
+        soften_sigma = 0.0
+        soften_fit: JSON | None = None
         if self.engine is not None and chosen.match.font is not None:
             fidelity: float | None = None
             if len(fonts.candidates) > 1:
@@ -3064,6 +3098,13 @@ class Author:
             if seat is not None and fidelity is not None:
                 stroke, seat, stroke_fit = self._fit_weight(
                     ident, track, chosen, seat, fidelity
+                )
+                soften_sigma, soften_fit = fit_soften(
+                    self._key_crop(chosen.key),
+                    seat.still,
+                    chosen.colour,
+                    (seat.origin_x, seat.origin_y),
+                    max(stroke_fit["fidelity"]),
                 )
         ref_text, colour, match = chosen.key.text.strip(), chosen.colour, chosen.match
         origin_x, origin_y = match.origin_x, match.origin_y
@@ -3088,6 +3129,7 @@ class Author:
                 candidates=candidates,
                 decided_by=decided_by,
                 stroke=stroke_fit,
+                soften=soften_fit,
                 seat=None
                 if seat is None
                 else dict(
@@ -3098,6 +3140,12 @@ class Author:
                 ),
             )
         )
+        effects: JSON = {}
+        if soften_sigma > 0:
+            self._effect_root().add_effect(
+                id=f"{ident}-soften", type="blur", radius=soften_sigma
+            )
+            effects["effects"] = f"{ident}-soften"
         for r, run in enumerate(runs):
             t0, t1 = _snap(run.t0, run.t1, shot, head=r == 0, tail=r == len(runs) - 1)
             box = run.box
@@ -3114,6 +3162,7 @@ class Author:
                 y=round(max(0, int(box.y) - 2) + origin_y, 2),
                 anchorX=0,
                 anchorY=0,
+                **effects,
             )
             count += 1
         return count

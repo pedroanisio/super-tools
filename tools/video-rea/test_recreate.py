@@ -2037,6 +2037,76 @@ class TextSeatTests(Base):
         )
         self.assertEqual(stills, [f"s1-text1-c{n}.png" for n in range(1, 6)])
 
+    @staticmethod
+    def soft_bar(sigma: float) -> tuple[np.ndarray, np.ndarray]:
+        """A grey crop with a white bar whose edges are softened by `sigma`, and
+        the crisp still of the same bar as `text_still_scene` renders it."""
+        crop = np.full((60, 160, 3), 120, np.uint8)
+        crop[20:40, 30:130] = 255
+        crop = R.soften(crop, sigma) if sigma > 0 else crop
+        m = R.TEXT_SEAT_MARGIN
+        still = np.zeros((60 + 2 * m, 160 + 2 * m, 3), np.uint8)
+        still[m + 20 : m + 40, m + 30 : m + 130] = 255
+        return crop, still
+
+    def test_still_fidelity_softens_the_ink_by_sigma(self):
+        # The source's type has video-soft edges and the engine's ink is
+        # crisp: softening the still's coverage by a pixel before it is
+        # composited reproduces the crop better; sigma 0 is the crisp score.
+        white = (255, 255, 255)
+        crop, still = self.soft_bar(1.0)
+        crisp = R.still_fidelity(crop, still, white, (0.0, 0.0))
+        soft = R.still_fidelity(crop, still, white, (0.0, 0.0), sigma=1.0)
+        self.assertGreater(soft, crisp)
+        self.assertEqual(
+            R.still_fidelity(crop, still, white, (0.0, 0.0), sigma=0.0), crisp
+        )
+        crop, still = self.soft_bar(0.0)
+        crisp = R.still_fidelity(crop, still, white, (0.0, 0.0))
+        self.assertLess(
+            R.still_fidelity(crop, still, white, (0.0, 0.0), sigma=1.0), crisp
+        )
+
+    def test_fit_soften_keeps_the_sigma_that_reproduces_the_crop_best(self):
+        white = (255, 255, 255)
+        crop, still = self.soft_bar(1.0)
+        crisp = R.still_fidelity(crop, still, white, (0.0, 0.0))
+        sigma, record = R.fit_soften(crop, still, white, (0.0, 0.0), crisp)
+        self.assertIn(sigma, R.TEXT_SOFTEN_SIGMAS)
+        self.assertEqual(record["sigma"], sigma)
+        self.assertEqual(len(record["fidelity"]), 1 + len(R.TEXT_SOFTEN_SIGMAS))
+        self.assertEqual(record["fidelity"][0], round(crisp, 4))
+        best = 1 + R.TEXT_SOFTEN_SIGMAS.index(sigma)
+        self.assertEqual(max(record["fidelity"]), record["fidelity"][best])
+        self.assertGreater(record["fidelity"][best], crisp)
+        # A crisp source keeps the crisp ink: every softened still scores lower.
+        crop, still = self.soft_bar(0.0)
+        crisp = R.still_fidelity(crop, still, white, (0.0, 0.0))
+        sigma, record = R.fit_soften(crop, still, white, (0.0, 0.0), crisp)
+        self.assertEqual(sigma, 0.0)
+        self.assertTrue(all(f < crisp for f in record["fidelity"][1:]))
+
+    def test_text_ink_is_softened_to_the_source_edge(self):
+        # The source bar's edges are a pixel soft; the engine's are crisp, so
+        # the track's layers carry a blur of the fitted sigma, as the engine
+        # renders a Gaussian of that radius.
+        xml, match = self.weighted(bar=10, still=10, soft=1.0)
+        soften = match["soften"]
+        self.assertGreater(soften["sigma"], 0.0)
+        self.assertEqual(len(soften["fidelity"]), 1 + len(R.TEXT_SOFTEN_SIGMAS))
+        root = ET.fromstring(xml)
+        effect = root.find(".//effects/effect[@id='s1-text1-soften']")
+        assert effect is not None
+        self.assertEqual(effect.get("type"), "blur")
+        self.assertEqual(float(effect.get("radius", 0)), soften["sigma"])
+        layer = root.find(".//layer[@id='s1-text1-1-layer']")
+        assert layer is not None
+        self.assertEqual(layer.get("effects"), "s1-text1-soften")
+        # A crisp source keeps crisp ink and no effect.
+        xml, match = self.weighted(bar=10, still=10)
+        self.assertEqual(match["soften"]["sigma"], 0.0)
+        self.assertNotIn("-soften", xml)
+
     def test_stem_width_is_the_mean_stroke_of_a_mask(self):
         # A horizontal bar's distance transform is exact: a bar `h` rows high
         # measures `h` for even `h`, and an empty mask measures nothing.
@@ -2063,9 +2133,11 @@ class TextSeatTests(Base):
         self.assertAlmostEqual(R.weight_gap(crop, thick, white), -4.0, places=5)
         self.assertEqual(R.weight_gap(crop, np.zeros_like(still), white), 0.0)
 
-    def weighted(self, bar: int, still: int, gain: float = 1.0) -> tuple[str, dict]:
+    def weighted(
+        self, bar: int, still: int, gain: float = 1.0, soft: float = 0.0
+    ) -> tuple[str, dict]:
         """Author a `bar` px high source bar with an engine inking `still` px."""
-        ev, _, fonts = self.drawn_bar("own", bar)
+        ev, _, fonts = self.drawn_bar("own", bar, soft=soft)
         engine = fake_engine(self.dir, heights={"DejaVu Sans": still}, stroke_gain=gain)
         out = self.dir / "out"
         author = R.Author(ev, out, fonts=fonts[:1], engine=engine)
@@ -2134,13 +2206,18 @@ class TextSeatTests(Base):
         self.assertNotIn("strokeWidth", xml)
 
     def drawn_bar(
-        self, rights: str, height: int, width: int = 120
+        self, rights: str, height: int, width: int = 120, soft: float = 0.0
     ) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
-        """A 2 s clip with one white bar over flat grey, read by OCR as HELLO."""
+        """A 2 s clip with one white bar over flat grey, read by OCR as HELLO.
+
+        `soft` blurs the bar's edges by that many pixels, as video does to type.
+        """
         image = Image.new("RGB", (320, 120), (120, 120, 120))
         ImageDraw.Draw(image).rectangle(
             [20, 40, 20 + width - 1, 40 + height - 1], fill=(255, 255, 255)
         )
+        if soft > 0:
+            image = Image.fromarray(R.soften(np.array(image), soft))
         return self.drawn("HELLO", image, [18, 38, width + 4, height + 4], rights)
 
     def drawn_text(

@@ -34,7 +34,9 @@
 #     scene-render so the engine's ink lands on the measured ink, and the still
 #     that best reproduces the source crop decides the face, whose stems are
 #     thickened to the source's by a hairline stroke in the text colour when a
-#     further still confirms it scores better; OCR variants of one caption merged,
+#     further still confirms it scores better, and whose ink is softened by a
+#     blur fitted on that still to the source's video-soft edges; OCR variants
+#     of one caption merged,
 #     numeric counters interpolated per frame; study mode draws one envelope
 #     per word, trimmed to its ink and at the ink's share of it),
 #     moving regions as vectorized sprites (traced colour layers as path
