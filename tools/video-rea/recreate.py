@@ -1562,6 +1562,41 @@ class Author:
             self._frames[key] = frame_at(self.ev.source, self.ev.start + t)
         return self._frames[key]
 
+    def _segment_instants(self, shot: Shot, segment: BackgroundSegment) -> list[float]:
+        """The instants verify samples inside a segment, after its fade when it
+        has one (frames during a dissolve are blends of two backgrounds)."""
+        after = segment.fade.t1 if segment.fade is not None else segment.start
+        return [
+            t
+            for t in sample_times(shot, frame_seconds=self.ev.frame_seconds)
+            if max(segment.start, after) - 1e-6 <= t <= segment.end + 1e-6
+        ]
+
+    def representative_instant(self, shot: Shot, segment: BackgroundSegment) -> float:
+        """The instant whose frame stands for the segment: the medoid, by mean
+        absolute grey difference at reduced resolution, of the segment's sampled
+        instants and `segment.sample`, the earliest on a tie. A cut can land on
+        a one-frame remnant of the previous shot, so the first frame alone is
+        not evidence of what the segment shows; with fewer than three instants
+        there is no majority and the sampled instant stands."""
+        times = sorted({segment.sample, *self._segment_instants(shot, segment)})
+        if len(times) < 3:
+            return segment.sample
+        greys = [
+            cv2.resize(
+                cv2.cvtColor(self.frame(t), cv2.COLOR_RGB2GRAY),
+                (64, 36),
+                interpolation=cv2.INTER_AREA,
+            ).astype(np.float32)
+            for t in times
+        ]
+        totals = [sum(float(np.abs(g - h).mean()) for h in greys) for g in greys]
+        return times[min(range(len(times)), key=lambda i: (totals[i], times[i]))]
+
+    def segment_frame(self, shot: Shot, segment: BackgroundSegment) -> np.ndarray:
+        """The frame a segment's background is measured from."""
+        return self.frame(self.representative_instant(shot, segment))
+
     def _segment_background(
         self,
         planned: Background | None,
@@ -1569,17 +1604,18 @@ class Author:
         segment: BackgroundSegment,
         exclude: list[Box],
     ) -> Background:
-        """The background of one segment, its flat stand-in chosen against the
-        instants verify samples inside the segment (the sampled frame when none
-        falls inside). The planned background keeps its colour and flatness,
-        which decided the shot's mode; only the stand-in is re-chosen."""
-        frames = [
-            self.frame(t)
-            for t in sample_times(shot, frame_seconds=self.ev.frame_seconds)
-            if segment.start - 1e-6 <= t <= segment.end + 1e-6
-        ] or [self.frame(segment.sample)]
+        """The background of one segment, measured from its representative frame,
+        its flat stand-in chosen against the instants verify samples inside the
+        segment (the representative frame when none falls inside). The planned
+        background keeps its colour and flatness, which decided the shot's
+        mode; only the stand-in is re-chosen."""
+        frames = [self.frame(t) for t in self._segment_instants(shot, segment)] or [
+            self.segment_frame(shot, segment)
+        ]
         if planned is None:
-            return background(self.frame(segment.sample), exclude, against=frames)
+            return background(
+                self.segment_frame(shot, segment), exclude, against=frames
+            )
         candidates = (planned.colour,) + (
             (planned.mean,) if planned.mean is not None else ()
         )
@@ -1836,11 +1872,11 @@ class Author:
                     end=end,
                 )
             elif not self.allow_raster:
-                count += self._gradient(holder, bg_id, exclude, segment) - 1
+                count += self._gradient(holder, bg_id, exclude, shot, segment) - 1
             else:
                 plate = f"{prefix}-plate{suffix}"
                 path, sha = self._write_image(
-                    f"{plate}.png", self.frame(segment.sample)
+                    f"{plate}.png", self.segment_frame(shot, segment)
                 )
                 self.raster_assets += 1
                 assets.add_image(
@@ -1967,12 +2003,17 @@ class Author:
         return count
 
     def _gradient(
-        self, parent: Any, bg_id: str, exclude: list[Box], segment: BackgroundSegment
+        self,
+        parent: Any,
+        bg_id: str,
+        exclude: list[Box],
+        shot: Shot,
+        segment: BackgroundSegment,
     ) -> int:
         """A textured background as a fitted gradient paint plus traced colour layers."""
         ev = self.ev
         start, end = round(segment.start, 4), round(segment.end, 4)
-        fit = procedural_background(self.frame(segment.sample), exclude)
+        fit = procedural_background(self.segment_frame(shot, segment), exclude)
         vector = (
             dict(x1=0, y1=0, x2=0, y2=1)
             if fit.axis == "y"
@@ -2286,7 +2327,8 @@ def recreate(
             for t in sample_times(shot, frame_seconds=ev.frame_seconds)
         }
         exclude = [o.box for o in ev.overlays if shot.t0 - 1e-6 <= o.t0 < shot.t1]
-        bg = background(author.frame(shot.t0), exclude)
+        first = background_segments(shot, ev.frame_seconds)[0]
+        bg = background(author.segment_frame(shot, first), exclude)
         plan.shots.append(
             ShotPlan(shot, "native", bg, reason="pass 1: every shot authored natively")
         )

@@ -1006,6 +1006,51 @@ class AuthorTests(Base):
                 max(abs(a - b) for a, b in zip(rgb, expected)), 10, (shot_id, fill)
             )
 
+    def test_segment_background_is_sampled_at_the_representative_instant(self):
+        # The cut frame is a one-frame remnant of the previous shot (inverted
+        # to navy with a bright card); every later frame is the curtain. The
+        # segment is sampled at the instant that agrees best with the other
+        # sampled instants, so the stand-in and the gradient are the curtain's,
+        # not the remnant's (fixture3's shot 5 starts on such a frame).
+        curtain = np.zeros((36, 64, 3), np.uint8)
+        folds = (np.sin(np.arange(64) / 3.0) * 30 + 150).astype(np.uint8)
+        thirty = np.full(64, 30, np.uint8)
+        curtain[:24] = np.stack([folds, thirty, thirty], -1)[None]
+        curtain[24:] = (13, 12, 13)
+        remnant = np.full((36, 64, 3), (30, 38, 50), np.uint8)
+        remnant[8:20, 10:54] = (230, 230, 240)
+        source = self.clip([remnant] + [curtain] * 23)
+        means = [frame.reshape(-1, 3).mean(0) for frame in (curtain, remnant)]
+        for rights in ("third-party", "own"):
+            document = evidence_document(rights=rights, source=str(source))
+            ev = load_evidence(self.write_evidence(document))
+            author = R.Author(ev, self.dir / f"out-{rights}", fonts=[])
+            shot = ev.shots[0]
+            segment = R.background_segments(shot, ev.frame_seconds)[0]
+            self.assertEqual(segment.sample, 0.0)
+            self.assertEqual(author.representative_instant(shot, segment), 0.5)
+            plan = Plan(
+                fidelity=0.9,
+                shots=[
+                    ShotPlan(s, "native", background(author.segment_frame(s, segment)))
+                    for s in ev.shots
+                ],
+            )
+            root = ET.fromstring(author.build(plan).decode())
+            bg = root.find(".//shape[@id='s1-bg']")
+            assert bg is not None
+            fill = bg.get("fill") or ""
+            if rights == "own":
+                self.assertEqual(fill, "url(#s1-bg-paint)")
+                stops = root.findall(".//linearGradient[@id='s1-bg-paint']/stop")
+                colours = [stop.get("color") or "" for stop in stops]
+            else:
+                colours = [fill]
+            for colour in colours:
+                rgb = np.array([int(colour[i : i + 2], 16) for i in (1, 3, 5)])
+                to_curtain, to_remnant = (np.abs(rgb - m).sum() for m in means)
+                self.assertLess(to_curtain, to_remnant, (rights, colour))
+
     def test_background_fit_excludes_every_measured_element(self):
         # The gradient medians and the traced residual must not see panels,
         # shapes or sprites of the shot, or a bar authored as a shape is also

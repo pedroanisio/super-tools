@@ -28,7 +28,9 @@
 #     variants of one caption merged, numeric counters interpolated per frame),
 #     moving regions as vectorized sprites (traced colour layers as path
 #     shapes), a dissolve or wipe inside a shot as a second background faded
-#     in over it, camera motion as keyframes on the background alone (panels,
+#     in over it (each background measured from the sampled frame that agrees
+#     best with the segment's other sampled frames, never from a one-frame
+#     remnant at the cut), camera motion as keyframes on the background alone (panels,
 #     shapes, sprites and text keep their measured frame positions); encodes it
 #     with scene-render and
 #     scores every shot

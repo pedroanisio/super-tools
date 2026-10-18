@@ -48,7 +48,10 @@ colour corrected against the surround), moving regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
 position and scale keys), a measured dissolve or wipe inside a shot becomes a
-second background sampled after the transition and faded in over it, camera
+second background sampled after the transition and faded in over it (every
+background segment is measured from its representative frame: the sampled
+instant inside it that agrees best with the other sampled instants, since a
+cut can land on a one-frame remnant of the previous shot), camera
 motion becomes keyframes on a group that holds only the background (panels,
 shapes, sprites and text are measured in frame pixels and keep those
 positions above it), and the
@@ -91,8 +94,9 @@ text. Text and sprite findings become envelope shapes, no plate or footage
 fallback is ever taken even with `--allow-raster`, no audio track or captions
 are written, and the MCX document carries no source asset. Every background
 is one flat shape, painted with whichever of the dominant colour and the mean
-colour outside the measured elements agrees better, by the SSIM `verify`
-scores, with the frames sampled inside that background segment. The
+colour of its representative frame outside the measured elements agrees
+better, by the SSIM `verify` scores, with the frames sampled inside that
+background segment. The
 evidence itself stays complete.
 
 ## MCX export
