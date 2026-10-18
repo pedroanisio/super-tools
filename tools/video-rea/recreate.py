@@ -332,8 +332,15 @@ class Stroke:
     colour: tuple[int, int, int]
 
 
+SHAPE_FILLS = ("flat", "textured")
+
+
 @dataclass(frozen=True)
 class Track:
+    """A shape or sprite track. `fill` is "flat" for a shape one colour covers
+    and "textured" for a panel it does not (a photograph, a curtain), whose
+    pixels' per-channel standard deviation is `texture`."""
+
     kind: str
     t0: float
     t1: float
@@ -341,6 +348,8 @@ class Track:
     keys: tuple[BoxKey, ...]
     geometry: Geometry | None = None
     stroke: Stroke | None = None
+    fill: str = "flat"
+    texture: tuple[float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -447,6 +456,29 @@ def _stroke(raw: Any) -> Stroke | None:
             "invalid_evidence", f"stroke must carry width_px and colour: {raw!r}"
         )
     return Stroke(_length(raw["width_px"], "stroke.width_px"), _colour(raw["colour"]))
+
+
+def _fill(raw: Any) -> str:
+    """The fill of a shape finding: flat unless the finding says otherwise."""
+    if raw is None:
+        return "flat"
+    if raw not in SHAPE_FILLS:
+        raise RecreateError(
+            "invalid_evidence", f"fill must be one of {', '.join(SHAPE_FILLS)}: {raw!r}"
+        )
+    return str(raw)
+
+
+def _texture(raw: Any) -> tuple[float, float, float] | None:
+    """The optional per-channel deviation of a textured shape, or a typed error."""
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or len(raw) != 3:
+        raise RecreateError(
+            "invalid_evidence", f"texture_std must have three channels: {raw!r}"
+        )
+    r, g, b = (_length(v, "texture_std") for v in raw)
+    return (r, g, b)
 
 
 def _transitions(raw: Any, t0: float, t1: float) -> tuple[Transition, ...]:
@@ -634,6 +666,8 @@ def load_evidence(path: Path) -> Evidence:
                         boxes,
                         _geometry(value.get("geometry")),
                         _stroke(value.get("stroke")),
+                        _fill(value.get("fill")),
+                        _texture(value.get("texture_std")),
                     )
                 )
             elif kind == "audio":
@@ -2583,14 +2617,55 @@ class Author:
             first = keys_[0].box
             if track.kind == "shape":
                 attrs = shape_attributes(track, first)
+                ident = f"{prefix}-shape{j + 1}"
+                textured = (
+                    self._textured_fit(track)
+                    if track.fill == "textured" and ev.rights != "third-party"
+                    else None
+                )
                 node = comp.add_shape(
-                    id=f"{prefix}-shape{j + 1}",
+                    id=ident,
                     name="measured shape",
-                    fill=_hex(track.colour),
+                    fill=self._fit_paint(ident, textured[0])
+                    if textured
+                    else _hex(track.colour),
                     start=round(t0, 4),
                     end=round(t1, 4),
                     **attrs,
                 )
+                if textured:
+                    # After the shape, so the traced layers paint over its
+                    # gradient, inside a group clipped to the panel's box that
+                    # moves and resizes with it: a curtain whose bottom rises
+                    # must not leave its texture hanging below the shape.
+                    clip = comp.add_group(
+                        id=f"{ident}-clip",
+                        name="panel texture (clipped to the panel)",
+                        start=round(t0, 4),
+                        end=round(t1, 4),
+                        x=round(first.x, 2),
+                        y=round(first.y, 2),
+                        width=round(first.w, 2),
+                        height=round(first.h, 2),
+                        anchorX=0,
+                        anchorY=0,
+                        clip=True,
+                    )
+                    for prop in ("x", "y", "width", "height"):
+                        _animate(
+                            clip, prop, [(k.t, getattr(k.box, prop[0])) for k in keys_]
+                        )
+                    _, traced = self._fit_layers(
+                        clip,
+                        ident,
+                        "panel texture",
+                        textured[0],
+                        (0.0, 0.0),
+                        textured[1],
+                        round(t0, 4),
+                        round(t1, 4),
+                    )
+                    count += traced
                 if attrs["shape"] == "path":
                     # A traced polygon is its outline; moving it is the only
                     # animation its vertices support.
@@ -2674,16 +2749,6 @@ class Author:
         ev = self.ev
         start, end = round(segment.start, 4), round(segment.end, 4)
         fit = procedural_background(self.segment_frame(shot, segment), exclude)
-        vector = (
-            dict(x1=0, y1=0, x2=0, y2=1)
-            if fit.axis == "y"
-            else dict(x1=0, y1=0, x2=1, y2=0)
-        )
-        gradient = self._paint_root().add_linearGradient(
-            id=f"{bg_id}-paint", interpolationSpace="srgb", **vector
-        )
-        for offset, colour in fit.stops:
-            gradient.add_stop(offset=offset, color=_hex(colour))
         parent.add_shape(
             id=bg_id,
             name="procedural background",
@@ -2692,33 +2757,81 @@ class Author:
             y=0,
             width=ev.width,
             height=ev.height,
-            fill=f"url(#{bg_id}-paint)",
+            fill=self._fit_paint(bg_id, fit),
             start=start,
             end=end,
         )
-        count = 1
+        _, count = self._fit_layers(
+            parent,
+            bg_id,
+            "background",
+            fit,
+            (0.0, 0.0),
+            (ev.width, ev.height),
+            start,
+            end,
+        )
+        return count + 1
+
+    def _fit_paint(self, ident: str, fit: BackgroundFit) -> str:
+        """The fitted gradient as a paint `<ident>-paint`; the fill that uses it."""
+        vector = (
+            dict(x1=0, y1=0, x2=0, y2=1)
+            if fit.axis == "y"
+            else dict(x1=0, y1=0, x2=1, y2=0)
+        )
+        gradient = self._paint_root().add_linearGradient(
+            id=f"{ident}-paint", interpolationSpace="srgb", **vector
+        )
+        for offset, colour in fit.stops:
+            gradient.add_stop(offset=offset, color=_hex(colour))
+        return f"url(#{ident}-paint)"
+
+    def _fit_layers(
+        self,
+        parent: Any,
+        ident: str,
+        what: str,
+        fit: BackgroundFit,
+        origin: tuple[float, float],
+        size: tuple[int, int],
+        start: float,
+        end: float,
+    ) -> tuple[list[Any], int]:
+        """The fit's traced layers and detail as groups at `origin` in frame pixels.
+
+        The colour layers were traced at 1/scale resolution over a `size`
+        frame, so their group is scaled up and softened by BACKGROUND_SOFTEN;
+        the detail layers are in frame pixels, so their group is not scaled,
+        and kept crisper than the layers it corrects (its alphas were fitted
+        over the softened layers). The groups are returned for the caller to
+        animate, with the count of shapes added.
+        """
+        groups: list[Any] = []
+        count = 0
+        x, y = round(origin[0], 2), round(origin[1], 2)
         if fit.layers:
-            width, height = ev.width // fit.scale, ev.height // fit.scale
+            width, height = size[0] // fit.scale, size[1] // fit.scale
             self._effect_root().add_effect(
-                id=f"{bg_id}-soften", type="blur", radius=BACKGROUND_SOFTEN
+                id=f"{ident}-soften", type="blur", radius=BACKGROUND_SOFTEN
             )
             group = parent.add_group(
-                id=f"{bg_id}-layers",
-                name="background layers (traced at reduced resolution)",
+                id=f"{ident}-layers",
+                name=f"{what} layers (traced at reduced resolution)",
                 start=start,
                 end=end,
-                x=0,
-                y=0,
+                x=x,
+                y=y,
                 anchorX=0,
                 anchorY=0,
                 scaleX=fit.scale,
                 scaleY=fit.scale,
-                effects=f"{bg_id}-soften",
+                effects=f"{ident}-soften",
             )
             for i, layer in enumerate(fit.layers):
                 group.add_shape(
-                    id=f"{bg_id}-layer{i + 1}",
-                    name="background layer",
+                    id=f"{ident}-layer{i + 1}",
+                    name=f"{what} layer",
                     shape="path",
                     path=layer.path,
                     fillRule="evenodd",
@@ -2730,43 +2843,60 @@ class Author:
                     start=start,
                     end=end,
                 )
+            groups.append(group)
             count += len(fit.layers)
         if fit.detail:
-            # Traced in frame pixels, so the group is not scaled, and kept
-            # crisper than the layers it corrects (its alphas were fitted
-            # over the softened layers).
             self._effect_root().add_effect(
-                id=f"{bg_id}-soften-detail", type="blur", radius=DETAIL_SOFTEN
+                id=f"{ident}-soften-detail", type="blur", radius=DETAIL_SOFTEN
             )
             detail = parent.add_group(
-                id=f"{bg_id}-detail",
-                name="background detail (translucent luminance layers)",
+                id=f"{ident}-detail",
+                name=f"{what} detail (translucent luminance layers)",
                 start=start,
                 end=end,
-                x=0,
-                y=0,
+                x=x,
+                y=y,
                 anchorX=0,
                 anchorY=0,
-                effects=f"{bg_id}-soften-detail",
+                effects=f"{ident}-soften-detail",
             )
             for i, layer in enumerate(fit.detail):
                 detail.add_shape(
-                    id=f"{bg_id}-detail{i + 1}",
-                    name="background detail layer",
+                    id=f"{ident}-detail{i + 1}",
+                    name=f"{what} detail layer",
                     shape="path",
                     path=layer.path,
                     fillRule="evenodd",
                     x=0,
                     y=0,
-                    width=ev.width,
-                    height=ev.height,
+                    width=size[0],
+                    height=size[1],
                     fill=_hex(layer.colour),
                     opacity=layer.alpha,
                     start=start,
                     end=end,
                 )
+            groups.append(detail)
             count += len(fit.detail)
-        return count
+        return groups, count
+
+    def _textured_fit(
+        self, track: Track
+    ) -> tuple[BackgroundFit, tuple[int, int]] | None:
+        """A textured panel's pixels at its largest key, fitted as a background
+        is: a one-axis gradient plus the layers traced from what it misses, with
+        the fitted crop's size. None for a panel too small to fit. Study mode
+        never asks: without source pixels the panel is its flat median."""
+        ref = max(track.keys, key=lambda k: k.box.w * k.box.h)
+        box = ref.box
+        frame = self.frame(ref.t)
+        x0, y0 = max(0, int(round(box.x))), max(0, int(round(box.y)))
+        x1 = min(frame.shape[1], int(round(box.x + box.w)))
+        y1 = min(frame.shape[0], int(round(box.y + box.h)))
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            return None
+        crop = np.ascontiguousarray(frame[y0:y1, x0:x1])
+        return procedural_background(crop), (x1 - x0, y1 - y0)
 
     def _vector_sprite(
         self,

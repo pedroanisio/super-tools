@@ -20,7 +20,9 @@
 #     as a fully procedural scene: flat backgrounds and panels as shapes,
 #     measured shapes with their outline (rounded rectangles with corner radius
 #     and inside stroke, ellipses, polygons as closed paths; a polygon on the
-#     box corners or with a changing box is a rectangle),
+#     box corners or with a changing box is a rectangle; a panel measured as
+#     textured is fitted on its own pixels as a background is, below, and
+#     stays its flat median in study mode),
 #     textured backgrounds as a fitted gradient paint plus traced colour layers
 #     (path shapes vectorized at reduced resolution and softened by a blur of
 #     one and three-quarter trace cells, with the local luminance detail they miss

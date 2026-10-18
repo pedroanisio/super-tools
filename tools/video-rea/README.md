@@ -37,7 +37,11 @@ copy of the source: flat backgrounds and panels become shapes, measured
 shapes keep their outline (rounded rectangles with their corner radius and an
 inside stroke, ellipses, polygons as closed paths; a four-vertex polygon on
 the box corners or one whose box changes size is a rectangle, since a path
-cannot scale), a textured
+cannot scale; a panel measured as textured, a photograph or a curtain that
+one colour misses, takes the fit below on its own pixels at its largest key:
+a gradient paint on the shape and traced layers in a group clipped to the
+panel's box that moves and resizes with it, while study mode keeps it at its
+flat median), a textured
 background becomes a fitted linear gradient paint plus traced colour layers
 (k-means posterization at reduced resolution, contours as path shapes,
 softened by a blur effect of one and three-quarter trace cells because the source

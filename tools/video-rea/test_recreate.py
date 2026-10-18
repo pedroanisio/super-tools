@@ -447,6 +447,32 @@ class EvidenceTests(Base):
                 load_evidence(self.write_evidence(document))
             self.assertEqual(ctx.exception.code, "invalid_evidence")
 
+    def test_shape_fill_and_texture_are_typed(self):
+        # V1g-c panel findings carry fill "textured" and the per-channel
+        # texture_std of their pixels; both are optional, a shape without them
+        # is flat, and an unknown fill or a malformed deviation is evidence
+        # the author cannot act on.
+        document = evidence_document()
+        shape = next(f for f in document["findings"] if f["kind"] == "shape")
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.tracks[0].fill, "flat")
+        self.assertIsNone(ev.tracks[0].texture)
+        shape["value"]["fill"] = "textured"
+        shape["value"]["texture_std"] = [17.7, 17.2, 18.0]
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.tracks[0].fill, "textured")
+        self.assertEqual(ev.tracks[0].texture, (17.7, 17.2, 18.0))
+        for bad in (
+            {"fill": "noise"},
+            {"texture_std": [1, 2]},
+            {"texture_std": [-1, 0, 0]},
+        ):
+            shape["value"].update(fill="textured", texture_std=[1, 1, 1])
+            shape["value"].update(bad)
+            with self.assertRaises(RecreateError, msg=repr(bad)) as ctx:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(ctx.exception.code, "invalid_evidence")
+
     def test_gradual_transitions_are_typed_and_validated(self):
         # measure reports a dissolve or wipe inside a shot as a gradual
         # transition; recreate reads it as a background change at that time.
@@ -982,8 +1008,9 @@ class AuthorTests(Base):
         modes: list[str],
         allow_raster: bool = False,
         shape_value: dict | None = None,
+        source: Path | None = None,
     ) -> tuple[str, R.Author, Plan]:
-        source = self.source()
+        source = source or self.source()
         document = evidence_document(rights=rights, source=str(source))
         if shape_value is not None:
             shape = next(f for f in document["findings"] if f["kind"] == "shape")
@@ -1108,6 +1135,88 @@ class AuthorTests(Base):
             shape_value=dict(geometry=dict(type="rectangle")),
         )
         self.assertEqual(self.shape_node(xml).get("shape"), "rect")
+
+    def textured_source(self) -> Path:
+        """The build's clip with a panel at [8, 6, 40, 20] in its second shot: a
+        vertical ramp from dark to light with a red block that no ramp fits."""
+        frames = []
+        for i in range(24):
+            frame = np.full((36, 64, 3), (120, 120, 120), np.uint8)
+            if i >= 12:
+                frame[:] = (30, 30, 30)
+                ramp = np.linspace(40, 200, 20).round().astype(np.uint8)
+                frame[6:26, 8:48] = ramp[:, None, None]
+                frame[10:14, 12:20] = (255, 0, 0)
+            frames.append(frame)
+        return self.clip(frames, audio=True)
+
+    def test_textured_panels_are_fitted_gradients_with_traced_layers(self):
+        # A V1g-c panel is a photograph or a curtain: one colour misses it.
+        # The panel's pixels at its largest key are fitted as a background is,
+        # a one-axis gradient paint on the shape itself plus the colour
+        # layers traced from what the gradient misses, in a group at the
+        # panel's origin that moves with it; nothing is a copy of the source.
+        panel = dict(
+            fill="textured",
+            texture_std=[46.0, 46.0, 46.0],
+            colour=[120, 120, 120],
+            keys=[dict(t=1.0, box=[8, 6, 40, 20]), dict(t=1.5, box=[8, 6, 40, 20])],
+        )
+        xml, _, _ = self.build(
+            "own",
+            ["native", "native"],
+            shape_value=panel,
+            source=self.textured_source(),
+        )
+        root = ET.fromstring(xml)
+        node = self.shape_node(xml)
+        self.assertEqual(node.get("fill"), "url(#s2-shape1-paint)")
+        paint = root.find(".//linearGradient[@id='s2-shape1-paint']")
+        assert paint is not None
+        self.assertEqual((paint.get("x2"), paint.get("y2")), ("0", "1"), "ramp axis")
+        stops = paint.findall("stop")
+        self.assertEqual(len(stops), R.GRADIENT_STOPS)
+        first, last = (int(st.get("color")[1:3], 16) for st in (stops[0], stops[-1]))
+        self.assertLess(first, 90)
+        self.assertGreater(last, 150)
+        clip = root.find(".//group[@id='s2-shape1-clip']")
+        assert clip is not None
+        self.assertEqual(clip.get("clip"), "true")
+        self.assertEqual(
+            tuple(clip.get(a) for a in ("x", "y", "width", "height")),
+            ("8", "6", "40", "20"),
+        )
+        comp = root.find(".//composition")
+        assert comp is not None
+        order = [child.get("id") for child in comp]
+        self.assertLess(
+            order.index("s2-shape1"),
+            order.index("s2-shape1-clip"),
+            "the traced layers paint over the gradient, so they follow the shape",
+        )
+        group = clip.find("group[@id='s2-shape1-layers']")
+        assert group is not None, "the layers sit inside the clip group"
+        self.assertEqual((group.get("x"), group.get("y")), ("0", "0"))
+        self.assertEqual(
+            (group.get("start"), group.get("end")), (node.get("start"), node.get("end"))
+        )
+        layers = group.findall("shape")
+        self.assertTrue(layers, "the red block is traced")
+        reds = [int(sh.get("fill")[1:3], 16) for sh in layers]
+        greens = [int(sh.get("fill")[3:5], 16) for sh in layers]
+        self.assertTrue(any(r > 150 and g < 60 for r, g in zip(reds, greens)), layers)
+        self.assertTrue(all(sh.get("shape") == "path" for sh in layers))
+        self.assertIn("s2-shape1-soften", {e.get("id") for e in root.iter("effect")})
+        # Study mode has no source pixels: the panel stays its flat median.
+        xml, _, _ = self.build(
+            "third-party",
+            ["native", "native"],
+            shape_value=panel,
+            source=self.textured_source(),
+        )
+        self.assertEqual(self.shape_node(xml).get("fill"), "#787878")
+        self.assertNotIn("s2-shape1-paint", xml)
+        self.assertNotIn("s2-shape1-clip", xml)
 
     def transition_scene(
         self,
