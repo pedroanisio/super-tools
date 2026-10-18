@@ -2062,6 +2062,7 @@ class TextSeatTests(Base):
         weight = match["stroke"]
         self.assertEqual(weight["width"], R.TEXT_STROKE_LIMIT)
         self.assertEqual(weight["passes"], 1)
+        self.assertEqual(weight["widths"], [R.TEXT_STROKE_LIMIT])
         self.assertEqual(len(weight["fidelity"]), 2)
         self.assertGreater(weight["fidelity"][1], weight["fidelity"][0])
         self.assertEqual(match["stills"], ["s1-text1-w1.png", "s1-text1.png"])
@@ -2078,7 +2079,12 @@ class TextSeatTests(Base):
         xml, match = self.weighted(bar=10, still=10)
         self.assertEqual(
             match["stroke"],
-            dict(width=0.0, passes=0, fidelity=[match["stroke"]["fidelity"][0]]),
+            dict(
+                width=0.0,
+                passes=0,
+                widths=[],
+                fidelity=[match["stroke"]["fidelity"][0]],
+            ),
         )
         self.assertEqual(match["stills"], ["s1-text1.png"])
         self.assertNotIn("strokeWidth", xml)
@@ -2086,13 +2092,18 @@ class TextSeatTests(Base):
 
     def test_a_stroke_that_reproduces_the_crop_worse_is_dropped(self):
         # This engine's stroke thins the bar instead, so the stroked still
-        # scores lower: the stroke is dropped and the trial stays on record.
+        # scores lower; the rejected width is halved for a second trial, which
+        # scores lower too, and no stroke is kept with both trials on record.
         xml, match = self.weighted(bar=10, still=8, gain=-2.0)
         weight = match["stroke"]
         self.assertEqual(weight["width"], 0.0)
-        self.assertEqual(weight["passes"], 1)
+        self.assertEqual(weight["passes"], 2)
+        self.assertEqual(weight["widths"][1], round(weight["widths"][0] / 2, 2))
         self.assertLess(weight["fidelity"][1], weight["fidelity"][0])
-        self.assertEqual(match["stills"], ["s1-text1-w1.png", "s1-text1.png"])
+        self.assertLess(weight["fidelity"][2], weight["fidelity"][0])
+        self.assertEqual(
+            match["stills"], ["s1-text1-w1.png", "s1-text1-w2.png", "s1-text1.png"]
+        )
         self.assertNotIn("strokeWidth", xml)
 
     def drawn_bar(

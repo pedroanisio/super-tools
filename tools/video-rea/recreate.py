@@ -2947,40 +2947,53 @@ class Author:
     ) -> tuple[float, TextSeat, JSON]:
         """Thicken the chosen face's stems to the source's with a stroke.
 
-        Each pass measures the stem gap of the best still so far and tries a
-        stroke of the accumulated gap, capped at TEXT_STROKE_LIMIT, on a still
-        `<ident>-w<n>`; the stroke is kept when that still reproduces the crop
-        better than the best so far, and the fit stops at the first pass that
-        does not, at agreement (gap under TEXT_STROKE_MIN), at the cap, or
+        Each pass renders one still `<ident>-w<n>` with a trial stroke and
+        keeps the stroke when that still reproduces the crop better than the
+        best so far. After a kept (or no) trial, the next trial is the best
+        stroke plus the stem gap measured on the best still, capped at
+        TEXT_STROKE_LIMIT; after a rejected trial it is half the rejected
+        width, because the measured gap overstates the stems where the
+        surround shares the text colour. The fit stops at agreement (gap or
+        trial under TEXT_STROKE_MIN), when the trial would not change, or
         after TEXT_WEIGHT_PASSES. Returns the stroke kept, its seat and the
-        record: the width kept, the passes rendered and every fidelity measured.
+        record: the width kept, the passes rendered, every width tried and
+        every fidelity measured.
         """
         crop = self._key_crop(candidate.key)
         best_stroke, best_seat, best_fidelity = 0.0, seat, fidelity
-        stroke = 0.0
+        widths: list[float] = []
         fidelities = [round(fidelity, 4)]
-        passes = 0
-        while passes < TEXT_WEIGHT_PASSES:
-            gap = weight_gap(crop, best_seat.still, candidate.colour)
-            if gap < TEXT_STROKE_MIN:
+        rejected: float | None = None
+        while len(widths) < TEXT_WEIGHT_PASSES:
+            if rejected is None:
+                gap = weight_gap(crop, best_seat.still, candidate.colour)
+                if gap < TEXT_STROKE_MIN:
+                    break
+                tried = min(round(best_stroke + gap, 2), TEXT_STROKE_LIMIT)
+            else:
+                tried = round(rejected / 2, 2)
+            if tried < TEXT_STROKE_MIN or tried in widths or tried == best_stroke:
                 break
-            tried = min(round(best_stroke + gap, 2), TEXT_STROKE_LIMIT)
-            if tried <= stroke:
-                break
-            stroke = tried
-            passes += 1
-            trial = self._seat(f"{ident}-w{passes}", track, candidate, stroke)
+            widths.append(tried)
+            trial = self._seat(f"{ident}-w{len(widths)}", track, candidate, tried)
             scored = still_fidelity(
                 crop, trial.still, candidate.colour, (trial.origin_x, trial.origin_y)
             )
             fidelities.append(round(scored, 4))
-            if scored <= best_fidelity:
-                break
-            best_stroke, best_seat, best_fidelity = stroke, trial, scored
+            if scored > best_fidelity:
+                best_stroke, best_seat, best_fidelity = tried, trial, scored
+                rejected = None
+            else:
+                rejected = tried
         return (
             best_stroke,
             best_seat,
-            dict(width=best_stroke, passes=passes, fidelity=fidelities),
+            dict(
+                width=best_stroke,
+                passes=len(widths),
+                widths=widths,
+                fidelity=fidelities,
+            ),
         )
 
     def _text(
