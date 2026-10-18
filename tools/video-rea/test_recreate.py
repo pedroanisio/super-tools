@@ -241,6 +241,7 @@ def fake_engine(
     blank: bool = False,
     silent: bool = False,
     heights: dict[str, int] | None = None,
+    stroke_gain: float = 1.0,
 ) -> Path:
     """An engine whose `render` draws one rectangle of the text colour into the still.
 
@@ -248,7 +249,10 @@ def fake_engine(
     letter spacing over the text's gaps wide, so a seating pass can measure a
     placement and a spacing that the PIL preview does not predict. `heights`
     gives a family its own rectangle height, so two candidate fonts render
-    differently. `validate` and `encode` behave as the shell stub does.
+    differently. A `strokeWidth` on the asset grows the rectangle's height by
+    `stroke_gain` times the width, centred, as the engine's centred text
+    stroke thickens a stem by the stroke width. `validate` and `encode`
+    behave as the shell stub does.
     """
     script = directory / "fake-engine.py"
     script.write_text(
@@ -275,9 +279,12 @@ def fake_engine(
         "image = Image.new('RGB', (w, h), rgb(background))\n"
         'family = re.search(r\' font="([^"]*)"\', doc)[1]\n'
         f"box_h = ({heights or {}}).get(family, {height})\n"
+        'stroke = re.search(r\' strokeWidth="([^"]+)"\', doc)\n'
+        f"grow = int({stroke_gain} * float(stroke[1]) + 0.5) if stroke else 0\n"
+        "box_h += grow\n"
         f"if not {blank!r}:\n"
         f"    box_w = {width} + spacing * (len(text) - 1)\n"
-        f"    x0, y0 = margin + {offset[0]}, margin + {offset[1]}\n"
+        f"    x0, y0 = margin + {offset[0]}, margin + {offset[1]} - grow // 2\n"
         "    ImageDraw.Draw(image).rectangle([x0, y0, x0 + box_w - 1, y0 + box_h - 1], fill=rgb(colour))\n"
         "image.save(out)\n"
         "print(json.dumps({'result': {'stub': True}}))\n"
@@ -2003,6 +2010,101 @@ class TextSeatTests(Base):
         self.assertEqual(len(only["candidates"]), 1)
         self.assertTrue((self.dir / "single/seat/s1-text1.png").exists())
 
+    def test_stem_width_is_the_mean_stroke_of_a_mask(self):
+        # A horizontal bar's distance transform is exact: a bar `h` rows high
+        # measures `h` for even `h`, and an empty mask measures nothing.
+        self.assertEqual(R.stem_width(np.zeros((20, 60), np.uint8)), 0.0)
+        bars = {}
+        for h in (4, 8):
+            mask = np.zeros((20, 60), np.uint8)
+            mask[6 : 6 + h] = 255
+            bars[h] = R.stem_width(mask)
+        self.assertAlmostEqual(bars[4], 4.0, places=5)
+        self.assertAlmostEqual(bars[8], 8.0, places=5)
+
+    def test_weight_gap_compares_the_source_stems_with_the_still_stems(self):
+        margin = R.TEXT_SEAT_MARGIN
+        # Bars across the whole width, so the stems have no ends: exact widths.
+        crop = np.full((30, 80, 3), 120, np.uint8)
+        crop[10:18] = 255
+        still = np.zeros((30 + 2 * margin, 80 + 2 * margin, 3), np.uint8)
+        still[margin + 10 : margin + 14] = 255
+        white = (255, 255, 255)
+        self.assertAlmostEqual(R.weight_gap(crop, still, white), 4.0, places=5)
+        thick = still.copy()
+        thick[margin + 10 : margin + 22] = 255
+        self.assertAlmostEqual(R.weight_gap(crop, thick, white), -4.0, places=5)
+        self.assertEqual(R.weight_gap(crop, np.zeros_like(still), white), 0.0)
+
+    def weighted(self, bar: int, still: int, gain: float = 1.0) -> tuple[str, dict]:
+        """Author a `bar` px high source bar with an engine inking `still` px."""
+        ev, _, fonts = self.drawn_bar("own", bar)
+        engine = fake_engine(self.dir, heights={"DejaVu Sans": still}, stroke_gain=gain)
+        out = self.dir / "out"
+        author = R.Author(ev, out, fonts=fonts[:1], engine=engine)
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        xml = author.build(plan).decode()
+        (match,) = author.font_matches
+        match["stills"] = sorted(
+            p.name for p in (out / "seat").iterdir() if p.suffix == ".png"
+        )
+        return xml, match
+
+    def test_text_weight_is_fitted_by_a_stroke_on_the_engine_still(self):
+        # The engine's stems are 4 px thinner than the source's: a stroke of
+        # the gap, capped at TEXT_STROKE_LIMIT, is tried on a still and kept
+        # because the stroked still reproduces the crop better.
+        xml, match = self.weighted(bar=10, still=6)
+        weight = match["stroke"]
+        self.assertEqual(weight["width"], R.TEXT_STROKE_LIMIT)
+        self.assertEqual(weight["passes"], 1)
+        self.assertEqual(len(weight["fidelity"]), 2)
+        self.assertGreater(weight["fidelity"][1], weight["fidelity"][0])
+        self.assertEqual(match["stills"], ["s1-text1-w1.png", "s1-text1.png"])
+        asset = next(
+            line
+            for line in xml.splitlines()
+            if 'id="s1-text1-1"' in line and "<text" in line
+        )
+        width = float(asset.split(' strokeWidth="')[1].split('"')[0])
+        self.assertEqual(width, R.TEXT_STROKE_LIMIT)
+        self.assertIn('strokeColor="#ffffff"', asset)
+
+    def test_text_weight_stays_when_the_stems_already_agree(self):
+        xml, match = self.weighted(bar=10, still=10)
+        self.assertEqual(
+            match["stroke"],
+            dict(width=0.0, passes=0, fidelity=[match["stroke"]["fidelity"][0]]),
+        )
+        self.assertEqual(match["stills"], ["s1-text1.png"])
+        self.assertNotIn("strokeWidth", xml)
+        self.assertNotIn("strokeColor", xml)
+
+    def test_a_stroke_that_reproduces_the_crop_worse_is_dropped(self):
+        # This engine's stroke thins the bar instead, so the stroked still
+        # scores lower: the stroke is dropped and the trial stays on record.
+        xml, match = self.weighted(bar=10, still=8, gain=-2.0)
+        weight = match["stroke"]
+        self.assertEqual(weight["width"], 0.0)
+        self.assertEqual(weight["passes"], 1)
+        self.assertLess(weight["fidelity"][1], weight["fidelity"][0])
+        self.assertEqual(match["stills"], ["s1-text1-w1.png", "s1-text1.png"])
+        self.assertNotIn("strokeWidth", xml)
+
+    def drawn_bar(
+        self, rights: str, height: int, width: int = 120
+    ) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
+        """A 2 s clip with one white bar over flat grey, read by OCR as HELLO."""
+        image = Image.new("RGB", (320, 120), (120, 120, 120))
+        ImageDraw.Draw(image).rectangle(
+            [20, 40, 20 + width - 1, 40 + height - 1], fill=(255, 255, 255)
+        )
+        return self.drawn("HELLO", image, [18, 38, width + 4, height + 4], rights)
+
     def drawn_text(
         self, rights: str, text: str = "HELLO", pad: int = 2
     ) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
@@ -2014,6 +2116,12 @@ class TextSeatTests(Base):
             (20, 30), text, font=face
         )
         box = [left - pad, top - pad, right - left + 2 * pad, bottom - top + 2 * pad]
+        return self.drawn(text, image, box, rights)
+
+    def drawn(
+        self, text: str, image: Image.Image, box: list[int], rights: str
+    ) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
+        """The evidence of a 2 s clip of `image` with one white text track at `box`."""
         source = self.clip([np.array(image)] * 24)
         document = evidence_document(rights=rights, source=str(source))
         document["findings"][0]["value"].update(width=320, height=120)

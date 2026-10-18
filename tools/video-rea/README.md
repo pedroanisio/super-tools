@@ -59,8 +59,13 @@ from the preview's by a pixel or two: the layer origin is taken from that
 still and the letter spacing confirmed on a second still, kept under
 `out/seat/` as `<track>-c<n>`, and the face whose still best reproduces the
 source crop by SSIM, composited over the crop with its type inpainted away,
-is the track's font; `recreation.json` lists every candidate with its
-overlap and still fidelity and names what decided), moving
+is the track's font; the engine's stems are then measured against the
+source's on that still, and a stroke of the gap in the text colour, at most
+two pixels, is tried on one or two further stills `<track>-w<n>` and kept
+while the stroked still scores better, because the installed faces set a
+caption lighter than the measured type; `recreation.json` lists every
+candidate with its overlap and still fidelity, names what decided and
+records the stroke kept with every fidelity measured), moving
 regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame

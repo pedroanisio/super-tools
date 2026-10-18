@@ -104,6 +104,16 @@ TEXT_SEAT_MARGIN = 16
 # an engine still and the still that best reproduces the source crop over
 # its inpainted plate decides the track's font. Bounded renders per track.
 TEXT_CANDIDATES = 3
+# The engine's stems come out thinner than the source's for the faces it has
+# (the measured face is rarely installed, and video softens stems), and a
+# centred stroke in the text colour thickens a stem by its width. The gap
+# between the source stems and the still's is tried as a stroke on one more
+# still per pass, kept only when the still reproduces the crop better; a gap
+# under TEXT_STROKE_MIN px is agreement, a stroke over TEXT_STROKE_LIMIT px
+# would be a different weight, not a correction.
+TEXT_WEIGHT_PASSES = 2
+TEXT_STROKE_MIN = 0.1
+TEXT_STROKE_LIMIT = 2.0
 # Study mode draws a text track as envelopes that follow its ink: one cell per
 # run of ink columns separated by a gap wider than STUDY_ENVELOPE_GAP of the
 # inked line height (a word gap, not a letter gap: bold sans letter gaps reach
@@ -1694,6 +1704,37 @@ def still_fidelity(
     return ssim_gray(composite.round().astype(np.uint8), crop)
 
 
+def stem_width(mask: np.ndarray) -> float:
+    """The mean stem width of a binary mask, in pixels; 0.0 without ink.
+
+    Four times the mean distance from an inked pixel to the nearest un-inked
+    one, less two: exact for a bar of even height (its distances run 1 to
+    h/2 and back), close for a glyph's stems.
+    """
+    inked = mask > 0
+    if not inked.any():
+        return 0.0
+    distance = cv2.distanceTransform(
+        inked.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE
+    )
+    return max(0.0, float(4 * distance[inked].mean() - 2))
+
+
+def weight_gap(
+    crop: np.ndarray, still: np.ndarray, colour: tuple[int, int, int]
+) -> float:
+    """How much thinner the still's stems are than the source crop's, in pixels.
+
+    Positive when the engine's type is lighter than the source's; 0.0 when
+    either shows no ink of the text colour.
+    """
+    source = stem_width(text_mask(crop, colour))
+    rendered = stem_width(text_mask(still, colour))
+    if source == 0.0 or rendered == 0.0:
+        return 0.0
+    return round(source - rendered, 2)
+
+
 # --------------------------------------------------------------------------- plan
 
 
@@ -2823,6 +2864,7 @@ class Author:
         match: FontMatch,
         colour: tuple[int, int, int],
         spacing: float,
+        stroke: float = 0.0,
     ) -> JSON:
         attrs: JSON = dict(
             text=text,
@@ -2844,11 +2886,15 @@ class Author:
                 attrs["features"] = match.features
             if spacing:
                 attrs["letterSpacing"] = spacing
+            if stroke > 0:
+                attrs.update(strokeWidth=stroke, strokeColor=_hex(colour))
         else:
             attrs.update(font="sans-serif")
         return attrs
 
-    def _seat(self, ident: str, track: TextTrack, candidate: Candidate) -> TextSeat:
+    def _seat(
+        self, ident: str, track: TextTrack, candidate: Candidate, stroke: float = 0.0
+    ) -> TextSeat:
         """Seat a candidate's text asset on an engine still under `ident`."""
         match = candidate.match
         assert match.ink is not None and self.engine is not None
@@ -2858,6 +2904,7 @@ class Author:
             match,
             candidate.colour,
             match.letter_spacing,
+            stroke,
         )
         return seat_text(
             self.engine, self.out, ident, attrs, candidate.colour, match.ink
@@ -2889,6 +2936,52 @@ class Author:
             )
             scored.append((seat, fidelity))
         return scored
+
+    def _fit_weight(
+        self,
+        ident: str,
+        track: TextTrack,
+        candidate: Candidate,
+        seat: TextSeat,
+        fidelity: float,
+    ) -> tuple[float, TextSeat, JSON]:
+        """Thicken the chosen face's stems to the source's with a stroke.
+
+        Each pass measures the stem gap of the best still so far and tries a
+        stroke of the accumulated gap, capped at TEXT_STROKE_LIMIT, on a still
+        `<ident>-w<n>`; the stroke is kept when that still reproduces the crop
+        better than the best so far, and the fit stops at the first pass that
+        does not, at agreement (gap under TEXT_STROKE_MIN), at the cap, or
+        after TEXT_WEIGHT_PASSES. Returns the stroke kept, its seat and the
+        record: the width kept, the passes rendered and every fidelity measured.
+        """
+        crop = self._key_crop(candidate.key)
+        best_stroke, best_seat, best_fidelity = 0.0, seat, fidelity
+        stroke = 0.0
+        fidelities = [round(fidelity, 4)]
+        passes = 0
+        while passes < TEXT_WEIGHT_PASSES:
+            gap = weight_gap(crop, best_seat.still, candidate.colour)
+            if gap < TEXT_STROKE_MIN:
+                break
+            tried = min(round(best_stroke + gap, 2), TEXT_STROKE_LIMIT)
+            if tried <= stroke:
+                break
+            stroke = tried
+            passes += 1
+            trial = self._seat(f"{ident}-w{passes}", track, candidate, stroke)
+            scored = still_fidelity(
+                crop, trial.still, candidate.colour, (trial.origin_x, trial.origin_y)
+            )
+            fidelities.append(round(scored, 4))
+            if scored <= best_fidelity:
+                break
+            best_stroke, best_seat, best_fidelity = stroke, trial, scored
+        return (
+            best_stroke,
+            best_seat,
+            dict(width=best_stroke, passes=passes, fidelity=fidelities),
+        )
 
     def _text(
         self, assets: Any, parent: Any, shot: Shot, track: TextTrack, ident: str
@@ -2934,18 +3027,31 @@ class Author:
             )
             for c in fonts.candidates
         ]
+        stroke = 0.0
+        stroke_fit: JSON | None = None
         if self.engine is not None and chosen.match.font is not None:
+            fidelity: float | None = None
             if len(fonts.candidates) > 1:
                 seats = self._seat_candidates(ident, track, fonts.candidates)
-                for record, (_, fidelity) in zip(candidates, seats):
-                    record["fidelity"] = round(fidelity, 4)
+                for record, (_, scored) in zip(candidates, seats):
+                    record["fidelity"] = round(scored, 4)
                 index = max(
                     range(len(seats)), key=lambda i: (round(seats[i][1], 6), -i)
                 )
-                chosen, seat = fonts.candidates[index], seats[index][0]
+                chosen, (seat, fidelity) = fonts.candidates[index], seats[index]
                 decided_by = "still"
             elif chosen.match.ink is not None:
                 seat = self._seat(ident, track, chosen)
+                fidelity = still_fidelity(
+                    self._key_crop(chosen.key),
+                    seat.still,
+                    chosen.colour,
+                    (seat.origin_x, seat.origin_y),
+                )
+            if seat is not None and fidelity is not None:
+                stroke, seat, stroke_fit = self._fit_weight(
+                    ident, track, chosen, seat, fidelity
+                )
         ref_text, colour, match = chosen.key.text.strip(), chosen.colour, chosen.match
         origin_x, origin_y = match.origin_x, match.origin_y
         spacing = match.letter_spacing
@@ -2968,6 +3074,7 @@ class Author:
                 origin=[origin_x, origin_y],
                 candidates=candidates,
                 decided_by=decided_by,
+                stroke=stroke_fit,
                 seat=None
                 if seat is None
                 else dict(
@@ -2981,7 +3088,7 @@ class Author:
         for r, run in enumerate(runs):
             t0, t1 = _snap(run.t0, run.t1, shot, head=r == 0, tail=r == len(runs) - 1)
             box = run.box
-            attrs = self._text_attrs(run.text, box, match, colour, spacing)
+            attrs = self._text_attrs(run.text, box, match, colour, spacing, stroke)
             attrs["id"] = f"{ident}-{r + 1}"
             assets.add_text(**attrs)
             parent.add_layer(
