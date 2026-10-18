@@ -121,6 +121,11 @@ TEXT_STROKE_LIMIT = 2.0
 # track's layers; none when the crisp ink scores best. The engine renders a
 # blur of radius r as a Gaussian of sigma r and skips radii under 0.375.
 TEXT_SOFTEN_SIGMAS = (0.5, 0.75, 1.0, 1.25)
+# The seat puts the still's ink box on the measured one, and the measured box
+# can take in a soft row or column the glyphs' own edge lies inside, so the
+# seat is tried at each neighbouring whole pixel on the softened composite
+# and moved there when the crop is reproduced better. Bounded: one pixel.
+TEXT_NUDGES = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1))
 # Study mode draws a text track as envelopes that follow its ink: one cell per
 # run of ink columns separated by a gap wider than STUDY_ENVELOPE_GAP of the
 # inked line height (a word gap, not a letter gap: bold sans letter gaps reach
@@ -1736,6 +1741,32 @@ def fit_soften(
     return best_sigma, dict(sigma=best_sigma, fidelity=scores)
 
 
+def fit_origin(
+    crop: np.ndarray,
+    still: np.ndarray,
+    colour: tuple[int, int, int],
+    origin: tuple[float, float],
+    sigma: float,
+    fidelity: float,
+) -> tuple[tuple[float, float], JSON]:
+    """The whole-pixel nudge of TEXT_NUDGES at which the still reproduces the crop best.
+
+    `fidelity` is the seated still's score at `origin` under `sigma`; the
+    nudge is (0, 0) when no neighbour beats it. The record lists the seated
+    score first and then one per nudge, in order.
+    """
+    scores = [round(fidelity, 4)]
+    best, best_nudge = fidelity, (0.0, 0.0)
+    for dx, dy in TEXT_NUDGES:
+        scored = still_fidelity(
+            crop, still, colour, (origin[0] + dx, origin[1] + dy), sigma
+        )
+        scores.append(round(scored, 4))
+        if scored > best:
+            best, best_nudge = scored, (float(dx), float(dy))
+    return best_nudge, dict(dx=best_nudge[0], dy=best_nudge[1], fidelity=scores)
+
+
 def stem_width(mask: np.ndarray) -> float:
     """The mean stem width of a binary mask, in pixels; 0.0 without ink.
 
@@ -3076,6 +3107,8 @@ class Author:
         stroke_fit: JSON | None = None
         soften_sigma = 0.0
         soften_fit: JSON | None = None
+        nudge = (0.0, 0.0)
+        nudge_fit: JSON | None = None
         if self.engine is not None and chosen.match.font is not None:
             fidelity: float | None = None
             if len(fonts.candidates) > 1:
@@ -3099,18 +3132,27 @@ class Author:
                 stroke, seat, stroke_fit = self._fit_weight(
                     ident, track, chosen, seat, fidelity
                 )
-                soften_sigma, soften_fit = fit_soften(
+                nudge, nudge_fit = fit_origin(
                     self._key_crop(chosen.key),
                     seat.still,
                     chosen.colour,
                     (seat.origin_x, seat.origin_y),
+                    0.0,
                     max(stroke_fit["fidelity"]),
+                )
+                soften_sigma, soften_fit = fit_soften(
+                    self._key_crop(chosen.key),
+                    seat.still,
+                    chosen.colour,
+                    (seat.origin_x + nudge[0], seat.origin_y + nudge[1]),
+                    max(nudge_fit["fidelity"]),
                 )
         ref_text, colour, match = chosen.key.text.strip(), chosen.colour, chosen.match
         origin_x, origin_y = match.origin_x, match.origin_y
         spacing = match.letter_spacing
         if seat is not None:
-            origin_x, origin_y = seat.origin_x, seat.origin_y
+            origin_x = round(seat.origin_x + nudge[0], 2)
+            origin_y = round(seat.origin_y + nudge[1], 2)
             spacing = seat.letter_spacing
         self.font_matches.append(
             dict(
@@ -3130,6 +3172,7 @@ class Author:
                 decided_by=decided_by,
                 stroke=stroke_fit,
                 soften=soften_fit,
+                nudge=nudge_fit,
                 seat=None
                 if seat is None
                 else dict(

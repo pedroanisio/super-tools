@@ -2107,6 +2107,47 @@ class TextSeatTests(Base):
         self.assertEqual(match["soften"]["sigma"], 0.0)
         self.assertNotIn("-soften", xml)
 
+    def test_fit_origin_nudges_the_seat_by_a_pixel_when_the_crop_prefers_it(self):
+        # The still's bar sits one pixel right of the crop's: the seat is
+        # nudged left; a seat already on the ink stays, every neighbour lower.
+        white = (255, 255, 255)
+        crop, still = self.soft_bar(0.0)
+        shifted = np.zeros_like(still)
+        shifted[:, 1:] = still[:, :-1]
+        base = R.still_fidelity(crop, shifted, white, (0.0, 0.0))
+        (dx, dy), record = R.fit_origin(crop, shifted, white, (0.0, 0.0), 0.0, base)
+        self.assertEqual((dx, dy), (-1.0, 0.0))
+        self.assertEqual(record["dx"], -1.0)
+        self.assertEqual(record["dy"], 0.0)
+        self.assertEqual(record["fidelity"][0], round(base, 4))
+        self.assertEqual(len(record["fidelity"]), 1 + len(R.TEXT_NUDGES))
+        self.assertEqual(
+            max(record["fidelity"]),
+            record["fidelity"][1 + R.TEXT_NUDGES.index((-1, 0))],
+        )
+        base = R.still_fidelity(crop, still, white, (0.0, 0.0))
+        nudge, record = R.fit_origin(crop, still, white, (0.0, 0.0), 0.0, base)
+        self.assertEqual(nudge, (0.0, 0.0))
+        self.assertTrue(all(f < round(base, 4) for f in record["fidelity"][1:]))
+
+    def test_text_layers_are_nudged_to_the_crop_on_the_still(self):
+        # A near-white mark above the bar's left end widens the measured ink
+        # box by a row without thickening the stems, so the seat lands the
+        # engine's bar a row high; the composite a row lower reproduces the
+        # crop better and the layers follow it.
+        xml, match = self.weighted(bar=10, still=10, halo=1)
+        nudge = match["nudge"]
+        self.assertEqual((nudge["dx"], nudge["dy"]), (0.0, 1.0))
+        self.assertEqual(len(nudge["fidelity"]), 1 + len(R.TEXT_NUDGES))
+        self.assertGreater(max(nudge["fidelity"]), nudge["fidelity"][0])
+        self.assertEqual(
+            self.placed(xml, "s1-text1-1-layer")[1],
+            round(max(0, 38 - 2) + match["origin"][1], 2),
+            "the recorded origin carries the nudge and the layer sits on it",
+        )
+        xml, match = self.weighted(bar=10, still=10)
+        self.assertEqual((match["nudge"]["dx"], match["nudge"]["dy"]), (0.0, 0.0))
+
     def test_stem_width_is_the_mean_stroke_of_a_mask(self):
         # A horizontal bar's distance transform is exact: a bar `h` rows high
         # measures `h` for even `h`, and an empty mask measures nothing.
@@ -2134,10 +2175,15 @@ class TextSeatTests(Base):
         self.assertEqual(R.weight_gap(crop, np.zeros_like(still), white), 0.0)
 
     def weighted(
-        self, bar: int, still: int, gain: float = 1.0, soft: float = 0.0
+        self,
+        bar: int,
+        still: int,
+        gain: float = 1.0,
+        soft: float = 0.0,
+        halo: int = 0,
     ) -> tuple[str, dict]:
         """Author a `bar` px high source bar with an engine inking `still` px."""
-        ev, _, fonts = self.drawn_bar("own", bar, soft=soft)
+        ev, _, fonts = self.drawn_bar("own", bar, soft=soft, halo=halo)
         engine = fake_engine(self.dir, heights={"DejaVu Sans": still}, stroke_gain=gain)
         out = self.dir / "out"
         author = R.Author(ev, out, fonts=fonts[:1], engine=engine)
@@ -2206,16 +2252,29 @@ class TextSeatTests(Base):
         self.assertNotIn("strokeWidth", xml)
 
     def drawn_bar(
-        self, rights: str, height: int, width: int = 120, soft: float = 0.0
+        self,
+        rights: str,
+        height: int,
+        width: int = 120,
+        soft: float = 0.0,
+        halo: int = 0,
     ) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
         """A 2 s clip with one white bar over flat grey, read by OCR as HELLO.
 
-        `soft` blurs the bar's edges by that many pixels, as video does to type.
+        `soft` blurs the bar's edges by that many pixels, as video does to type;
+        `halo` draws a near-white mark that many rows high over the bar's left
+        end, as a soft accent would sit over type: the ink mask takes it in,
+        so the measured box starts above the bar's own edge, while the stems
+        it adds are too few to read as a thicker face.
         """
         image = Image.new("RGB", (320, 120), (120, 120, 120))
         ImageDraw.Draw(image).rectangle(
             [20, 40, 20 + width - 1, 40 + height - 1], fill=(255, 255, 255)
         )
+        if halo > 0:
+            ImageDraw.Draw(image).rectangle(
+                [20, 40 - halo, 27, 39], fill=(215, 215, 215)
+            )
         if soft > 0:
             image = Image.fromarray(R.soften(np.array(image), soft))
         return self.drawn("HELLO", image, [18, 38, width + 4, height + 4], rights)

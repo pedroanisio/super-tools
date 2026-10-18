@@ -64,13 +64,17 @@ source's on that still, and a stroke of the gap in the text colour, at most
 two pixels, is tried on one or two further stills `<track>-w<n>` and kept
 while the stroked still scores better, a rejected width halved for the
 next trial, because the installed faces set a caption lighter than the
-measured type; the chosen still's ink is then softened by each of four
-sigmas up to one and a quarter pixels, in numpy with no further render,
-and the sigma whose composite reproduces the crop best becomes a blur on
-the track's layers, because video softens the edges of type and the engine
-inks them crisp; `recreation.json` lists every candidate with its overlap
-and still fidelity, names what decided and records the stroke kept with
-every width tried, the sigma kept with every fidelity measured), moving
+measured type; the seat is then moved to a neighbouring whole pixel when
+the chosen still's composite reproduces the crop better there, in numpy
+with no further render, because the measured ink box can take in a soft row
+or column the glyphs' own edge lies inside; and at that seat the still's
+ink is softened by each of four sigmas up to one and a quarter pixels, and
+the sigma whose composite reproduces the crop best becomes a blur on the
+track's layers, because video softens the edges of type and the engine inks
+them crisp; `recreation.json` lists every candidate with its overlap and
+still fidelity, names what decided and records the stroke kept with every
+width tried, the nudge kept and the sigma kept with every fidelity
+measured), moving
 regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
