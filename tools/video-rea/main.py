@@ -22,7 +22,8 @@
 #     and inside stroke, ellipses, polygons as closed paths; a polygon on the
 #     box corners or with a changing box is a rectangle),
 #     textured backgrounds as a fitted gradient paint plus traced colour layers
-#     (path shapes vectorized at reduced resolution), OCR text as text assets
+#     (path shapes vectorized at reduced resolution, softened by a blur of half
+#     a trace cell), OCR text as text assets
 #     in one font per track (the best match over several probed instants, OCR
 #     variants of one caption merged, numeric counters interpolated per frame),
 #     moving regions as vectorized sprites (traced colour layers as path

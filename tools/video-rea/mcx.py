@@ -309,7 +309,7 @@ class Exporter:
         self, element: ET.Element, kind: str, parent: str | None
     ) -> tuple[str, JSON]:
         node_id = element.get("id") or ident(kind)
-        node = dict(
+        node: JSON = dict(
             kind=kind,
             label=element.get("name", node_id),
             space="canvas",
@@ -317,14 +317,48 @@ class Exporter:
             transform=dict(
                 position=[float(element.get("x", 0)), float(element.get("y", 0)), 0.0],
                 rotation=[0.0, 0.0, 0.0, 1.0],
-                scale=[1.0, 1.0, 1.0],
-                pivot=[0.0, 0.0, 0.0],
+                scale=[
+                    float(element.get("scaleX", 1)),
+                    float(element.get("scaleY", 1)),
+                    1.0,
+                ],
+                pivot=[
+                    float(element.get("anchorX", 0)),
+                    float(element.get("anchorY", 0)),
+                    0.0,
+                ],
             ),
-            opacity=1.0,
+            opacity=float(element.get("opacity", 1)),
         )
         if parent is not None:
             node["parentId"] = parent
+        effects = self._effects(element.get("effects"), node_id)
+        if effects:
+            node.setdefault("extensions", {})["videorea.node.effects"] = effects
         return node_id, node
+
+    def _effects(self, names: str | None, node_id: str) -> list[JSON]:
+        """The effects a node references, by id; MCX has no effect type, so they ride in an extension."""
+        if not names:
+            return []
+        root = self.scene.find("effects")
+        found = []
+        for name in names.split():
+            effect = None if root is None else root.find(f"effect[@id='{name}']")
+            if effect is None:
+                raise RecreateError(
+                    "invalid_mcx", f"node {node_id} references unknown effect {name!r}"
+                )
+            entry: JSON = dict(type=effect.get("type", ""))
+            for key, value in effect.attrib.items():
+                if key in ("id", "type"):
+                    continue
+                try:
+                    entry[key] = float(value)
+                except ValueError:
+                    entry[key] = value
+            found.append(entry)
+        return found
 
     def _animations(
         self, element: ET.Element

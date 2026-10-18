@@ -39,7 +39,9 @@ inside stroke, ellipses, polygons as closed paths; a four-vertex polygon on
 the box corners or one whose box changes size is a rectangle, since a path
 cannot scale), a textured
 background becomes a fitted linear gradient paint plus traced colour layers
-(k-means posterization at reduced resolution, contours as path shapes), OCR
+(k-means posterization at reduced resolution, contours as path shapes,
+softened by a blur effect of half a trace cell because the source is soft
+where the contours are hard), OCR
 text becomes text assets in one font per text track (glyph-mask comparison
 over every fontconfig family at several probed instants, with the measured
 colour corrected against the surround), moving regions become vectorized
@@ -102,9 +104,13 @@ document, validated against the bundled
 every root node is in a pass, shots select a take, observations point at a
 hashed artifact). Rectangles, rounded rectangles (corner radius), ellipses
 and path shapes map to MCX primitives with their path commands, fill rule,
-stroke colour and stroke width; a gradient paint, which MCX cannot
+stroke colour and stroke width; a node's scale, anchor and opacity map to
+its transform and opacity; a gradient paint, which MCX cannot
 express, becomes the mean stop colour on the node with the exact gradient
-kept under the `videorea.paint.gradient` extension. A document that fails
+kept under the `videorea.paint.gradient` extension, and the effects a node
+references, which MCX cannot express either, are kept under its
+`videorea.node.effects` extension (a reference to an undeclared effect is
+`invalid_mcx`). A document that fails
 either check, references an unknown paint or carries path data outside
 absolute `M L Q C Z` is never written and the command fails with the typed
 error `invalid_mcx`. The document holds the

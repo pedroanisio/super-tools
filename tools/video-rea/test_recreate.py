@@ -1079,6 +1079,16 @@ class AuthorTests(Base):
         self.assertIn('fill="url(#s1-bg-paint)"', xml)
         self.assertIn('id="s1-bg-layer1"', xml)
         self.assertIn('name="background layer"', xml)
+        # The traced contours are hard edges where the source is soft, so the
+        # layer group is softened by half a trace cell (local units: the group
+        # is scaled by the trace factor, so the radius is the fraction itself).
+        layers = ET.fromstring(xml).find(".//group[@id='s1-bg-layers']")
+        assert layers is not None
+        self.assertEqual(layers.get("effects"), "s1-bg-soften")
+        soften = ET.fromstring(xml).find(".//effects/effect[@id='s1-bg-soften']")
+        assert soften is not None
+        self.assertEqual(soften.get("type"), "blur")
+        self.assertEqual(float(soften.get("radius", 0)), R.BACKGROUND_SOFTEN)
         self.assertIn('font="sans-serif"', xml)
         self.assertEqual(author.raster_assets, 0)
 
@@ -1615,6 +1625,7 @@ class McxTests(Base):
   <assets>
     <image id="sprite" src="{out}/sprite.png" width="8" height="6"/>
   </assets>
+  <effects><effect id="soft" type="blur" radius="1.5"/></effects>
   <paints>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" color="#000000"/>
@@ -1624,7 +1635,7 @@ class McxTests(Base):
   <composition>
     <shape id="bg" name="background" start="0" end="2" x="0" y="0" shape="rect" width="64" height="36" fill="url(#sky)"/>
     <shape id="vec" name="vectorized sprite" start="0" end="1" x="5" y="6" shape="path" width="8" height="6" path="M0 0 L8 0 L8 6 Z M1 1 L2 1 L2 2 Z" fillRule="evenodd" fill="#00ff00"/>
-    <group id="g" name="moving group" start="0" end="2" x="1" y="2">
+    <group id="g" name="moving group" start="0" end="2" x="1" y="2" scaleX="2" scaleY="2" anchorX="3" anchorY="4" opacity="0.5" effects="soft">
       <animate property="x"><key time="0" value="1"/><key time="1" value="11"/></animate>
       <animate property="y"><key time="0.5" value="2"/><key time="1.5" value="4"/></animate>
       <animate property="rotation"><key time="0" value="0"/><key time="2" value="90"/></animate>
@@ -1687,6 +1698,15 @@ class McxTests(Base):
             main["passes"], [dict(kind="canvas", nodeIds=["bg", "vec", "g"])]
         )
         self.assertEqual(main["nodes"]["box"]["parentId"], "g")
+        group = main["nodes"]["g"]
+        self.assertEqual(group["transform"]["scale"], [2.0, 2.0, 1.0])
+        self.assertEqual(group["transform"]["pivot"], [3.0, 4.0, 0.0])
+        self.assertEqual(group["opacity"], 0.5)
+        self.assertEqual(
+            group["extensions"]["videorea.node.effects"],
+            [dict(type="blur", radius=1.5)],
+        )
+        self.assertNotIn("extensions", main["nodes"]["box"])
         vec = main["nodes"]["vec"]["shape"]
         self.assertEqual(vec["primitive"], "path")
         self.assertEqual(vec["fillRule"], "evenodd")
@@ -1741,6 +1761,7 @@ class McxTests(Base):
                 "path",
             ),
             (self.SCENE.replace('id="spr"', 'id="box"'), "duplicate"),
+            (self.SCENE.replace('effects="soft"', 'effects="nope"'), "unknown effect"),
             (
                 self.SCENE.replace("<composition>", "").replace("</composition>", ""),
                 "lacks",

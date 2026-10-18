@@ -50,6 +50,11 @@ GRADIENT_STOPS = 6
 BACKGROUND_DISTANCE = 24.0
 BACKGROUND_COLOURS = 12
 BACKGROUND_TRACE_HEIGHT = 270
+# The traced layers are posterized contours: hard edges where the source is
+# soft. They are blurred by this fraction of one trace cell, in the layer
+# group's own units (the group is scaled by the trace factor, so one unit is
+# one cell on screen).
+BACKGROUND_SOFTEN = 0.5
 MAX_TEXT_LAYERS = 400
 FONT_PROBE_KEYS = 3
 FONT_FAMILIES = (
@@ -1538,12 +1543,18 @@ class Author:
         self.font_matches: list[JSON] = []
         self._frames: dict[float, np.ndarray] = {}
         self._paints: Any = None
+        self._effects: Any = None
         self._scene: Any = None
 
     def _paint_root(self) -> Any:
         if self._paints is None:
             self._paints = self._scene.add_paints()
         return self._paints
+
+    def _effect_root(self) -> Any:
+        if self._effects is None:
+            self._effects = self._scene.add_effects()
+        return self._effects
 
     def frame(self, t: float) -> np.ndarray:
         key = round(t, 4)
@@ -1598,6 +1609,7 @@ class Author:
             )
         self.raster_assets = 0
         self._paints = None
+        self._effects = None
         scene = Scene(version="auto")
         self._scene = scene
         scene.add_project(
@@ -1984,6 +1996,9 @@ class Author:
         if not fit.layers:
             return 1
         width, height = ev.width // fit.scale, ev.height // fit.scale
+        self._effect_root().add_effect(
+            id=f"{bg_id}-soften", type="blur", radius=BACKGROUND_SOFTEN
+        )
         group = parent.add_group(
             id=f"{bg_id}-layers",
             name="background layers (traced at reduced resolution)",
@@ -1995,6 +2010,7 @@ class Author:
             anchorY=0,
             scaleX=fit.scale,
             scaleY=fit.scale,
+            effects=f"{bg_id}-soften",
         )
         for i, layer in enumerate(fit.layers):
             group.add_shape(
