@@ -51,7 +51,11 @@ tracked boxes are excluded from the fit), OCR
 text becomes text assets in one font per text track (glyph-mask comparison
 over every fontconfig family at several probed instants, numbers also tried
 in tabular figures, the letter spacing fitted to the measured width within a
-quarter em, with the measured colour corrected against the surround), moving
+quarter em, with the measured colour corrected against the surround; each
+track is then seated on a still of the asset rendered alone by scene-render,
+whose ink box differs from the preview's by a pixel or two: the layer origin
+is taken from that still and the letter spacing confirmed on a second still,
+both kept under `out/seat/`), moving
 regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
@@ -102,7 +106,9 @@ returned by a tool is recorded and raised under its own code.
 `--rights own|licensed|third-party` is required. Third-party material is
 handled in study mode, decided from the `rights` field in the evidence and not
 from any per-video setting: the recreation emits no source pixels, audio or
-text. Text and sprite findings become envelope shapes, no plate or footage
+text. Text and sprite findings become envelope shapes (a text envelope is
+painted at the opacity of the glyph ink's share of its box, so it carries the
+text's mean luminance), no plate or footage
 fallback is ever taken even with `--allow-raster`, no audio track or captions
 are written, and the MCX document carries no source asset. Every background
 is one flat shape, painted with whichever of the dominant colour and the mean

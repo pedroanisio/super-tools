@@ -233,6 +233,57 @@ def tabular_font() -> R.FontFile | None:
 TABULAR = tabular_font()
 
 
+def fake_engine(
+    directory: Path,
+    offset: tuple[int, int] = (3, 5),
+    width: int = 120,
+    height: int = 30,
+    blank: bool = False,
+    silent: bool = False,
+) -> Path:
+    """An engine whose `render` draws one rectangle of the text colour into the still.
+
+    The rectangle sits `offset` pixels into the layer and is `width` plus the
+    letter spacing over the text's gaps wide, so a seating pass can measure a
+    placement and a spacing that the PIL preview does not predict. `validate`
+    and `encode` behave as the shell stub does.
+    """
+    script = directory / "fake-engine.py"
+    script.write_text(
+        "import json, re, sys\n"
+        "from PIL import Image, ImageDraw\n"
+        "cmd = sys.argv[1]\n"
+        "if cmd == 'validate':\n"
+        "    print(json.dumps({'diagnostics': []})); sys.exit(0)\n"
+        "if cmd != 'render':\n"
+        "    sys.exit(2)\n"
+        f"if {silent!r}:\n"
+        "    print('{}'); sys.exit(0)\n"
+        "scene, out = sys.argv[2], sys.argv[sys.argv.index('-o') + 1]\n"
+        "doc = open(scene).read()\n"
+        'found = re.search(r\'letterSpacing="([^"]+)"\', doc)\n'
+        "spacing = float(found[1]) if found else 0.0\n"
+        'text = re.search(r\' text="([^"]*)"\', doc)[1]\n'
+        "colour = re.search(r' color=\"#([0-9a-f]{6})\"', doc)[1]\n"
+        "background = re.search(r' background=\"#([0-9a-f]{6})\"', doc)[1]\n"
+        "rgb = lambda h: tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))\n"
+        "margin = int(re.search(r'<layer [^>]*x=\"(\\d+)\"', doc)[1])\n"
+        "w = int(re.search(r'<project width=\"(\\d+)\"', doc)[1])\n"
+        "h = int(re.search(r'<project [^>]*height=\"(\\d+)\"', doc)[1])\n"
+        "image = Image.new('RGB', (w, h), rgb(background))\n"
+        f"if not {blank!r}:\n"
+        f"    box_w = {width} + spacing * (len(text) - 1)\n"
+        f"    x0, y0 = margin + {offset[0]}, margin + {offset[1]}\n"
+        f"    ImageDraw.Draw(image).rectangle([x0, y0, x0 + box_w - 1, y0 + {height} - 1], fill=rgb(colour))\n"
+        "image.save(out)\n"
+        "print(json.dumps({'result': {'stub': True}}))\n"
+    )
+    wrapper = directory / "fake-engine.sh"
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    wrapper.chmod(0o700)
+    return wrapper
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         (ROOT / "_tmp").mkdir(exist_ok=True)
@@ -1667,15 +1718,223 @@ class EngineTests(Base):
         self.assertEqual(R.encode(ok, Path("x"))["result"]["frames"], 3)
 
 
+class TextSeatTests(Base):
+    """Text layers are seated where the engine's own still puts the ink."""
+
+    ATTRS = dict(
+        text="HELLO",
+        width=160,
+        height=60,
+        size=40.0,
+        color="#ffffff",
+        align="start",
+        verticalAlign="top",
+        wrap="none",
+        font="DejaVu Sans",
+        fontFile=BOLD,
+        weight=700,
+        letterSpacing=0.0,
+    )
+
+    def test_seat_text_measures_the_engine_ink_and_fits_the_width(self):
+        ink = Box(10.0, 12.0, 128.0, 30.0)
+        seat = R.seat_text(
+            fake_engine(self.dir),
+            self.dir / "out",
+            "s1-text1",
+            dict(self.ATTRS),
+            (255, 255, 255),
+            ink,
+        )
+        # The still inks (3, 5) px into the layer: the origin backs that out of the source ink.
+        self.assertEqual((seat.origin_x, seat.origin_y), (7.0, 7.0))
+        self.assertEqual(seat.passes, 2)
+        self.assertAlmostEqual(seat.letter_spacing, 2.0, msg="(128 - 120) / 4 gaps")
+        self.assertEqual(seat.width_error, 0.0)
+        stills = sorted(p.name for p in (self.dir / "out/seat").iterdir())
+        self.assertEqual(stills, ["s1-text1.png", "s1-text1.scene.xml"])
+        for name in stills:
+            self.assertEqual(
+                stat.S_IMODE((self.dir / "out/seat" / name).stat().st_mode), 0o600
+            )
+        self.assertEqual(stat.S_IMODE((self.dir / "out/seat").stat().st_mode), 0o700)
+        scene = (self.dir / "out/seat/s1-text1.scene.xml").read_text()
+        self.assertIn(
+            'letterSpacing="2.0"', scene, "the confirming pass carries the fit"
+        )
+        self.assertIn(
+            'linearLight="false"', scene, "the still blends as the scene does"
+        )
+        exact = R.seat_text(
+            fake_engine(self.dir),
+            self.dir / "out",
+            "s1-text2",
+            dict(self.ATTRS),
+            (255, 255, 255),
+            Box(10.0, 12.0, 120.0, 30.0),
+        )
+        self.assertEqual(
+            (exact.passes, exact.letter_spacing, exact.width_error), (1, 0.0, 0.0)
+        )
+
+    def test_seat_text_keeps_a_spacing_fit_within_the_limit(self):
+        wide = Box(
+            10.0, 12.0, 120.0 + 4 * 11.0, 30.0
+        )  # 11 px per gap at size 40 exceeds a quarter em
+        seat = R.seat_text(
+            fake_engine(self.dir),
+            self.dir / "out",
+            "s1-text1",
+            dict(self.ATTRS),
+            (255, 255, 255),
+            wide,
+        )
+        self.assertEqual(
+            (seat.passes, seat.letter_spacing, seat.width_error), (1, 0.0, 44.0)
+        )
+
+    def test_seat_text_uses_a_contrasting_still_background(self):
+        dark = dict(self.ATTRS, color="#141414")
+        seat = R.seat_text(
+            fake_engine(self.dir),
+            self.dir / "out",
+            "s1-text1",
+            dark,
+            (20, 20, 20),
+            Box(10.0, 12.0, 120.0, 30.0),
+        )
+        self.assertEqual((seat.origin_x, seat.origin_y), (7.0, 7.0))
+        scene = (self.dir / "out/seat/s1-text1.scene.xml").read_text()
+        self.assertIn('background="#ffffff"', scene)
+
+    def test_seat_text_reports_a_missing_or_blank_still(self):
+        ink = Box(10.0, 12.0, 120.0, 30.0)
+        with self.assertRaises(RecreateError) as ctx:
+            R.seat_text(
+                fake_engine(self.dir, silent=True),
+                self.dir / "out",
+                "s1-text1",
+                dict(self.ATTRS),
+                (255, 255, 255),
+                ink,
+            )
+        self.assertEqual(ctx.exception.code, "engine_failed")
+        with self.assertRaises(RecreateError) as ctx:
+            R.seat_text(
+                fake_engine(self.dir, blank=True),
+                self.dir / "out",
+                "s1-text1",
+                dict(self.ATTRS),
+                (255, 255, 255),
+                ink,
+            )
+        self.assertEqual(ctx.exception.code, "text_seat")
+
+    def drawn_text(self, rights: str) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
+        """A 2 s clip with HELLO in DejaVu Sans Bold over flat grey, and its evidence."""
+        face = ImageFont.truetype(BOLD, 40)
+        image = Image.new("RGB", (320, 120), (120, 120, 120))
+        ImageDraw.Draw(image).text((20, 30), "HELLO", font=face, fill=(255, 255, 255))
+        left, top, right, bottom = ImageDraw.Draw(image).textbbox(
+            (20, 30), "HELLO", font=face
+        )
+        box = [left - 2, top - 2, right - left + 4, bottom - top + 4]
+        source = self.clip([np.array(image)] * 24)
+        document = evidence_document(rights=rights, source=str(source))
+        document["findings"][0]["value"].update(width=320, height=120)
+        track = document["findings"][5]
+        track["value"]["box"] = box
+        track["value"]["keys"] = [
+            dict(t=t, text="HELLO", box=box, colour=[255, 255, 255]) for t in (0.0, 0.5)
+        ]
+        fonts = [
+            f
+            for f in font_candidates()
+            if f.family == "DejaVu Sans" and f.weight == 700
+        ]
+        return load_evidence(self.write_evidence(document)), box, fonts
+
+    def authored(
+        self, rights: str, engine: Path | None
+    ) -> tuple[str, R.Author, list[int]]:
+        ev, box, fonts = self.drawn_text(rights)
+        author = R.Author(ev, self.dir / "out", fonts=fonts, engine=engine)
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        return author.build(plan).decode(), author, box
+
+    @staticmethod
+    def placed(xml: str, ident: str) -> tuple[float, float]:
+        layer = next(line for line in xml.splitlines() if f'id="{ident}"' in line)
+        return (
+            float(layer.split(' x="')[1].split('"')[0]),
+            float(layer.split(' y="')[1].split('"')[0]),
+        )
+
+    def test_text_layers_follow_the_engine_still_not_the_preview(self):
+        xml, author, box = self.authored("own", fake_engine(self.dir))
+        (match,) = author.font_matches
+        frame = author.frame(0.0)
+        crop = frame[box[1] - 2 : box[1] + box[3] + 2, box[0] - 2 : box[0] + box[2] + 2]
+        _, ink = R._ink(R.text_mask(crop, (255, 255, 255)))
+        x, y = self.placed(xml, "s1-text1-1-layer")
+        self.assertEqual((x, y), (box[0] - 2 + ink.x - 3, box[1] - 2 + ink.y - 5))
+        self.assertEqual(match["origin"], [ink.x - 3, ink.y - 5])
+        self.assertEqual(match["seat"]["passes"], 2)
+        self.assertEqual(match["seat"]["width_error"], 0.0)
+        self.assertNotEqual(
+            (match["seat"]["dx"], match["seat"]["dy"]),
+            (0.0, 0.0),
+            "the still disagreed with the preview",
+        )
+        asset = next(
+            line
+            for line in xml.splitlines()
+            if 'id="s1-text1-1"' in line and "<text" in line
+        )
+        self.assertIn(f'letterSpacing="{match["letter_spacing"]}"', asset)
+        self.assertAlmostEqual(match["letter_spacing"], (ink.w - 120) / 4, places=2)
+        self.assertTrue((self.dir / "out/seat/s1-text1.png").exists())
+
+    def test_text_layers_sit_at_the_preview_origin_without_an_engine(self):
+        xml, author, box = self.authored("own", None)
+        (match,) = author.font_matches
+        self.assertIsNone(match["seat"])
+        x, y = self.placed(xml, "s1-text1-1-layer")
+        self.assertEqual(
+            (x, y), (box[0] - 2 + match["origin"][0], box[1] - 2 + match["origin"][1])
+        )
+
+    def test_study_envelopes_take_the_measured_ink_fraction(self):
+        xml, author, box = self.authored("third-party", fake_engine(self.dir))
+        self.assertEqual(author.font_matches, [])
+        self.assertFalse((self.dir / "out/seat").exists(), "study mode renders no text")
+        envelope = next(line for line in xml.splitlines() if 'id="s1-text1-1"' in line)
+        fill = envelope.split('fill="')[1].split('"')[0]
+        self.assertEqual(len(fill), 9)
+        alpha = int(fill[7:9], 16) / 255
+        frame = author.frame(0.0)
+        crop = frame[box[1] : box[1] + box[3], box[0] : box[0] + box[2]]
+        fraction = float((crop.min(axis=2) > 187).mean())
+        self.assertGreater(fraction, 0.1)
+        self.assertLess(fraction, 0.6)
+        self.assertAlmostEqual(alpha, fraction, delta=0.05)
+
+
 class PipelineTests(Base):
     """Run measure -> recreate -> verify on the synthetic motion-graphics clip."""
 
     def stub_engine(self, render_source: Path) -> Path:
         """An engine that ignores the scene and copies a fixed file to the render path."""
         path = self.dir / "stub-engine.sh"
+        fake = fake_engine(self.dir)
         path.write_text(
             "#!/bin/sh\n"
             'case "$1" in validate) echo \'{"diagnostics":[]}\';; '
+            f'render) exec "{fake}" "$@";; '
             f'encode) cp "{render_source}" "$(dirname "$2")/recreate.mp4"; echo \'{{"result":{{"stub":true}}}}\';; esac\n'
         )
         path.chmod(0o700)

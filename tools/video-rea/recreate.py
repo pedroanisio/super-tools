@@ -29,6 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import quoteattr
 
 import cv2
 import numpy as np
@@ -87,6 +88,15 @@ FONT_PROBE_KEYS = 3
 # A fitted letter spacing is bounded in em: beyond it the measured box does not
 # describe the text (a clipped or merged reading) and the natural setting stays.
 TEXT_SPACING_LIMIT = 0.25
+# A text layer is seated on the engine's own still: the preview's glyph box
+# (PIL) and the engine's differ by a pixel or two in seating and advance, and
+# SSIM on a stroke edge is lost at one pixel of offset. One still measures the
+# placement; a second confirms the letter spacing fitted to the ink width.
+TEXT_SEAT_PASSES = 2
+TEXT_SEAT_MARGIN = 16
+# Study mode draws a text track as its envelope, at the opacity of the glyph
+# ink's share of the box, so the envelope carries the text's mean luminance.
+STUDY_ENVELOPE_MIN_ALPHA = 0.05
 # OpenType features are tried for text with figures: counters are set in
 # tabular figures, and proportional rendering drifts away from them on narrow
 # digits. PIL shapes features only through libraqm.
@@ -1185,6 +1195,7 @@ class FontMatch:
     origin_y: float
     features: str = ""
     letter_spacing: float = 0.0
+    ink: Box | None = None
 
 
 def font_candidates(families: tuple[str, ...] = FONT_FAMILIES) -> list[FontFile]:
@@ -1393,8 +1404,119 @@ def match_font(
                         box.y - gbox.y,
                         feats,
                         spacing,
+                        ink=box,
                     )
     return best
+
+
+# --------------------------------------------------------------------------- seating
+
+
+@dataclass(frozen=True)
+class TextSeat:
+    """Where the engine inks a text asset, measured on its own still."""
+
+    origin_x: float
+    origin_y: float
+    letter_spacing: float
+    width_error: float
+    passes: int
+
+
+def text_still_scene(attrs: JSON, margin: int) -> bytes:
+    """A one-layer document drawing the text asset `margin` px into a contrasting frame.
+
+    The frame is black under light type and white under dark type, so the
+    ink is the part of the still nearest the text colour. The project blends
+    display-encoded values as the recreation does, so the edges match.
+    """
+    colour = str(attrs["color"]).lstrip("#")
+    light = sum(int(colour[i : i + 2], 16) for i in (0, 2, 4)) >= 384
+    width = int(attrs["width"]) + 2 * margin
+    height = int(attrs["height"]) + 2 * margin
+    fields = " ".join(f"{k}={quoteattr(str(v))}" for k, v in attrs.items())
+    background = "#000000" if light else "#ffffff"
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<scene version="1.1">\n'
+        f'  <project width="{width}" height="{height}" fps="30/1" duration="1"'
+        f' linearLight="false" background="{background}"/>\n'
+        f'  <assets>\n    <text id="seat" {fields}/>\n  </assets>\n'
+        "  <composition>\n"
+        f'    <layer id="seat-layer" asset="seat" x="{margin}" y="{margin}"'
+        ' anchorX="0" anchorY="0"/>\n'
+        "  </composition>\n</scene>\n"
+    ).encode()
+
+
+def engine_still(engine: Path, scene_path: Path, png_path: Path) -> np.ndarray:
+    """Render the document's first frame to `png_path` and return it as RGB."""
+    engine_json(engine, ["render", str(scene_path), "--time", "0", "-o", str(png_path)])
+    image = cv2.imread(str(png_path), cv2.IMREAD_COLOR)
+    if image is None:
+        raise RecreateError(
+            "engine_failed", f"scene-render wrote no still at {png_path}"
+        )
+    png_path.chmod(0o600)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+def seat_text(
+    engine: Path,
+    out_dir: Path,
+    ident: str,
+    attrs: JSON,
+    colour: tuple[int, int, int],
+    ink: Box,
+) -> TextSeat:
+    """Seat a text asset so the engine's ink lands on the measured ink.
+
+    The asset is rendered alone through the engine; the still's ink box gives
+    the layer origin that puts its top-left corner on `ink`. When the ink is
+    wider or narrower than the still's by a pixel or more, the letter spacing
+    is refitted over the text's gaps (within TEXT_SPACING_LIMIT em) and one
+    confirming still re-measures the origin. At most TEXT_SEAT_PASSES stills
+    are rendered; a still with no ink of the text colour is an error.
+    """
+    seat_dir = out_dir / "seat"
+    seat_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    seat_dir.chmod(0o700)
+    text = str(attrs["text"])
+    size = float(attrs["size"])
+    gaps = len(text) - 1
+    spacing = float(attrs.get("letterSpacing", 0.0))
+    passes = 0
+    while True:
+        passes += 1
+        fields = {k: v for k, v in attrs.items() if k != "letterSpacing"}
+        if spacing:
+            fields["letterSpacing"] = spacing
+        scene_path = seat_dir / f"{ident}.scene.xml"
+        scene_path.write_bytes(text_still_scene(fields, TEXT_SEAT_MARGIN))
+        scene_path.chmod(0o600)
+        still = engine_still(engine, scene_path, seat_dir / f"{ident}.png")
+        found = _ink(text_mask(still, colour))
+        if found is None:
+            raise RecreateError(
+                "text_seat", f"{ident}: the engine still shows no ink for {text!r}"
+            )
+        _, box = found
+        error = round(ink.w - box.w, 2)
+        fitted = round(spacing + error / gaps, 2) if gaps else spacing
+        if (
+            passes < TEXT_SEAT_PASSES
+            and abs(error) >= 1.0
+            and fitted != spacing
+            and abs(fitted) <= TEXT_SPACING_LIMIT * size
+        ):
+            spacing = fitted
+            continue
+        return TextSeat(
+            round(ink.x - (box.x - TEXT_SEAT_MARGIN), 2),
+            round(ink.y - (box.y - TEXT_SEAT_MARGIN), 2),
+            spacing,
+            error,
+            passes,
+        )
 
 
 # --------------------------------------------------------------------------- plan
@@ -1748,12 +1870,16 @@ class Author:
         out_dir: Path,
         fonts: list[FontFile] | None = None,
         allow_raster: bool = False,
+        engine: Path | None = None,
     ) -> None:
         self.ev = evidence
         self.out = out_dir
         self.assets_dir = out_dir / "assets"
         self.fonts = font_candidates() if fonts is None else fonts
         self.allow_raster = allow_raster
+        # With an engine, text layers are seated on its stills (seat_text);
+        # without one they sit at the PIL preview's glyph box.
+        self.engine = engine
         self.raster_assets = 0
         self.font_matches: list[JSON] = []
         self._frames: dict[float, np.ndarray] = {}
@@ -2413,21 +2539,11 @@ class Author:
         probed instants, because a reading without narrow digits cannot tell
         the two apart; ties keep the plain setting.
         """
-        candidates = sorted(track.keys, key=lambda k: (-len(k.text.strip()), k.t))
-        chosen: list[TextKey] = []
-        for key in candidates:
-            if all(abs(key.t - c.t) > 1e-6 for c in chosen):
-                chosen.append(key)
-            if len(chosen) == FONT_PROBE_KEYS:
-                break
+        chosen = self._probe_keys(track)
         matches: list[tuple[str, tuple[int, int, int], FontMatch]] = []
         totals: dict[str, float] = {}
         for key in chosen:
-            frame = self.frame(key.t)
-            crop = frame[
-                max(0, int(key.box.y) - 2) : int(key.box.y + key.box.h) + 2,
-                max(0, int(key.box.x) - 2) : int(key.box.x + key.box.w) + 2,
-            ]
+            crop = self._key_crop(key)
             colour = text_colour(crop, track.colour)
             text = key.text.strip()
             for features in text_feature_options(text):
@@ -2440,6 +2556,72 @@ class Author:
         )
         return best[0], best[1], best[2], len(chosen)
 
+    @staticmethod
+    def _probe_keys(track: TextTrack) -> list[TextKey]:
+        """The longest readings at up to FONT_PROBE_KEYS distinct instants."""
+        candidates = sorted(track.keys, key=lambda k: (-len(k.text.strip()), k.t))
+        chosen: list[TextKey] = []
+        for key in candidates:
+            if all(abs(key.t - c.t) > 1e-6 for c in chosen):
+                chosen.append(key)
+            if len(chosen) == FONT_PROBE_KEYS:
+                break
+        return chosen
+
+    def _key_crop(self, key: TextKey, pad: int = 2) -> np.ndarray:
+        frame = self.frame(key.t)
+        return frame[
+            max(0, int(key.box.y) - pad) : int(key.box.y + key.box.h) + pad,
+            max(0, int(key.box.x) - pad) : int(key.box.x + key.box.w) + pad,
+        ]
+
+    def _ink_fraction(self, track: TextTrack) -> float:
+        """The glyph ink's share of the probed keys' boxes: the study envelope's opacity."""
+        fractions = []
+        for key in self._probe_keys(track):
+            crop = self._key_crop(key, pad=0)
+            if crop.size == 0:
+                continue
+            mask = text_mask(crop, text_colour(crop, track.colour))
+            fractions.append(float(mask.mean()) / 255.0)
+        if not fractions:
+            return STUDY_ENVELOPE_MIN_ALPHA
+        return round(
+            min(1.0, max(STUDY_ENVELOPE_MIN_ALPHA, float(np.mean(fractions)))), 2
+        )
+
+    @staticmethod
+    def _text_attrs(
+        text: str,
+        box: Box,
+        match: FontMatch,
+        colour: tuple[int, int, int],
+        spacing: float,
+    ) -> JSON:
+        attrs: JSON = dict(
+            text=text,
+            width=int(math.ceil(box.w + 16)),
+            height=int(math.ceil(max(box.h * 2, match.size * 1.5))),
+            size=round(match.size, 2),
+            color=_hex(colour),
+            align="start",
+            verticalAlign="top",
+            wrap="none",
+        )
+        if match.font is not None:
+            attrs.update(
+                font=match.font.family,
+                fontFile=str(match.font.path),
+                weight=match.font.weight,
+            )
+            if match.features:
+                attrs["features"] = match.features
+            if spacing:
+                attrs["letterSpacing"] = spacing
+        else:
+            attrs.update(font="sans-serif")
+        return attrs
+
     def _text(
         self, assets: Any, parent: Any, shot: Shot, track: TextTrack, ident: str
     ) -> int:
@@ -2448,7 +2630,9 @@ class Author:
             return 0
         count = 0
         if self.ev.rights == "third-party":
-            # Study mode: the words are source text, so only their envelope is authored.
+            # Study mode: the words are source text, so only their envelope is
+            # authored, at the opacity of the ink's share of the box.
+            alpha = self._ink_fraction(track)
             for r, run in enumerate(runs):
                 t0, t1 = _snap(
                     run.t0, run.t1, shot, head=r == 0, tail=r == len(runs) - 1
@@ -2462,13 +2646,21 @@ class Author:
                     y=round(box.y, 2),
                     width=round(box.w, 2),
                     height=round(box.h, 2),
-                    fill=_hex(track.colour, 0.5),
+                    fill=_hex(track.colour, alpha),
                     start=round(t0, 4),
                     end=round(t1, 4),
                 )
                 count += 1
             return count
         ref_text, colour, match, probed = self._track_font(track)
+        origin_x, origin_y = match.origin_x, match.origin_y
+        spacing = match.letter_spacing
+        seat: TextSeat | None = None
+        if self.engine is not None and match.font is not None and match.ink is not None:
+            still = self._text_attrs(ref_text, track.box, match, colour, spacing)
+            seat = seat_text(self.engine, self.out, ident, still, colour, match.ink)
+            origin_x, origin_y = seat.origin_x, seat.origin_y
+            spacing = seat.letter_spacing
         self.font_matches.append(
             dict(
                 id=ident,
@@ -2480,36 +2672,24 @@ class Author:
                 size=match.size,
                 score=match.score,
                 features=match.features,
-                letter_spacing=match.letter_spacing,
+                letter_spacing=spacing,
                 colour=list(colour),
+                origin=[origin_x, origin_y],
+                seat=None
+                if seat is None
+                else dict(
+                    passes=seat.passes,
+                    width_error=seat.width_error,
+                    dx=round(origin_x - match.origin_x, 2),
+                    dy=round(origin_y - match.origin_y, 2),
+                ),
             )
         )
         for r, run in enumerate(runs):
             t0, t1 = _snap(run.t0, run.t1, shot, head=r == 0, tail=r == len(runs) - 1)
             box = run.box
-            attrs: JSON = dict(
-                id=f"{ident}-{r + 1}",
-                text=run.text,
-                width=int(math.ceil(box.w + 16)),
-                height=int(math.ceil(max(box.h * 2, match.size * 1.5))),
-                size=round(match.size, 2),
-                color=_hex(colour),
-                align="start",
-                verticalAlign="top",
-                wrap="none",
-            )
-            if match.font is not None:
-                attrs.update(
-                    font=match.font.family,
-                    fontFile=str(match.font.path),
-                    weight=match.font.weight,
-                )
-                if match.features:
-                    attrs["features"] = match.features
-                if match.letter_spacing:
-                    attrs["letterSpacing"] = match.letter_spacing
-            else:
-                attrs.update(font="sans-serif")
+            attrs = self._text_attrs(run.text, box, match, colour, spacing)
+            attrs["id"] = f"{ident}-{r + 1}"
             assets.add_text(**attrs)
             parent.add_layer(
                 id=f"{ident}-{r + 1}-layer",
@@ -2517,8 +2697,8 @@ class Author:
                 asset=f"{ident}-{r + 1}",
                 start=round(t0, 4),
                 end=round(t1, 4),
-                x=round(max(0, int(box.x) - 2) + match.origin_x, 2),
-                y=round(max(0, int(box.y) - 2) + match.origin_y, 2),
+                x=round(max(0, int(box.x) - 2) + origin_x, 2),
+                y=round(max(0, int(box.y) - 2) + origin_y, 2),
                 anchorX=0,
                 anchorY=0,
             )
@@ -2606,7 +2786,7 @@ def recreate(
     engine = find_engine(engine_path)
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     out_dir.chmod(0o700)
-    author = Author(ev, out_dir, allow_raster=allow_raster)
+    author = Author(ev, out_dir, allow_raster=allow_raster, engine=engine)
     allow_source = ev.rights != "third-party"
     plan = Plan(fidelity=fidelity)
     reals: dict[int, dict[float, np.ndarray]] = {}
