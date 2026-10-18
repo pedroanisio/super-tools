@@ -2046,6 +2046,12 @@ def _line_ocr_tracks(
                         and (
                             _overlap(v["value"]["box"], box) > 0.35
                             or _line_neighbour(v["value"]["box"], box)
+                            or (
+                                number is not None
+                                and "number" in v["value"]["keys"][-1]
+                                and t - v["t1"] <= 0.55
+                                and _overlap(v["value"]["keys"][-1]["box"], box) > 0.35
+                            )
                         )
                     ),
                     key=lambda v: (
@@ -2180,7 +2186,8 @@ def _line_crop(
     ]
 
 
-SOURCE_OCR_CALL_CAP = 8
+SOURCE_OCR_CALL_CAP = 10
+_BASE_SOURCE_OCR_CALL_CAP = 8
 _SOURCE_PAGE_PIXELS = 2_000_000
 
 
@@ -2352,7 +2359,11 @@ def _small_word_labels(tracks: list[JSON], height: int) -> list[JSON]:
 
 
 def _graphic_ink_pose(
-    a: np.ndarray, b: np.ndarray, box: list[int], minimum_iou: float = 0.9
+    a: np.ndarray,
+    b: np.ndarray,
+    box: list[int],
+    minimum_iou: float = 0.9,
+    radius: int | None = None,
 ) -> list[int] | None:
     """Register graphic glyph ink within 24px and 2% scale; require IoU >=.90.
 
@@ -2360,7 +2371,7 @@ def _graphic_ink_pose(
     words must not gain overlay identity by following the background camera.
     """
     x, y, w, h = box
-    pad = min(24, max(6, round(h * 0.8)))
+    pad = radius if radius is not None else min(24, max(6, round(h * 0.8)))
     left, top = max(0, x - pad), max(0, y - pad)
     first = a[y : y + h, x : x + w]
     second = b[top : min(b.shape[0], y + h + pad), left : min(b.shape[1], x + w + pad)]
@@ -2550,6 +2561,424 @@ def _merge_concurrent_text(tracks: list[JSON]) -> list[JSON]:
     return result
 
 
+def _text_colour_mask(tile: np.ndarray, colour: list[float]) -> np.ndarray:
+    """Separate observed glyph colour from coloured echoes and tile faces."""
+    rgb = np.array(colour)
+    mask = cv2.inRange(
+        tile,
+        np.clip(rgb - 40, 0, 255).astype(np.uint8),
+        np.clip(rgb + 40, 0, 255).astype(np.uint8),
+    )
+    return cv2.cvtColor(mask, cv2.COLOR_GRAY2RGB)
+
+
+def _illustration_grid(frame: np.ndarray) -> bool:
+    """Recognise many similar closed tiles distributed in both dimensions."""
+    small = cv2.resize(
+        frame, (480, max(1, round(480 * frame.shape[0] / frame.shape[1])))
+    )
+    edges = cv2.Canny(cv2.cvtColor(small, cv2.COLOR_RGB2GRAY), 40, 100)
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    tiles = set()
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if (
+            8 <= w <= small.shape[1] * 0.15
+            and 8 <= h <= small.shape[0] * 0.15
+            and cv2.contourArea(contour) >= w * h * 0.65
+        ):
+            tiles.add((x, y, w, h))
+    if len(tiles) < 32:
+        return False
+    typical = np.median(np.array(list(tiles))[:, 2:], axis=0)
+    repeated = [
+        v for v in tiles if all(0.8 <= v[n + 2] / typical[n] <= 1.2 for n in (0, 1))
+    ]
+    return (
+        len(repeated) >= 32
+        and len({round(v[0] / typical[0]) for v in repeated}) >= 5
+        and len({round(v[1] / typical[1]) for v in repeated}) >= 5
+    )
+
+
+def _supplement_large_texts(frames, times, seeds, tracks, scratch, budget, flat):
+    """Reread short large proposals without displacing existing OCR pages.
+
+    Two independent source samples must agree. A tile-grid override applies
+    only to these large proposals; recorded UI and established tracks keep
+    their original classification and readings.
+    """
+    tiles = []
+    grid = {}
+    for seed in seeds:
+        box = seed["box"]
+        existing = [
+            tr
+            for tr in tracks
+            if any(
+                k["text"].casefold() == seed["text"].casefold()
+                and _overlap(k["box"], box) > 0.5
+                for k in tr["value"]["keys"]
+            )
+        ]
+        indices = [i for i, t in enumerate(times) if -0.6 <= t - seed["t"] <= 2.1]
+        for i in indices:
+            if i not in grid:
+                grid[i] = _illustration_grid(frames[i])
+        tiled = any(grid[i] for i in indices)
+        opening = flat and seed["t"] - times[0] <= 1 and not existing
+        if not tiled and not opening:
+            continue
+        for i in indices:
+            if opening and abs(times[i] - seed["t"]) > 0.3:
+                continue
+            # An expanded fragment (e.g. two glyphs) can expose its whole line.
+            x, y, w, h = _line_crop(frames[i], box, expand_only=True)
+            pad = max(8, round(box[3] * 0.15))
+            top, bottom = max(0, y - pad), min(frames[i].shape[0], y + h + pad)
+            tile = _text_colour_mask(frames[i][top:bottom, x : x + w], seed["colour"])
+            mask = tile[:, :, 0]
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+            minimum = min(box[3] * 0.4, frames[i].shape[0] * 0.08)
+            keep = [
+                n for n in range(1, count) if stats[n, cv2.CC_STAT_HEIGHT] >= minimum
+            ]
+            if not keep:
+                continue
+            binary = np.where(np.isin(labels, keep), 0, 255).astype(np.uint8)
+            tiles.append((i, x, top, binary))
+            if grid[i]:
+                # A saturated caption below cream title ink is independent of
+                # the low-saturation tiles. Read it in the same bounded atlas.
+                below_top = min(frames[i].shape[0], y + h)
+                below = frames[i][
+                    below_top : min(frames[i].shape[0], below_top + box[3]), x : x + w
+                ]
+                if below.size:
+                    high, low = below.max(axis=2), below.min(axis=2)
+                    saturated = ((high.astype(int) - low > 150) & (high > 180)).astype(
+                        np.uint8
+                    )
+                    bands = cv2.morphologyEx(
+                        saturated, cv2.MORPH_CLOSE, np.ones((3, 21), np.uint8)
+                    )
+                    _, _, rows, _ = cv2.connectedComponentsWithStats(bands)
+                    for bx, by, bw, bh, _ in rows[1:]:
+                        if (
+                            frames[i].shape[0] * 0.02 <= bh <= frames[i].shape[0] * 0.08
+                            and bw > frames[i].shape[1] * 0.25
+                            and bw > bh * 4
+                        ):
+                            left, right = max(0, bx - 4), min(w, bx + bw + 4)
+                            upper, lower = (
+                                max(0, by - 4),
+                                min(below.shape[0], by + bh + 4),
+                            )
+                            ink = saturated[upper:lower, left:right]
+                            tiles.append(
+                                (
+                                    i,
+                                    x + left,
+                                    below_top + upper,
+                                    (255 - 255 * ink).astype(np.uint8),
+                                )
+                            )
+    # Identical envelopes from two imperfect analysis readings share a crop.
+    tiles = list({(i, x, y, a.shape): (i, x, y, a) for i, x, y, a in tiles}.values())
+    scales = {
+        (i, x, y): 0.5 if flat and tile.shape[0] > 80 else 1 for i, x, y, tile in tiles
+    }
+    tiles = [
+        (
+            i,
+            x,
+            y,
+            cv2.resize(tile, None, fx=scales[i, x, y], fy=scales[i, x, y])
+            if scales[i, x, y] != 1
+            else tile,
+        )
+        for i, x, y, tile in tiles
+    ]
+    readings = []
+    cursor, used = 0, 0
+    for _ in range(budget):
+        batch = []
+        height, width = 24, 0
+        while cursor < len(tiles):
+            i, x, y, tile = tiles[cursor]
+            nh, nw = height + tile.shape[0] + 48, max(width, tile.shape[1] + 48)
+            if nh * nw > _SOURCE_PAGE_PIXELS:
+                if batch:
+                    break
+                cursor += 1
+                continue
+            batch.append((i, x, y, tile))
+            cursor += 1
+            height, width = nh, nw
+        if not batch:
+            break
+        atlas = np.full((height, width, 3), 255, np.uint8)
+        row, offsets = 24, []
+        for i, x, y, tile in batch:
+            h, w = tile.shape
+            atlas[row : row + h, 24 : 24 + w] = tile[:, :, None]
+            offsets.append((row, row + h, i, x, y))
+            row += h + 48
+        read, _ = _line_ocr_tracks([atlas], [0], [], scratch, psm=11)
+        used += 1
+        for tr in read:
+            for key in tr["value"]["keys"]:
+                x, y, w, h = key["box"]
+                offset = next((o for o in offsets if o[0] <= y and y + h <= o[1]), None)
+                if offset is None:
+                    continue
+                row, _, i, left, top = offset
+                scale = scales[i, left, top]
+                box = [
+                    round((x - 24) / scale) + left,
+                    round((y - row) / scale) + top,
+                    round(w / scale),
+                    round(h / scale),
+                ]
+                if _glyph_line(frames[i], box, key["text"]):
+                    readings.append(
+                        dict(
+                            key,
+                            t=times[i],
+                            box=box,
+                            colour=_glyph_colour(frames[i], box),
+                        )
+                    )
+    proposals = [
+        _finding(
+            "text",
+            k["t"],
+            k["t"],
+            dict(type="text", box=k["box"].copy(), keys=[k]),
+            "independent source colour-isolated title reads",
+            [k["t"]],
+            dict(samples=1),
+            k["confidence"],
+            [],
+        )
+        for k in readings
+    ]
+    grouped = []
+    for tr in sorted(proposals, key=lambda t: t["t0"]):
+        key = tr["value"]["keys"][0]
+        target = next(
+            (
+                old
+                for old in grouped
+                if 0 <= key["t"] - old["t1"] <= 0.55
+                and old["value"]["keys"][-1]["text"].casefold()
+                == key["text"].casefold()
+                and _overlap(old["value"]["keys"][-1]["box"], key["box"]) > 0.5
+                and 0.4 <= old["value"]["keys"][-1]["box"][3] / key["box"][3] <= 2.5
+            ),
+            None,
+        )
+        if target is None:
+            grouped.append(tr)
+        elif key["t"] != target["t1"]:
+            target["value"]["keys"].append(key)
+            target["t1"] = key["t"]
+            target["evidence"]["frames"].append(key["t"])
+            target["evidence"]["metric"]["samples"] += 1
+    for tr in grouped:
+        keys = tr["value"]["keys"]
+        if len(keys) < 2:
+            continue
+        target = next(
+            (
+                old
+                for old in tracks
+                if any(
+                    k["text"].casefold() == q["text"].casefold()
+                    and _overlap(k["box"], q["box"]) > 0.5
+                    for k in keys
+                    for q in old["value"]["keys"]
+                )
+            ),
+            None,
+        )
+        if target is None:
+            tracks.append(tr)
+        else:
+            merged = {k["t"]: k for k in target["value"]["keys"]}
+            # A new full source read replaces a clipped analysis envelope.
+            merged.update({k["t"]: k for k in keys})
+            target["value"]["keys"] = [merged[t] for t in sorted(merged)]
+            boxes = [k["box"] for k in merged.values()]
+            left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+            target["value"]["box"] = [
+                left,
+                top,
+                max(b[0] + b[2] for b in boxes) - left,
+                max(b[1] + b[3] for b in boxes) - top,
+            ]
+            target["t0"], target["t1"] = min(merged), max(merged)
+            target["evidence"]["frames"] = sorted(merged)
+            target["evidence"]["metric"]["samples"] = len(merged)
+    return tracks, used
+
+
+def _continue_text_tracks(frames, times, tracks, read, budget):
+    """Independently read neighbouring poses, stopping at a failed sample.
+
+    Discovery deduplicates persistent ink. Continuation must therefore revisit
+    its envelope even when no new discovery crop exists. Colour separation
+    keeps a changing saturated background out of a pale label's threshold.
+    """
+    tiles, paths = [], []
+    masks = {}
+    for track in tracks:
+        keys = track["value"]["keys"]
+        for direction, seed in ((-1, keys[0]), (1, keys[-1])):
+            i = min(range(len(times)), key=lambda j: abs(times[j] - seed["t"]))
+            box = seed["box"].copy()
+            colour = seed["colour"]
+            numeric = seed["text"].strip().isdigit() and len(seed["text"].strip()) == 1
+            pale = min(colour) > 80 and max(colour) - min(colour) < 65
+            dark = max(colour) < 80
+
+            def mask(j):
+                token = (
+                    j,
+                    pale,
+                    dark,
+                    () if pale or dark else tuple(round(c / 40) for c in colour),
+                )
+                if token not in masks:
+                    frame = frames[j]
+                    if pale:
+                        ink = cv2.inRange(frame, (81, 81, 81), (255, 255, 255))
+                    elif dark:
+                        ink = cv2.inRange(frame, (0, 0, 0), (127, 127, 127))
+                    else:
+                        ink = _text_colour_mask(frame, colour)[:, :, 0]
+                    masks[token] = cv2.cvtColor(ink, cv2.COLOR_GRAY2RGB)
+                return masks[token]
+
+            path = []
+            for j in range(
+                i + direction, len(times) if direction > 0 else -1, direction
+            ):
+                observed = _graphic_ink_pose(
+                    mask(i),
+                    mask(j),
+                    box,
+                    0.45,
+                    radius=max(32, round(frames[j].shape[0] * 0.10)),
+                )
+                if numeric:
+                    x, y, w, h = box
+                    pad = 2 * h
+                    left, top = max(0, x - pad), max(0, y - pad)
+                    local = mask(j)[top : y + h + pad, left : x + w + pad, 0]
+                    _, _, components, _ = cv2.connectedComponentsWithStats(local)
+                    digits = [
+                        [left + int(a), top + int(b), int(c), int(d)]
+                        for a, b, c, d, area in components[1:]
+                        if 0.65 * h <= d <= 1.35 * h
+                        and 0.3 * w <= c <= 1.5 * w
+                        and area >= 5
+                    ]
+                    if digits:
+                        observed = min(
+                            digits, key=lambda b: (b[0] - x) ** 2 + (b[1] - y) ** 2
+                        )
+                if observed is None:
+                    break
+                # Position follows measured motion; size stays with the seed.
+                observed[2:] = seed["box"][2:]
+                x, y, w, h = observed
+                pad = max(4, round(h * 0.25))
+                left, top = max(0, x - pad), max(0, y - pad)
+                tile = 255 - mask(j)[top : y + h + pad, left : x + w + pad]
+                tiles.append((j, left, top, tile))
+                path.append((j, observed))
+                i, box = j, observed
+            paths.append((track, seed, path))
+    unique = {}
+    for i, x, y, a in tiles:
+        unique.setdefault(
+            (
+                i,
+                round(x / 4),
+                round(y / 4),
+                round(a.shape[0] / 4),
+                round(a.shape[1] / 4),
+            ),
+            (i, x, y, a),
+        )
+    tiles = sorted(unique.values(), key=lambda tile: times[tile[0]])
+    readings = read(tiles, budget, psm=6) if tiles and budget > 0 else []
+    for track, seed, path in paths:
+        numeric = seed["text"].strip().isdigit() and len(seed["text"].strip()) == 1
+        added = []
+        for j, box in path:
+            candidates = [
+                key
+                for key in readings
+                if key["t"] == times[j]
+                and _overlap(key["box"], box) > 0.5
+                and (
+                    key["text"].strip().isdigit()
+                    if numeric
+                    else SequenceMatcher(
+                        None, seed["text"].casefold(), key["text"].casefold()
+                    ).ratio()
+                    >= 0.85
+                )
+            ]
+            if not candidates:
+                break
+            key = max(candidates, key=lambda k: k["confidence"])
+            added.append(
+                dict(
+                    key, box=box.copy(), colour=seed["colour"], size_px=seed["size_px"]
+                )
+            )
+        if added:
+            merged = {k["t"]: k for k in added}
+            merged.update({k["t"]: k for k in track["value"]["keys"]})
+            track["value"]["keys"] = [merged[t] for t in sorted(merged)]
+            track["t0"], track["t1"] = min(merged), max(merged)
+            track["evidence"]["frames"] = sorted(merged)
+            track["evidence"]["metric"]["samples"] = len(merged)
+    joined = []
+    for track in sorted(tracks, key=lambda tr: tr["t0"]):
+        keys = track["value"]["keys"]
+        target = next(
+            (
+                old
+                for old in joined
+                if 0 <= track["t0"] - old["t1"] <= 0.55
+                and _overlap(old["value"]["keys"][-1]["box"], keys[0]["box"]) > 0.5
+                and (
+                    SequenceMatcher(
+                        None,
+                        old["value"]["keys"][-1]["text"].casefold(),
+                        keys[0]["text"].casefold(),
+                    ).ratio()
+                    >= 0.85
+                    or (old["value"]["type"] == track["value"]["type"] == "counter")
+                )
+            ),
+            None,
+        )
+        if target is None:
+            joined.append(track)
+        else:
+            merged = {k["t"]: k for k in target["value"]["keys"] + keys}
+            target["value"]["keys"] = [merged[t] for t in sorted(merged)]
+            target["t1"] = max(merged)
+            target["evidence"]["frames"] = sorted(merged)
+            target["evidence"]["metric"]["samples"] = len(merged)
+    return _join_line_observations(joined)
+
+
 def _source_texts(
     frames: list[np.ndarray],
     times: list[float],
@@ -2566,6 +2995,25 @@ def _source_texts(
     Confirmation uses another sample and a consistent reading and envelope.
     Separate connected runs of ink produce separate appearances.
     """
+    sample = cv2.resize(frames[0], (160, 90)).astype(np.int16) // 16
+    _, frequencies = np.unique(sample.reshape(-1, 3), axis=0, return_counts=True)
+    flat_graphic = (
+        photographic is False
+        and frames[0].shape[1] / frames[0].shape[0] > 1.4
+        and frequencies.max() / frequencies.sum() > 0.8
+    )
+    supplement_seeds = []
+    for tr in coarse:
+        if len(tr["value"]["keys"]) > 2:
+            continue
+        key = max(
+            tr["value"]["keys"],
+            key=lambda k: (_reading_size(k["text"]), k["confidence"]),
+        )
+        if key["box"][3] / factor > frames[0].shape[0] * 0.12:
+            supplement_seeds.append(
+                dict(key, box=[round(v / factor) for v in key["box"]])
+            )
     glyph_cache: dict[tuple[int, tuple[int, ...], str | None], bool] = {}
 
     def glyph_line(frame: np.ndarray, box: list[int], text: str | None = None) -> bool:
@@ -2749,7 +3197,15 @@ def _source_texts(
             return None
         token = (i, j, tuple(box))
         if token not in weak_cache and len(weak_cache) < 96:
-            weak_cache[token] = _graphic_ink_pose(frames[i], frames[j], box, 0.5)
+            weak_cache[token] = _graphic_ink_pose(
+                frames[i],
+                frames[j],
+                box,
+                0.5,
+                radius=max(32, round(frames[i].shape[0] * 0.1))
+                if flat_graphic
+                else None,
+            )
         return weak_cache.get(token)
 
     content_regions: dict[int, list[int] | None] = {}
@@ -2778,7 +3234,10 @@ def _source_texts(
         )
 
     def pages(
-        tiles: list[tuple[int, int, int, np.ndarray]], budget: int, psm: int = 11
+        tiles: list[tuple[int, int, int, np.ndarray]],
+        budget: int,
+        psm: int = 11,
+        isolated: bool = False,
     ) -> list[JSON]:
         nonlocal calls
         prepared = [
@@ -2885,7 +3344,10 @@ def _source_texts(
                             round(h / scale),
                         ]
                         if (
-                            not glyph_line(frames[i], box, key["text"])
+                            (
+                                not isolated
+                                and not glyph_line(frames[i], box, key["text"])
+                            )
                             or inside_screen(i, box)
                             or in_photo(i, box)
                         ):
@@ -2904,6 +3366,7 @@ def _source_texts(
     seen = [(times.index(k["t"]), k["box"]) for k in found]
     tiles = []
     large_tiles = []
+    revealing_tiles = set()
     # Native crops can join an existing analysis track without creating a new
     # unconfirmed track. Read its first and last large-line poses, not every key.
     for tr in coarse:
@@ -2956,10 +3419,46 @@ def _source_texts(
             key = min(keys, key=lambda k: abs(k["t"] - times[i]))
             box = [round(v / factor) for v in key["box"]]
             x, y, w, h = line_crop(frames[i], box, expand_only=photographic is False)
-            large_tiles.append((i, x, y, frames[i][y : y + h, x : x + w]))
+            revealing = (
+                flat_graphic
+                and box[3] > frames[i].shape[0] * 0.07
+                and any(
+                    other["value"]["type"] == "counter"
+                    and max(k["box"][3] / factor for k in other["value"]["keys"])
+                    > frames[i].shape[0] * 0.12
+                    and max(other["t0"], tr["t0"]) <= min(other["t1"], tr["t1"])
+                    for other in coarse
+                )
+            )
+            if revealing:
+                pad = box[3] * (1 if key["text"].isdigit() else 5)
+                vertical = round(box[3] * 0.4) if key["text"].isdigit() else 3
+                x, y = max(0, box[0] - pad), max(0, box[1] - vertical)
+                right = min(frames[i].shape[1], box[0] + box[2] + pad)
+                bottom = min(frames[i].shape[0], box[1] + box[3] + vertical)
+                tile = _text_colour_mask(frames[i][y:bottom, x:right], key["colour"])
+                revealing_tiles.add(id(tile))
+            else:
+                tile = frames[i][y : y + h, x : x + w]
+            large_tiles.append((i, x, y, tile))
     for i, frame in enumerate(frames):
         if times[i] not in scheduled_times:
             continue
+        if flat_graphic:
+            pale = cv2.inRange(frame, (81, 81, 81), (255, 255, 255))
+            contours, _ = cv2.findContours(pale, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+            for contour in contours:
+                x, y, w, h = cv2.boundingRect(contour)
+                if (
+                    0.06 * frame.shape[0] < h < 0.16 * frame.shape[0]
+                    and 0.6 * h < w < 1.2 * h
+                    and cv2.contourArea(contour) > 0.8 * w * h
+                ):
+                    inset = max(4, round(h * 0.22))
+                    left, top = x + inset, y + inset
+                    tiles.append(
+                        (i, left, top, frame[top : y + h - inset, left : x + w - inset])
+                    )
         gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
         detail = cv2.absdiff(gray, cv2.GaussianBlur(gray, (0, 0), 3)) > 20
         bands = cv2.morphologyEx(
@@ -3047,6 +3546,7 @@ def _source_texts(
     }
     large_tiles.sort(
         key=lambda tile: (
+            id(tile[3]) not in revealing_tiles,
             not (photographic is False and times[tile[0]] in singleton_times),
             tile[3].shape[0] * tile[3].shape[1],
         )
@@ -3099,8 +3599,21 @@ def _source_texts(
                 continue
             previous = min(tr["value"]["keys"], key=lambda k: abs(k["t"] - key["t"]))
             old = re.sub(r"\W", "", previous["text"].casefold())
+            revealing_line = (
+                flat_graphic
+                and key["box"][3] > frames[0].shape[0] * 0.07
+                and previous["box"][3] > frames[0].shape[0] * 0.07
+                and np.linalg.norm(np.array(previous["colour"]) - key["colour"]) < 45
+                and any(
+                    other["value"]["type"] == "counter"
+                    and max(k["box"][3] for k in other["value"]["keys"])
+                    > frames[0].shape[0] * 0.12
+                    and max(other["t0"], tr["t0"]) <= min(other["t1"], tr["t1"])
+                    for other in coarse
+                )
+            )
             if (
-                abs(previous["t"] - key["t"]) <= 0.55
+                abs(previous["t"] - key["t"]) <= (1.05 if revealing_line else 0.55)
                 and _overlap(previous["box"], key["box"]) > 0.5
                 and 0.6 <= previous["box"][3] / max(1, key["box"][3]) <= 1.7
                 and (
@@ -3112,13 +3625,20 @@ def _source_texts(
                     )
                     >= 0.6
                     or (len(old) >= 4 and old in norm)
+                    or revealing_line
                 )
             ):
                 track_candidates.append((tr, previous))
         if not track_candidates:
             continue
         tr, previous = max(
-            track_candidates, key=lambda v: _overlap(v[1]["box"], key["box"])
+            track_candidates,
+            key=lambda v: (
+                len(v[0]["value"]["keys"])
+                if flat_graphic and key["box"][3] > frames[0].shape[0] * 0.07
+                else 0,
+                _overlap(v[1]["box"], key["box"]),
+            ),
         )
         if previous["t"] == key["t"]:
             if _reading_size(key["text"]) >= _reading_size(previous["text"]):
@@ -3216,7 +3736,7 @@ def _source_texts(
         x, y, w, h = crop
         confirmation_tiles.append((j, x, y, frames[j][y : y + h, x : x + w]))
         seeds.append((key, matched))
-    confirmations = pages(confirmation_tiles, SOURCE_OCR_CALL_CAP - calls, psm=6)
+    confirmations = pages(confirmation_tiles, _BASE_SOURCE_OCR_CALL_CAP - calls, psm=6)
     full = []
     for key, matched in seeds:
         candidates = [
@@ -3342,6 +3862,54 @@ def _source_texts(
     result = _join_line_observations(
         coarse + _small_word_labels(full, frames[0].shape[0])
     )
+    if flat_graphic and calls < SOURCE_OCR_CALL_CAP:
+        small_tracks = [
+            tr
+            for tr in result
+            if max(k["box"][3] for k in tr["value"]["keys"])
+            <= frames[0].shape[0] * 0.065
+        ]
+        continuation_seeds = small_tracks + [
+            _finding(
+                "text",
+                key["t"],
+                key["t"],
+                dict(
+                    type="counter" if key["text"].isdigit() else "text",
+                    box=key["box"].copy(),
+                    keys=[key],
+                ),
+                "source discovery with independent continuation",
+                [key["t"]],
+                dict(samples=1),
+                key["confidence"],
+                [],
+            )
+            for key in found
+            if key["box"][3] <= frames[0].shape[0] * 0.065
+            and not any(
+                abs(k["t"] - key["t"]) <= 0.55
+                and _overlap(k["box"], key["box"]) > 0.5
+                and key["text"].casefold() in k["text"].casefold()
+                for tr in small_tracks
+                for k in tr["value"]["keys"]
+            )
+        ]
+        continuation_seeds = _join_line_observations(continuation_seeds)
+        scheduled = [i for i, t in enumerate(times) if t in scheduled_times]
+        continued = _continue_text_tracks(
+            [frames[i] for i in scheduled],
+            [times[i] for i in scheduled],
+            continuation_seeds,
+            lambda tiles, budget, psm: pages(
+                [(scheduled[i], x, y, a) for i, x, y, a in tiles],
+                budget,
+                psm,
+                isolated=True,
+            ),
+            1,
+        )
+        result = [tr for tr in result if tr not in small_tracks] + continued
     for fragment in list(result):
         if (
             fragment["value"]["type"] == "counter"
@@ -3460,7 +4028,7 @@ def _source_texts(
             obscured.update(rejected)
         else:
             retained.append(tr)
-    if obscured and calls < SOURCE_OCR_CALL_CAP:
+    if obscured and calls < _BASE_SOURCE_OCR_CALL_CAP:
         caption_tiles = []
         for i in sorted(obscured):
             frame = frames[i]
@@ -3483,7 +4051,7 @@ def _source_texts(
                     inset = max(2, h // 4)
                     x, y, w, h = x + inset, y + inset, w - 2 * inset, h - 2 * inset
                     caption_tiles.append((i, x, y, frame[y : y + h, x : x + w]))
-        readings = pages(caption_tiles, SOURCE_OCR_CALL_CAP - calls, psm=6)
+        readings = pages(caption_tiles, _BASE_SOURCE_OCR_CALL_CAP - calls, psm=6)
         captions = []
         for key in readings:
             captions.append(
@@ -3505,6 +4073,80 @@ def _source_texts(
             if len(tr["value"]["keys"]) > 1
         )
     result = _merge_concurrent_text(retained)
+    if supplement_seeds and photographic is False:
+        result, used = _supplement_large_texts(
+            frames,
+            times,
+            supplement_seeds,
+            result,
+            scratch,
+            min(2, SOURCE_OCR_CALL_CAP - calls),
+            flat_graphic,
+        )
+        calls += used
+    if extra_samples and calls < SOURCE_OCR_CALL_CAP:
+        caption_seeds: list[JSON] = []
+        caption_tiles = []
+        for key in found:
+            i = times.index(key["t"])
+            if (
+                len(key["text"].split()) < 2
+                or key["t"] - times[0] > 0.3
+                or not furniture(i, key["box"])
+                or any(
+                    k["text"].casefold() == key["text"].casefold()
+                    and _overlap(k["box"], key["box"]) > 0.5
+                    for tr in result
+                    for k in tr["value"]["keys"]
+                )
+            ):
+                continue
+            if any(_overlap(key["box"], k["box"]) > 0.8 for k in caption_seeds):
+                continue
+            j = min(
+                (
+                    n
+                    for n in range(len(times))
+                    if times[n] in extra_samples and 0 < abs(times[n] - key["t"]) <= 0.3
+                ),
+                key=lambda n: abs(times[n] - key["t"]),
+                default=-1,
+            )
+            if j < 0:
+                continue
+            x, y, w, h = line_crop(frames[j], key["box"], expand_only=True)
+            caption_seeds.append(key)
+            caption_tiles.append((j, x, y, frames[j][y : y + h, x : x + w]))
+            for n in range(i + 1, len(times)):
+                if times[n] in scheduled_times and 0 < times[n] - key["t"] <= 0.55:
+                    x, y, w, h = line_crop(frames[n], key["box"], expand_only=True)
+                    caption_tiles.append((n, x, y, frames[n][y : y + h, x : x + w]))
+        confirmations = pages(caption_tiles, min(1, SOURCE_OCR_CALL_CAP - calls), psm=6)
+        for seed in caption_seeds:
+            agreeing = [
+                k
+                for k in confirmations
+                if k["t"] != seed["t"]
+                and _overlap(k["box"], seed["box"]) > 0.5
+                and k["text"].casefold() == seed["text"].casefold()
+            ]
+            if agreeing:
+                keys = sorted([seed] + agreeing, key=lambda k: k["t"])
+                result.append(
+                    _finding(
+                        "text",
+                        keys[0]["t"],
+                        keys[-1]["t"],
+                        dict(type="text", box=seed["box"].copy(), keys=keys),
+                        "independent in-shot caption confirmation",
+                        [k["t"] for k in keys],
+                        dict(samples=len(keys)),
+                        seed["confidence"],
+                        [],
+                    )
+                )
+    if flat_graphic:
+        result = _merge_concurrent_text(result)
     _rescale(result, 1 / factor)
     return result
 

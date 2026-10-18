@@ -71,6 +71,158 @@ class V1gTextTests(unittest.TestCase):
             [],
         )
 
+    def continuation_reader(self, frames, times):
+        def read(tiles, budget, psm=6):
+            result = []
+            for i, x, y, tile in tiles:
+                enlarged = M.cv2.resize(tile, None, fx=3, fy=3)
+                tracks, _ = M._line_ocr_tracks(
+                    [enlarged], [0], [], self.directory, psm=7
+                )
+                for tr in tracks:
+                    for key in tr["value"]["keys"]:
+                        bx, by, w, h = key["box"]
+                        result.append(
+                            dict(
+                                key,
+                                t=times[i],
+                                box=[
+                                    x + round(bx / 3),
+                                    y + round(by / 3),
+                                    round(w / 3),
+                                    round(h / 3),
+                                ],
+                            )
+                        )
+            return result
+
+        return read
+
+    def test_static_label_continues_without_discovery(self):
+        frame, box = caption("ranking", (640, 360), (420, 200), 18)
+        frames, times = [frame] * 5, [0, 0.5, 1, 1.5, 2]
+        seed = self.line_track(["ranking"], box=box)
+        tracks = M._continue_text_tracks(
+            frames, times, [seed], self.continuation_reader(frames, times), 1
+        )
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual([k["t"] for k in tracks[0]["value"]["keys"]], times)
+
+    def test_backward_continuation_reaches_earliest_readable_sample(self):
+        frame, box = caption("ranking", (640, 360), (420, 200), 18)
+        blank = np.full_like(frame, (235, 230, 220))
+        frames, times = [blank] + [frame] * 4, [0, 0.5, 1, 1.5, 2]
+        seed = self.line_track(["ranking"], box=box, start=1.5)
+        tracks = M._continue_text_tracks(
+            frames, times, [seed], self.continuation_reader(frames, times), 1
+        )
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual([k["t"] for k in tracks[0]["value"]["keys"]], times[1:])
+
+    def test_small_label_drifts_as_one_track(self):
+        frames = [
+            caption("ranking", (640, 360), (420, 280 - 26 * i), 18)[0]
+            for i in range(10)
+        ]
+        tracks = M._source_texts(
+            frames,
+            [i * 0.5 for i in range(10)],
+            [],
+            1,
+            self.directory,
+            photographic=False,
+        )
+        self.assertEqual(len(tracks), 1)
+        keys = tracks[0]["value"]["keys"]
+        self.assertEqual(len(keys), 10)
+        self.assertEqual(keys[0]["box"][2:], keys[-1]["box"][2:])
+        self.assertGreater(keys[0]["box"][1] - keys[-1]["box"][1], 100)
+
+    def test_small_counter_has_a_reading_per_key(self):
+        frames, outputs = [], []
+        for i in range(2, 8):
+            frame, box = caption(str(i), (640, 360), (50, 240 - 8 * i), 24)
+            frames.append(frame)
+            outputs.append(tsv([(str(i), box, 96)]))
+        with patch("measure._run", side_effect=outputs):
+            tracks, _ = M._line_ocr_tracks(
+                frames, [i * 0.5 for i in range(6)], [], self.directory
+            )
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(tracks[0]["value"]["type"], "counter")
+        self.assertEqual(
+            [k["text"] for k in tracks[0]["value"]["keys"]],
+            [str(i) for i in range(2, 8)],
+        )
+
+    def test_small_label_occlusion_has_two_complete_runs(self):
+        frames = [
+            caption("ranking", (640, 360), (420, 200 - 8 * i), 18)[0] for i in range(10)
+        ]
+        for i in (4, 5):
+            frames[i] = caption("BIG TYPE", (640, 360), (0, 70), 110)[0]
+        tracks = M._source_texts(
+            frames,
+            [i * 0.5 for i in range(10)],
+            [],
+            1,
+            self.directory,
+            photographic=False,
+        )
+        tracks = [tr for tr in tracks if tr["value"]["keys"][0]["text"] == "ranking"]
+        self.assertEqual(
+            sorted([[k["t"] for k in tr["value"]["keys"]] for tr in tracks]),
+            [[0, 0.5, 1, 1.5], [3, 3.5, 4, 4.5]],
+        )
+
+    def test_opening_title_confirmation_ignores_coloured_echo_rows(self):
+        images = []
+        boxes = []
+        for size, position in [(70, (50, 150)), (48, (150, 150))]:
+            image = Image.new("RGB", (1000, 600), (18, 14, 33))
+            draw = ImageDraw.Draw(image)
+            font = ImageFont.truetype(FONT, size)
+            for offset in (-45, 45):
+                draw.text(
+                    (position[0], position[1] + offset),
+                    "VIDEO EXPLAINER",
+                    font=font,
+                    fill=(255, 92, 28),
+                )
+            draw.text(position, "VIDEO EXPLAINER", font=font, fill="white")
+            x, y, r, b = draw.textbbox(position, "VIDEO EXPLAINER", font=font)
+            boxes.append([x, y, r - x, b - y])
+            images.append(np.array(image))
+        isolated = M._text_colour_mask(images[1], [255, 255, 255])
+        orange = np.all(images[1] == (255, 92, 28), axis=2)
+        self.assertTrue(orange.any())
+        self.assertTrue(np.all(isolated[orange] == 0))
+        blank = np.full_like(images[0], (18, 14, 33))
+        coarse = [self.line_track(["VIDEO EXPLAINER"], box=boxes[0], start=0.5)]
+        coarse[0]["value"]["keys"][0]["colour"] = [255, 255, 255]
+        tracks = M._source_texts(
+            [blank, images[0], blank],
+            [0, 0.5, 1],
+            coarse,
+            1,
+            self.directory,
+            photographic=False,
+            extra_samples={0.75: images[1]},
+        )
+        title = [
+            tr for tr in tracks if tr["value"]["keys"][0]["text"] == "VIDEO EXPLAINER"
+        ]
+        self.assertEqual(len(title), 1)
+        self.assertEqual([k["t"] for k in title[0]["value"]["keys"]], [0.5, 0.75])
+
+    def test_subdued_tile_grid_is_not_recorded_screen_rules(self):
+        image = Image.new("RGB", (1920, 1080), (18, 18, 22))
+        draw = ImageDraw.Draw(image)
+        for y in range(0, 1080, 90):
+            for x in range(0, 1920, 100):
+                draw.rectangle((x, y, x + 84, y + 74), fill=(130, 130, 135))
+        self.assertTrue(M._illustration_grid(np.array(image)))
+
     def test_concurrent_contained_line_readings_merge(self):
         full = self.line_track(["THEN, IN"] * 3)
         part = self.line_track(["IN"] * 2, box=(170, 30, 70, 32), start=0.25)
