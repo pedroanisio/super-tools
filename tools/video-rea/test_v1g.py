@@ -145,3 +145,132 @@ class V1gTests(unittest.TestCase):
                 for tr in shapes
             )
         )
+
+
+class NearRectangleTests(unittest.TestCase):
+    @staticmethod
+    def bar_frame(height=480, quadrilateral=False):
+        """Compression-like two-pixel edge steps bias the old radius median."""
+        frame = np.full((520, 320, 3), 235, np.uint8)
+        colour = (167, 138, 249)
+        if quadrilateral:
+            cv2.fillPoly(
+                frame,
+                [
+                    np.array(
+                        [[47, 20], [289, 20], [289, 19 + height], [20, 19 + height]]
+                    )
+                ],
+                colour,
+            )
+        else:
+            for row in range(height):
+                left = 20 + (row // 7) % 3
+                right = 290 - (row // 11) % 3
+                frame[20 + row, left:right] = colour
+        return frame
+
+    def test_noisy_270_by_480_bar_is_rectangle(self):
+        frame = self.bar_frame()
+        measured = M._flat_geometry(frame, [20, 20, 270, 480], [167, 138, 249])
+        self.assertEqual(measured["geometry"], dict(type="rectangle"))
+        self.assertEqual(measured["box"], [20, 20, 270, 480])
+
+    def test_displaced_quadrilateral_stays_polygon(self):
+        measured = M._flat_geometry(
+            self.bar_frame(quadrilateral=True), [20, 20, 270, 480], [167, 138, 249]
+        )
+        self.assertEqual(measured["geometry"]["type"], "polygon")
+        self.assertEqual(len(measured["geometry"]["points"]), 4)
+
+    def growing_shape(self, quadrilateral=False, heights=None):
+        heights = [423, 450, 480] if heights is None else heights
+        keys = [dict(t=i, box=[20, 20, 270, h]) for i, h in enumerate(heights)]
+        shape = M._finding(
+            "shape",
+            0,
+            3,
+            dict(keys=keys, colour=[167, 138, 249]),
+            "connected foreground colour tracks",
+            [0, 1, 2],
+            {},
+            0.8,
+            [],
+        )
+        frames = [(i, self.bar_frame(h, quadrilateral)) for i, h in enumerate(heights)]
+        with patch("measure.decode_selected", return_value=iter(frames)):
+            M.source_geometry(
+                Path("unused.mkv"),
+                {},
+                [dict(t=i, frame=i) for i in range(3)],
+                1,
+                [],
+                [shape],
+                [],
+            )
+        return shape
+
+    def test_polygon_size_jitter_keeps_geometry(self):
+        for heights in ([478, 479, 480], [474, 477, 479], [474, 477, 480]):
+            with self.subTest(heights=heights):
+                shape = self.growing_shape(quadrilateral=True, heights=heights)
+                if max(heights) - min(heights) <= 0.02 * 270:
+                    self.assertEqual(shape["value"]["geometry"]["type"], "polygon")
+                    self.assertNotIn("withheld_polygon", shape["evidence"]["metric"])
+                else:
+                    self.assertNotIn("geometry", shape["value"])
+
+    def test_withheld_polygon_has_structured_points_and_key_box(self):
+        shape = self.growing_shape(quadrilateral=True)
+        measured = M._flat_geometry(
+            self.bar_frame(423, True), [20, 20, 270, 423], [167, 138, 249]
+        )
+        self.assertEqual(
+            shape["evidence"]["metric"]["withheld_polygon"],
+            dict(
+                points=measured["geometry"]["points"],
+                key_box=shape["value"]["keys"][0]["box"],
+            ),
+        )
+        self.assertEqual(
+            shape["limitations"][-1],
+            "A single-key absolute polygon cannot describe resizing boxes; geometry withheld.",
+        )
+
+    def test_withheld_polygon_rescales_to_source_pixels(self):
+        for factor in (0.25, 0.4):
+            with self.subTest(factor=factor):
+                shape = self.growing_shape(quadrilateral=True)
+                withheld = shape["evidence"]["metric"]["withheld_polygon"]
+                # source_geometry stores both the fitted outline and key boxes
+                # in analysis coordinates before the final _rescale pass.
+                for key in shape["value"]["keys"]:
+                    key["box"] = [x * factor for x in key["box"]]
+                withheld["key_box"] = [x * factor for x in withheld["key_box"]]
+                M._scale_geometry({"geometry": withheld}, factor)
+                expected = {"geometry": {"points": [p[:] for p in withheld["points"]]}}
+                M._scale_geometry(expected, 1 / factor)
+
+                M._rescale([shape], factor)
+
+                self.assertEqual(withheld["key_box"], shape["value"]["keys"][0]["box"])
+                self.assertEqual(withheld["points"], expected["geometry"]["points"])
+                x, y, width, height = withheld["key_box"]
+                for px, py in withheld["points"]:
+                    self.assertTrue(x - 1 <= px <= x + width + 1)
+                    self.assertTrue(y - 1 <= py <= y + height + 1)
+
+    def test_growing_bar_geometry_valid_for_every_key(self):
+        shape = self.growing_shape()
+        self.assertEqual(shape["value"]["geometry"], dict(type="rectangle"))
+        self.assertEqual(len({tuple(k["box"][2:]) for k in shape["value"]["keys"]}), 3)
+
+    def test_resizing_polygon_is_reported_as_limit(self):
+        shape = self.growing_shape(quadrilateral=True)
+        self.assertNotIn("geometry", shape["value"])
+        self.assertTrue(
+            any(
+                "polygon" in limit and "resiz" in limit
+                for limit in shape["limitations"]
+            )
+        )

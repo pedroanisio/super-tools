@@ -803,7 +803,21 @@ def source_geometry(
                 accepted_boxes.append(box)
         boxes[:] = accepted_boxes
     for shape in shapes:
-        shape["value"]["size_segments"] = _size_segments(shape["value"]["keys"])
+        value = shape["value"]
+        value["size_segments"] = _size_segments(value["keys"])
+        sizes = np.array([key["box"][2:] for key in value["keys"]])
+        if value.get("geometry", {}).get("type") == "polygon" and np.max(
+            np.ptp(sizes, axis=0)
+        ) > max(3 * factor, 0.02 * np.min(sizes)):
+            outline = value.pop("geometry")
+            # Keep the fitted points and their key box in the same coordinates.
+            shape["evidence"]["metric"]["withheld_polygon"] = dict(
+                points=outline["points"], key_box=list(value["keys"][0]["box"])
+            )
+            shape["limitations"].append(
+                "A single-key absolute polygon cannot describe resizing boxes; "
+                "geometry withheld."
+            )
     shapes[:] = [shape for shape in shapes if id(shape) not in background_shapes]
 
 
@@ -2198,6 +2212,22 @@ def _flat_geometry(
         dx * dx + dy * dy <= radius * radius if radius else np.ones_like(filled, bool)
     )
     error = float(np.mean(model != (filled > 0)))
+    if error > 0.04:
+        # CHAIN_APPROX_SIMPLE retains steps anywhere along compressed edges.
+        # Their median corner distance can invent a large radius even when all
+        # four simplified vertices lie at box corners. Include the missing
+        # zero-radius model in that case, before rejecting rectangular geometry.
+        vertices = cv2.approxPolyDP(
+            contour, 0.005 * cv2.arcLength(contour, True), True
+        ).reshape(-1, 2) - [bx, by]
+        corners = np.array([[0, 0], [bw - 1, 0], [bw - 1, bh - 1], [0, bh - 1]])
+        if len(vertices) == 4:
+            distances = np.linalg.norm(vertices[:, None] - corners[None, :], axis=2)
+            if len(set(np.argmin(distances, axis=1))) == 4 and np.all(
+                np.min(distances, axis=1) <= max(3, 0.02 * min(bw, bh))
+            ):
+                radius = 0
+                error = float(np.mean(filled == 0))
     geometry: JSON
     if error <= 0.04:
         geometry = (
@@ -3158,6 +3188,10 @@ def _rescale(findings: list[JSON], factor: float) -> None:
     for f in findings:
         v = f["value"]
         _scale_geometry(v, 1 / factor)
+        withheld = f["evidence"]["metric"].get("withheld_polygon")
+        if withheld is not None:
+            _scale_geometry({"geometry": withheld}, 1 / factor)
+            withheld["key_box"] = [round(x / factor) for x in withheld["key_box"]]
         if "box" in v:
             v["box"] = [round(x / factor) for x in v["box"]]
         for key in v.get("keys", []):
@@ -3393,7 +3427,7 @@ def measure(
                 for shape in shapes
                 if not shape["method"].startswith("still-layout")
                 or (
-                    shape["value"]["geometry"]["type"]
+                    shape["value"].get("geometry", {}).get("type")
                     in ("rectangle", "rounded_rectangle")
                     and (
                         shape["value"]["geometry"].get("radius_px", 0)
