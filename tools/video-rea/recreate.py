@@ -115,21 +115,29 @@ STUDY_ENVELOPE_CELLS = 24
 # tabular figures, and proportional rendering drifts away from them on narrow
 # digits. PIL shapes features only through libraqm.
 TEXT_FEATURES_SUPPORTED = pil_features.check("raqm")
+# The families tried, with the display cuts a title is often set in and the
+# narrow cuts a caption is, which fontconfig lists as families of their own.
 FONT_FAMILIES = (
     "Inter",
+    "Inter Display",
     "Roboto",
     "Roboto Condensed",
     "Open Sans",
+    "Open Sans Condensed",
     "Lato",
     "Montserrat",
+    "Montserrat Alternates",
     "Liberation Sans",
+    "Liberation Sans Narrow",
     "Liberation Serif",
     "Liberation Mono",
     "DejaVu Sans",
     "DejaVu Serif",
     "DejaVu Sans Mono",
     "Noto Sans",
+    "Noto Sans Display",
     "Noto Serif",
+    "Noto Serif Display",
     "Cantarell",
 )
 FONT_WEIGHTS = {

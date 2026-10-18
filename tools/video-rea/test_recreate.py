@@ -829,6 +829,42 @@ class FontTests(Base):
         with patch.object(R.shutil, "which", return_value=None):
             self.assertEqual(font_candidates(), [])
 
+    def test_display_and_narrow_cuts_of_the_families_are_candidates(self):
+        # A title face is often the display cut of a text face, and a caption
+        # the narrow one; fontconfig lists them as families of their own.
+        for family in (
+            "Inter Display",
+            "Noto Sans Display",
+            "Noto Serif Display",
+            "Open Sans Condensed",
+            "Liberation Sans Narrow",
+            "Montserrat Alternates",
+        ):
+            self.assertIn(family, R.FONT_FAMILIES)
+        listing = (
+            b"/x/D.otf: Inter Display,Inter Display Black:style=Black,Regular\n"
+            b"/x/E.ttf: Open Sans Condensed:style=Bold\n"
+            b"/x/F.ttf: Liberation Sans Narrow:style=Regular\n"
+            b"/x/G.ttf: Open Sans:style=Condensed Bold\n"
+        )
+        with patch.object(R, "_run", return_value=listing):
+            fonts = font_candidates()
+        self.assertEqual(
+            [(f.family, f.weight) for f in fonts],
+            [
+                ("Inter Display", 900),
+                ("Liberation Sans Narrow", 400),
+                ("Open Sans Condensed", 700),
+            ],
+            "a condensed style of a regular family is still not a candidate",
+        )
+        installed = {f.family for f in font_candidates()}
+        if "Inter Display" in {
+            line.split(",")[0].strip()
+            for line in R._run(["fc-list", ":", "family"]).decode().splitlines()
+        }:
+            self.assertIn("Inter Display", installed)
+
     def test_text_with_control_characters_is_not_plausible(self):
         box = R.Box(0, 0, 40, 10)
         self.assertTrue(R.plausible_text("hello", box))
