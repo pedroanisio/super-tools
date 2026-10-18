@@ -33,6 +33,7 @@ from typing import Any
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from PIL import features as pil_features
 
 JSON = dict[str, Any]
 
@@ -65,6 +66,13 @@ BACKGROUND_SOFTEN = 0.5
 FILL_LUMINANCE_FACTORS = tuple(round(0.5 + 0.1 * i, 1) for i in range(16))
 MAX_TEXT_LAYERS = 400
 FONT_PROBE_KEYS = 3
+# A fitted letter spacing is bounded in em: beyond it the measured box does not
+# describe the text (a clipped or merged reading) and the natural setting stays.
+TEXT_SPACING_LIMIT = 0.25
+# OpenType features are tried for text with figures: counters are set in
+# tabular figures, and proportional rendering drifts away from them on narrow
+# digits. PIL shapes features only through libraqm.
+TEXT_FEATURES_SUPPORTED = pil_features.check("raqm")
 FONT_FAMILIES = (
     "Inter",
     "Roboto",
@@ -1061,6 +1069,8 @@ class FontMatch:
     score: float
     origin_x: float
     origin_y: float
+    features: str = ""
+    letter_spacing: float = 0.0
 
 
 def font_candidates(families: tuple[str, ...] = FONT_FAMILIES) -> list[FontFile]:
@@ -1137,13 +1147,51 @@ def text_mask(crop: np.ndarray, colour: tuple[int, int, int]) -> np.ndarray:
     return (distance < max(threshold, 24.0)).astype(np.uint8) * 255
 
 
-def render_text(font: FontFile, text: str, size: float) -> np.ndarray:
-    """Glyph mask of `text` drawn at the origin; the canvas keeps the side bearings."""
+def text_feature_options(text: str) -> tuple[str, ...]:
+    """The OpenType feature settings tried for `text`: plain, and tabular figures for numbers."""
+    if TEXT_FEATURES_SUPPORTED and sum(c.isdigit() for c in text) >= 2:
+        return ("", "tnum")
+    return ("",)
+
+
+def render_text(
+    font: FontFile, text: str, size: float, features: str = "", spacing: float = 0.0
+) -> np.ndarray:
+    """Glyph mask of `text` drawn at the origin; the canvas keeps the side bearings.
+
+    `features` is the scene-render feature list ("tnum, -kern"). A non-zero
+    `spacing` is added after every glyph, as the engine does; the glyphs are
+    then drawn one at a time, so this preview loses kerning.
+    """
     face = ImageFont.truetype(str(font.path), max(1, int(round(size))))
-    _, _, right, bottom = face.getbbox(text)
-    canvas = Image.new("L", (max(1, right + 8), max(1, bottom + 8)), 0)
-    ImageDraw.Draw(canvas).text((0, 0), text, font=face, fill=255)
+    kw: dict[str, Any] = {}
+    if features:
+        kw["features"] = [f.strip() for f in features.split(",") if f.strip()]
+    if spacing == 0.0:
+        _, _, right, bottom = face.getbbox(text, **kw)
+        canvas = Image.new("L", (max(1, right + 8), max(1, bottom + 8)), 0)
+        ImageDraw.Draw(canvas).text((0, 0), text, font=face, fill=255, **kw)
+        return np.array(canvas)
+    # Each glyph sits at its advance in the kerned run plus the spacing added
+    # after the glyphs before it, so the preview keeps the run's kerning.
+    positions = [face.getlength(text[:i], **kw) + i * spacing for i in range(len(text))]
+    right, bottom = 0.0, 0
+    for ch, px in zip(text, positions):
+        _, _, r, b = face.getbbox(ch, **kw)
+        right, bottom = max(right, px + r), max(bottom, b)
+    canvas = Image.new("L", (max(1, int(math.ceil(right)) + 8), max(1, bottom + 8)), 0)
+    draw = ImageDraw.Draw(canvas)
+    for ch, px in zip(text, positions):
+        draw.text((px, 0), ch, font=face, fill=255, **kw)
     return np.array(canvas)
+
+
+def _glyphs(
+    font: FontFile, text: str, size: float, features: str, spacing: float = 0.0
+) -> tuple[np.ndarray, Box] | None:
+    """The rendering's ink at half coverage, the threshold `text_mask` applies to the frame."""
+    rendered = render_text(font, text, size, features, spacing)
+    return _ink((rendered > 127).astype(np.uint8) * 255)
 
 
 def plausible_text(text: str, box: Box) -> bool:
@@ -1161,46 +1209,77 @@ def plausible_text(text: str, box: Box) -> bool:
     return any(c.isdigit() or c.lower() in "aeiouy" for c in alnum)
 
 
+def _overlap(ink: np.ndarray, box: Box, glyphs: np.ndarray) -> float:
+    """Intersection over union of the measured ink and a rendering, both at the ink height.
+
+    Both are left aligned on a shared canvas and the rendering keeps its own
+    width, so a condensed face cannot pass for a regular one by being
+    stretched into the measured box.
+    """
+    width = max(int(box.w), glyphs.shape[1])
+    a = np.zeros((int(box.h), width), np.float32)
+    b = np.zeros((int(box.h), width), np.float32)
+    scaled = cv2.resize(
+        glyphs, (glyphs.shape[1], int(box.h)), interpolation=cv2.INTER_AREA
+    )
+    a[:, : glyphs.shape[1]] = scaled > 127
+    b[:, : int(box.w)] = (
+        cv2.resize(ink, (int(box.w), int(box.h)), interpolation=cv2.INTER_AREA) > 127
+    )
+    union = float(np.maximum(a, b).sum())
+    return float((a * b).sum() / union) if union else 0.0
+
+
 def match_font(
-    crop: np.ndarray, text: str, colour: tuple[int, int, int], fonts: list[FontFile]
+    crop: np.ndarray,
+    text: str,
+    colour: tuple[int, int, int],
+    fonts: list[FontFile],
+    features: str | None = None,
 ) -> FontMatch:
-    """Pick the installed font whose rendering of `text` best overlaps the crop's glyph mask."""
+    """Pick the installed font whose rendering of `text` best overlaps the crop's glyph mask.
+
+    Each font is tried with every feature setting of `text_feature_options`
+    (or only `features` when given), at its natural setting and with the
+    letter spacing that reproduces the measured width, when that spacing lies
+    within TEXT_SPACING_LIMIT em.
+    """
     target = _ink(text_mask(crop, colour))
     if target is None or target[1].h < MIN_TEXT_HEIGHT:
         return FontMatch(None, float(crop.shape[0]) * 0.75, 0.0, 0.0, 0.0)
     ink, box = target
+    options = text_feature_options(text) if features is None else (features,)
     best = FontMatch(None, box.h * 1.3, -1.0, 0.0, 0.0)
     for font in fonts:
-        probe = _ink(render_text(font, text, 100))
-        if probe is None:
-            continue
-        size = 100.0 * box.h / probe[1].h
-        rendered = _ink(render_text(font, text, size))
-        if rendered is None:
-            continue
-        glyphs, gbox = rendered
-        # Compare at the matched cap height and natural width, both left
-        # aligned on a shared canvas, so a condensed face cannot pass for a
-        # regular one by being stretched into the measured box.
-        width = max(int(box.w), glyphs.shape[1])
-        a = np.zeros((int(box.h), width), np.float32)
-        b = np.zeros((int(box.h), width), np.float32)
-        scaled = cv2.resize(
-            glyphs, (glyphs.shape[1], int(box.h)), interpolation=cv2.INTER_AREA
-        )
-        a[:, : glyphs.shape[1]] = scaled > 127
-        b[:, : int(box.w)] = (
-            cv2.resize(ink, (int(box.w), int(box.h)), interpolation=cv2.INTER_AREA)
-            > 127
-        )
-        union = float(np.maximum(a, b).sum())
-        score = float((a * b).sum() / union) if union else 0.0
-        if score > best.score:
-            # The text layer origin is the draw origin; the glyph ink starts
-            # gbox.x, gbox.y to the right of and below it at this size.
-            best = FontMatch(
-                font, round(size, 2), round(score, 4), box.x - gbox.x, box.y - gbox.y
-            )
+        for feats in options:
+            probe = _glyphs(font, text, 100, feats)
+            if probe is None:
+                continue
+            size = 100.0 * box.h / probe[1].h
+            rendered = _glyphs(font, text, size, feats)
+            if rendered is None:
+                continue
+            settings = [(0.0, rendered)]
+            if len(text) > 1:
+                fitted = round((box.w - rendered[1].w) / (len(text) - 1), 2)
+                if fitted and abs(fitted) <= TEXT_SPACING_LIMIT * size:
+                    spaced = _glyphs(font, text, size, feats, fitted)
+                    if spaced is not None:
+                        settings.append((fitted, spaced))
+            for spacing, (glyphs, gbox) in settings:
+                score = _overlap(ink, box, glyphs)
+                if score > best.score:
+                    # The text layer origin is the draw origin; the glyph ink
+                    # starts gbox.x, gbox.y to the right of and below it.
+                    best = FontMatch(
+                        font,
+                        round(size, 2),
+                        round(score, 4),
+                        box.x - gbox.x,
+                        box.y - gbox.y,
+                        feats,
+                        spacing,
+                    )
     return best
 
 
@@ -2164,7 +2243,10 @@ class Author:
 
         OCR can report a string before its glyphs are fully drawn, or from a
         clipped box, so the longest readings at distinct instants are probed
-        and the best-scoring match wins.
+        and the best-scoring match wins. The feature setting (plain or tabular
+        figures) is decided for the whole track by the summed score over the
+        probed instants, because a reading without narrow digits cannot tell
+        the two apart; ties keep the plain setting.
         """
         candidates = sorted(track.keys, key=lambda k: (-len(k.text.strip()), k.t))
         chosen: list[TextKey] = []
@@ -2173,7 +2255,8 @@ class Author:
                 chosen.append(key)
             if len(chosen) == FONT_PROBE_KEYS:
                 break
-        best: tuple[str, tuple[int, int, int], FontMatch] | None = None
+        matches: list[tuple[str, tuple[int, int, int], FontMatch]] = []
+        totals: dict[str, float] = {}
         for key in chosen:
             frame = self.frame(key.t)
             crop = frame[
@@ -2181,10 +2264,15 @@ class Author:
                 max(0, int(key.box.x) - 2) : int(key.box.x + key.box.w) + 2,
             ]
             colour = text_colour(crop, track.colour)
-            match = match_font(crop, key.text.strip(), colour, self.fonts)
-            if best is None or match.score > best[2].score:
-                best = (key.text.strip(), colour, match)
-        assert best is not None  # a track has at least one key
+            text = key.text.strip()
+            for features in text_feature_options(text):
+                match = match_font(crop, text, colour, self.fonts, features)
+                matches.append((text, colour, match))
+                totals[features] = totals.get(features, 0.0) + match.score
+        setting = max(totals, key=lambda f: (round(totals[f], 6), f == ""))
+        best = max(
+            (m for m in matches if m[2].features == setting), key=lambda m: m[2].score
+        )
         return best[0], best[1], best[2], len(chosen)
 
     def _text(
@@ -2226,6 +2314,8 @@ class Author:
                 weight=match.font.weight if match.font else None,
                 size=match.size,
                 score=match.score,
+                features=match.features,
+                letter_spacing=match.letter_spacing,
                 colour=list(colour),
             )
         )
@@ -2249,6 +2339,10 @@ class Author:
                     fontFile=str(match.font.path),
                     weight=match.font.weight,
                 )
+                if match.features:
+                    attrs["features"] = match.features
+                if match.letter_spacing:
+                    attrs["letterSpacing"] = match.letter_spacing
             else:
                 attrs.update(font="sans-serif")
             assets.add_text(**attrs)

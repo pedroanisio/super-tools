@@ -469,13 +469,27 @@ class Exporter:
         if asset.tag == "text":
             node_id, node = self._base_node(element, "text", parent)
             style_id = ident(asset.get("id", node_id) + "-style")
-            self.text_styles[style_id] = dict(
+            size = float(asset.get("size", 16))
+            style: JSON = dict(
                 fontAssetIds=[self._font_asset(asset)],
-                fontSizePx=float(asset.get("size", 16)),
+                fontSizePx=size,
                 weight=int(asset.get("weight", 400)),
                 color=colour(asset.get("color", "#ffffff")),
                 hierarchyRole="caption",
             )
+            names = [f.strip() for f in asset.get("features", "").split(",")]
+            if any(names):
+                # scene-render lists features as "liga, tnum, -kern"; MCX keys
+                # each tag by its value, 0 for a disabled feature.
+                style["features"] = {
+                    name.lstrip("-"): 0 if name.startswith("-") else 1
+                    for name in names
+                    if name
+                }
+            spacing = float(asset.get("letterSpacing", 0))
+            if spacing:
+                style["trackingEm"] = round(spacing / size, 4)
+            self.text_styles[style_id] = style
             node["text"] = dict(
                 content=asset.get("text", ""),
                 styleId=style_id,

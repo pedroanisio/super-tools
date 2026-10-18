@@ -43,8 +43,10 @@ background becomes a fitted linear gradient paint plus traced colour layers
 softened by a blur effect of half a trace cell because the source is soft
 where the contours are hard), OCR
 text becomes text assets in one font per text track (glyph-mask comparison
-over every fontconfig family at several probed instants, with the measured
-colour corrected against the surround), moving regions become vectorized
+over every fontconfig family at several probed instants, numbers also tried
+in tabular figures, the letter spacing fitted to the measured width within a
+quarter em, with the measured colour corrected against the surround), moving
+regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
 position and scale keys), a measured dissolve or wipe inside a shot becomes a

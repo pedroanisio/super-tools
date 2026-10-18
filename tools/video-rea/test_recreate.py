@@ -27,6 +27,7 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from PIL import features as pil_features
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).parent))
@@ -189,6 +190,47 @@ def evidence_document(**overrides) -> dict:
     )
     document.update(overrides)
     return document
+
+
+def draw_spaced(
+    image: Image.Image,
+    xy: tuple[int, int],
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    fill: tuple[int, int, int],
+    spacing: float,
+    features: list[str] | None = None,
+) -> None:
+    """Draw `text` with `spacing` extra pixels after each glyph (a plain run at zero)."""
+    draw = ImageDraw.Draw(image)
+    x, y = float(xy[0]), float(xy[1])
+    kw: dict = dict(features=features) if features else {}
+    if spacing == 0.0:
+        draw.text((x, y), text, font=font, fill=fill, **kw)
+        return
+    for ch in text:
+        draw.text((x, y), ch, font=font, fill=fill, **kw)
+        x += font.getlength(ch, **kw) + spacing
+
+
+def tabular_font() -> R.FontFile | None:
+    """The first candidate family whose tabular figures differ from the proportional ones."""
+    if not pil_features.check("raqm"):
+        return None
+    fonts = font_candidates()
+    for family in R.FONT_FAMILIES:
+        # The heaviest regular cut nearest semi-bold: hairline strokes make
+        # the overlap score too noisy to tell the settings apart.
+        for font in sorted(fonts, key=lambda f: abs(f.weight - 600)):
+            if font.family != family:
+                continue
+            face = ImageFont.truetype(str(font.path), 40)
+            if face.getlength("1111") != face.getlength("1111", features=["tnum"]):
+                return font
+    return None
+
+
+TABULAR = tabular_font()
 
 
 class Base(unittest.TestCase):
@@ -713,6 +755,44 @@ class FontTests(Base):
             self.assertIsNone(
                 match_font(crop, "HELLO", (10, 10, 10), candidates[:1]).font
             )
+
+    def test_match_font_fits_the_letter_spacing_within_a_bound(self):
+        # A caption set with tracking is wider than the face's natural setting;
+        # the match carries the per-glyph spacing that reproduces the measured
+        # width, but only within TEXT_SPACING_LIMIT em: beyond it the box does
+        # not describe the text and the natural setting is kept.
+        font = ImageFont.truetype(BOLD, 40)
+        candidates = [
+            f
+            for f in font_candidates()
+            if f.family == "DejaVu Sans" and f.weight == 700
+        ]
+        for spacing, expected in ((0.0, 0.0), (6.0, 6.0), (40.0, 0.0)):
+            image = Image.new("RGB", (520, 80), (240, 240, 240))
+            draw_spaced(image, (10, 10), "HELLO", font, (10, 10, 10), spacing)
+            match = match_font(np.array(image), "HELLO", (10, 10, 10), candidates)
+            self.assertIsNotNone(match.font, spacing)
+            self.assertAlmostEqual(match.size, 40, delta=3)
+            self.assertAlmostEqual(match.letter_spacing, expected, delta=1.5)
+            self.assertEqual(match.features, "")
+            if spacing == 6.0:
+                self.assertGreater(match.score, 0.7)
+                self.assertAlmostEqual(match.origin_x, 10, delta=2)
+        self.assertEqual(R.TEXT_SPACING_LIMIT, 0.25)
+
+    @unittest.skipUnless(TABULAR, "no installed candidate font has tabular figures")
+    def test_match_font_detects_tabular_figures(self):
+        assert TABULAR is not None
+        face = ImageFont.truetype(str(TABULAR.path), 40)
+        for features, expected in ((["tnum"], "tnum"), (None, "")):
+            image = Image.new("RGB", (400, 80), (240, 240, 240))
+            draw_spaced(image, (10, 10), "11.11%", face, (10, 10, 10), 0.0, features)
+            match = match_font(np.array(image), "11.11%", (10, 10, 10), [TABULAR])
+            self.assertEqual(match.features, expected, features)
+            self.assertAlmostEqual(match.letter_spacing, 0.0, delta=1.0)
+        # Letters have no figure variants, so no feature is tried for them.
+        self.assertEqual(R.text_feature_options("HELLO"), ("",))
+        self.assertEqual(R.text_feature_options("7 of 9"), ("", "tnum"))
 
 
 @unittest.skipUnless(HAS_SDK, "sr_core SDK not installed")
@@ -1316,6 +1396,44 @@ class AuthorTests(Base):
         self.assertAlmostEqual(match["size"], 48, delta=4)
         self.assertEqual(match["probed"], 3, "three distinct instants probed")
 
+    @unittest.skipUnless(TABULAR, "no installed candidate font has tabular figures")
+    def test_counter_track_is_authored_with_tabular_figures_and_fitted_spacing(self):
+        assert TABULAR is not None
+        face = ImageFont.truetype(str(TABULAR.path), 48)
+        frames = []
+        for i in range(24):
+            image = Image.new("RGB", (640, 360), (120, 120, 120))
+            if i < 12:
+                draw_spaced(
+                    image, (60, 100), "17.10%", face, (255, 255, 255), 4.0, ["tnum"]
+                )
+            frames.append(np.array(image))
+        source = self.clip(frames)
+        document = evidence_document(rights="own", source=str(source))
+        document["findings"][0]["value"].update(width=640, height=360)
+        track = document["findings"][5]
+        box = [50, 90, 420, 80]
+        track["value"]["box"] = box
+        track["value"]["keys"] = [
+            dict(t=t, text="17.10%", box=box, colour=[255, 255, 255])
+            for t in (0.0, 0.5)
+        ]
+        ev = load_evidence(self.write_evidence(document))
+        author = R.Author(ev, self.dir / "out", fonts=[TABULAR])
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        xml = author.build(plan).decode()
+        (match,) = author.font_matches
+        self.assertEqual(match["features"], "tnum")
+        self.assertAlmostEqual(match["letter_spacing"], 4.0, delta=1.5)
+        text = next(line for line in xml.splitlines() if 'id="s1-text1-1"' in line)
+        self.assertIn('features="tnum"', text)
+        spacing = float(text.split('letterSpacing="')[1].split('"')[0])
+        self.assertEqual(spacing, match["letter_spacing"])
+
     def test_counter_text_is_interpolated_per_frame_within_a_bound(self):
         keys = [(0.0, "0.00%"), (0.5, "6.00%"), (1.0, "6.00%")]
         xml, _ = self.text_scene(keys)
@@ -1810,6 +1928,36 @@ class McxTests(Base):
             with self.assertRaises(RecreateError) as ctx:
                 bad()
             self.assertEqual(ctx.exception.code, "invalid_mcx")
+
+    def test_text_features_and_letter_spacing_become_style_fields(self):
+        scene = self.SCENE.replace(
+            '<image id="sprite"',
+            '<text id="cap" text="11" width="20" height="12" size="10" color="#ffffff"'
+            f' fontFile="{BOLD}" features="tnum, -kern" letterSpacing="2"/>\n'
+            '    <image id="sprite"',
+        ).replace(
+            "  </composition>",
+            '    <layer id="capl" name="caption" start="0" end="1" x="0" y="0"'
+            ' asset="cap"/>\n  </composition>',
+        )
+        scene = scene.replace(
+            '<image id="sprite"',
+            '<text id="plain" text="22" width="20" height="12" size="10"'
+            f' color="#ffffff" fontFile="{BOLD}"/>\n    <image id="sprite"',
+        ).replace(
+            "  </composition>",
+            '    <layer id="plainl" name="plain" start="0" end="1" x="0" y="0"'
+            ' asset="plain"/>\n  </composition>',
+        )
+        document = self.exporter(scene).document()
+        self.assertEqual(X.validate_mcx(document), [])
+        nodes = document["compositions"]["main"]["nodes"]
+        style = document["textStyles"][nodes["capl"]["text"]["styleId"]]
+        self.assertEqual(style["features"], {"tnum": 1, "kern": 0})
+        self.assertEqual(style["trackingEm"], 0.2)
+        plain_style = document["textStyles"][nodes["plainl"]["text"]["styleId"]]
+        self.assertNotIn("features", plain_style)
+        self.assertNotIn("trackingEm", plain_style)
 
     def test_scene_constructs_map_to_nodes_tracks_and_media(self):
         document = self.exporter(self.SCENE).document()
