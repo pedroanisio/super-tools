@@ -536,6 +536,59 @@ class EvidenceTests(Base):
                 load_evidence(self.write_evidence(document))
             self.assertEqual(ctx.exception.code, "invalid_evidence")
 
+    def test_transition_progress_follows_the_measured_frame_change(self):
+        # measure scores every frame by its change from the previous frame
+        # (evidence.metric.scores on the shot). Inside a gradual transition the
+        # cumulative change is the transition's progress: a dissolve that
+        # happens in the middle third of its measured window is keyed there,
+        # not spread linearly over the whole window.
+        document = evidence_document()
+        shot = [f for f in document["findings"] if f["kind"] == "shot"][1]
+        shot["value"]["gradual_transitions"] = [
+            dict(t0=1.25, t1=1.5, type="possible wipe / dissolve")
+        ]
+        scores = [
+            dict(t=1.2, score=0.5),
+            dict(t=1.25, score=0.1),
+            dict(t=1.3, score=0.2),
+            dict(t=1.35, score=0.0),
+            dict(t=1.4, score=0.6),
+            dict(t=1.45, score=0.2),
+            dict(t=1.5, score=0.0),
+            dict(t=1.55, score=0.9),
+        ]
+        shot["evidence"] = dict(metric=dict(scores=scores))
+        ev = load_evidence(self.write_evidence(document))
+        (transition,) = ev.shots[1].transitions
+        # The score at 1.25 is the change into the first transition frame
+        # from the frame before the transition: it is not progress.
+        self.assertEqual(
+            transition.progress,
+            ((1.25, 0.0), (1.3, 0.2), (1.35, 0.2), (1.4, 0.8), (1.45, 1.0), (1.5, 1.0)),
+        )
+        self.assertEqual(
+            R.transition_progress(((1.3, 0.2), (1.4, 0.6)), 1.25, 1.5),
+            ((1.25, 0.0), (1.3, 0.25), (1.4, 1.0), (1.5, 1.0)),
+        )
+        # No change inside the window, or no scores at all, is a linear fade.
+        self.assertEqual(R.transition_progress(((1.3, 0.0),), 1.25, 1.5), ())
+        self.assertEqual(R.transition_progress((), 1.25, 1.5), ())
+        del shot["evidence"]
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.shots[1].transitions[0].progress, ())
+        for bad in (
+            "scores",
+            [1.0],
+            [dict(t="late", score=0.1)],
+            [dict(t=1.3, score=-0.1)],
+            [dict(t=1.3, score="high")],
+            [dict(t=1.3)],
+        ):
+            shot["evidence"] = dict(metric=dict(scores=bad))
+            with self.assertRaises(RecreateError, msg=repr(bad)) as ctx:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(ctx.exception.code, "invalid_evidence")
+
     def test_inversions_are_typed_and_validated(self):
         # V1g-e: measure reports a frame whose colours are the negative of its
         # neighbours (a lighting flash) as an inversion of the shot, one entry
@@ -1300,6 +1353,7 @@ class AuthorTests(Base):
         t0: float,
         t1: float,
         rights: str = "own",
+        scores: list[dict] | None = None,
     ) -> str:
         source = self.clip(frames)
         document = evidence_document(rights=rights, source=str(source))
@@ -1307,6 +1361,8 @@ class AuthorTests(Base):
         finding["value"]["gradual_transitions"] = [
             dict(t0=t0, t1=t1, type="possible wipe / dissolve")
         ]
+        if scores is not None:
+            finding["evidence"] = dict(metric=dict(scores=scores))
         ev = load_evidence(self.write_evidence(document))
         author = R.Author(ev, self.dir / "out", fonts=[])
         plan = Plan(
@@ -1353,6 +1409,39 @@ class AuthorTests(Base):
             )
             self.assertIsNone(before.find("animate"))
             self.assertEqual(len(root.findall(".//shape[@name='background']")), 3)
+
+    def test_a_crossfade_follows_the_measured_change_through_the_transition(self):
+        # The ai0 dissolve at 10.5-10.9 s happens in 0.15 s around 10.7 s; a
+        # linear fade over the whole measured window is wrong for most of it.
+        # The crossfade's opacity is keyed at every frame of the transition at
+        # the cumulative share of the measured frame change.
+        frames = [np.full((36, 64, 3), (120, 120, 120), np.uint8)] * 12
+        frames += [np.full((36, 64, 3), (30, 30, 30), np.uint8)] * 6
+        frames += [np.full((36, 64, 3), (200, 50, 50), np.uint8)] * 6
+        scores = [
+            dict(t=1.4, score=0.7),
+            dict(t=1.45, score=0.1),
+            dict(t=1.5, score=0.3),
+            dict(t=1.55, score=0.0),
+            dict(t=1.6, score=0.6),
+        ]
+        for rights in ("own", "third-party"):
+            xml = self.transition_scene(frames, 1, 1.4, 1.6, rights, scores)
+            root = ET.fromstring(xml)
+            fade = root.find(".//group[@id='s2-bg2-fade']")
+            assert fade is not None
+            animate = fade.find("animate[@property='opacity']")
+            assert animate is not None
+            self.assertEqual(
+                [(k.get("time"), k.get("value")) for k in animate.findall("key")],
+                [
+                    ("1.4", "0.0"),
+                    ("1.45", "0.1"),
+                    ("1.5", "0.4"),
+                    ("1.55", "0.4"),
+                    ("1.6", "1.0"),
+                ],
+            )
 
     def test_a_gradual_transition_crossfades_the_textured_background(self):
         a = np.zeros((36, 64, 3), np.uint8)

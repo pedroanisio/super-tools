@@ -83,7 +83,10 @@ regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
 position and scale keys), a measured dissolve or wipe inside a shot becomes a
-second background sampled after the transition and faded in over it (every
+second background sampled after the transition and faded in over it, the
+fade keyed at every frame of the transition at the cumulative share of the
+measured frame change, so a dissolve that happens in a tenth of its measured
+window is keyed in that tenth (every
 background segment is measured from its representative frame: the sampled
 instant inside it that agrees best with the other sampled instants, since a
 cut can land on a one-frame remnant of the previous shot), a measured run

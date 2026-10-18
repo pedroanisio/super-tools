@@ -251,11 +251,42 @@ class Box:
 
 @dataclass(frozen=True)
 class Transition:
-    """A measured gradual transition (dissolve or wipe) inside a shot."""
+    """A measured gradual transition (dissolve or wipe) inside a shot.
+
+    `progress` keys the transition's advance at every measured frame inside
+    it, as the cumulative share of the shot's per-frame change scores (see
+    `transition_progress`); empty when the shot carries no scores, which
+    reads as a linear advance over [t0, t1]."""
 
     t0: float
     t1: float
     kind: str
+    progress: tuple[tuple[float, float], ...] = ()
+
+
+def transition_progress(
+    scores: tuple[tuple[float, float], ...], t0: float, t1: float
+) -> tuple[tuple[float, float], ...]:
+    """The advance of a transition over [t0, t1] from the shot's per-frame
+    change scores, as (time, share) keys from (t0, 0) to (t1, 1).
+
+    A frame's score is its change from the frame before it, so the score at
+    t0 is the change into the transition and is not progress; every score
+    after t0 up to t1 is. The share at a frame is the change accumulated
+    through it over the change accumulated over the whole transition. No
+    scores, or no change inside the window, is () — a linear advance."""
+    inside = [(t, v) for t, v in scores if t0 + 1e-6 < t <= t1 + 1e-6]
+    total = sum(v for _, v in inside)
+    if total <= 0:
+        return ()
+    keys = [(t0, 0.0)]
+    acc = 0.0
+    for t, v in inside:
+        acc += v
+        keys.append((t, acc / total))
+    if keys[-1][0] < t1 - 1e-6:
+        keys.append((t1, 1.0))
+    return tuple(keys)
 
 
 @dataclass(frozen=True)
@@ -526,8 +557,30 @@ def _texture(raw: Any) -> tuple[float, float, float] | None:
     return (r, g, b)
 
 
-def _transitions(raw: Any, t0: float, t1: float) -> tuple[Transition, ...]:
-    """The gradual transitions of a shot, ordered, disjoint and inside the shot."""
+def _scores(raw: Any) -> tuple[tuple[float, float], ...]:
+    """The shot's per-frame change scores (evidence.metric.scores) as
+    (time, score) pairs; a score is a non-negative number."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise RecreateError("invalid_evidence", f"scores must be a list: {raw!r}")
+    scores: list[tuple[float, float]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise RecreateError(
+                "invalid_evidence", f"frame score must be an object: {item!r}"
+            )
+        scores.append(
+            (_time(item.get("t"), "score.t"), _length(item.get("score"), "score"))
+        )
+    return tuple(scores)
+
+
+def _transitions(
+    raw: Any, t0: float, t1: float, scores: tuple[tuple[float, float], ...] = ()
+) -> tuple[Transition, ...]:
+    """The gradual transitions of a shot, ordered, disjoint and inside the shot,
+    each keyed by its progress from the shot's frame scores."""
     if raw is None:
         return ()
     if not isinstance(raw, list):
@@ -554,7 +607,9 @@ def _transitions(raw: Any, t0: float, t1: float) -> tuple[Transition, ...]:
                 "invalid_evidence",
                 f"gradual transition {a}-{b} overlaps the previous one",
             )
-        transitions.append(Transition(a, b, item["type"]))
+        transitions.append(
+            Transition(a, b, item["type"], transition_progress(scores, a, b))
+        )
     return tuple(transitions)
 
 
@@ -645,7 +700,14 @@ def load_evidence(path: Path) -> Evidence:
                         len(shots),
                         t0,
                         t1,
-                        _transitions(f["value"].get("gradual_transitions"), t0, t1),
+                        _transitions(
+                            f["value"].get("gradual_transitions"),
+                            t0,
+                            t1,
+                            _scores(
+                                f.get("evidence", {}).get("metric", {}).get("scores")
+                            ),
+                        ),
                         _inversions(f["value"].get("inversions"), t0, t1),
                     )
                 )
@@ -2619,7 +2681,10 @@ class Author:
             start, end = round(segment.start, 4), round(segment.end, 4)
             if segment.fade is not None:
                 # The background after a measured dissolve or wipe fades in
-                # over the transition above the background before it.
+                # over the transition above the background before it, keyed
+                # at the measured progress of the transition when the shot's
+                # frame scores give one (the ai0 dissolve measured as 10.5-10.9
+                # s happens in 0.15 s around 10.7 s), linearly otherwise.
                 holder = parent.add_group(
                     id=f"{bg_id}-fade",
                     name=f"background crossfade ({segment.fade.kind})",
@@ -2633,7 +2698,8 @@ class Author:
                 _animate(
                     holder,
                     "opacity",
-                    [(segment.fade.t0, 0.0), (segment.fade.t1, 1.0)],
+                    list(segment.fade.progress)
+                    or [(segment.fade.t0, 0.0), (segment.fade.t1, 1.0)],
                 )
             if bg.flat or ev.rights == "third-party":
                 holder.add_shape(
