@@ -94,9 +94,15 @@ TEXT_SPACING_LIMIT = 0.25
 # placement; a second confirms the letter spacing fitted to the ink width.
 TEXT_SEAT_PASSES = 2
 TEXT_SEAT_MARGIN = 16
-# Study mode draws a text track as its envelope, at the opacity of the glyph
-# ink's share of the box, so the envelope carries the text's mean luminance.
+# Study mode draws a text track as envelopes that follow its ink: one cell per
+# run of ink columns separated by a gap wider than STUDY_ENVELOPE_GAP of the
+# inked line height (a word gap, not a letter gap: bold sans letter gaps reach
+# 0.25 of the cap height, a word gap 0.5), trimmed to the cell's ink rows and
+# painted at the ink's share of the cell, so each carries the words' mean
+# luminance without the words. At most STUDY_ENVELOPE_CELLS cells per track.
 STUDY_ENVELOPE_MIN_ALPHA = 0.05
+STUDY_ENVELOPE_GAP = 0.35
+STUDY_ENVELOPE_CELLS = 24
 # OpenType features are tried for text with figures: counters are set in
 # tabular figures, and proportional rendering drifts away from them on narrow
 # digits. PIL shapes features only through libraqm.
@@ -1409,6 +1415,73 @@ def match_font(
     return best
 
 
+# --------------------------------------------------------------------------- envelopes
+
+
+@dataclass(frozen=True)
+class InkCell:
+    """A rectangle of ink inside a text box, as fractions of the box, with its ink share."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+    alpha: float
+
+
+def ink_cells(
+    mask: np.ndarray, gap: float, limit: int = STUDY_ENVELOPE_CELLS
+) -> list[InkCell]:
+    """Split an ink mask into word cells.
+
+    Consecutive inked columns form spans; spans closer than `gap` times the
+    height of the inked rows are one cell. Each cell is trimmed to the rows it
+    inks and
+    carries the ink's share of its area as `alpha`. When more than `limit`
+    cells result, the narrowest gaps are closed first until the bound holds.
+    An empty mask yields no cells.
+    """
+    if mask.ndim != 2 or mask.size == 0:
+        return []
+    height, width = mask.shape
+    inked = mask > 0
+    columns = np.flatnonzero(inked.any(axis=0))
+    if columns.size == 0:
+        return []
+    line_rows = np.flatnonzero(inked.any(axis=1))
+    line_height = int(line_rows[-1]) + 1 - int(line_rows[0])
+    breaks = np.flatnonzero(np.diff(columns) > 1)
+    starts = np.concatenate(([columns[0]], columns[breaks + 1]))
+    ends = np.concatenate((columns[breaks], [columns[-1]]))
+    spans: list[list[int]] = [[int(starts[0]), int(ends[0])]]
+    for start, end in zip(starts[1:], ends[1:]):
+        if start - spans[-1][1] - 1 < gap * line_height:
+            spans[-1][1] = int(end)
+        else:
+            spans.append([int(start), int(end)])
+    while len(spans) > limit:
+        gaps = [spans[i + 1][0] - spans[i][1] for i in range(len(spans) - 1)]
+        i = int(np.argmin(gaps))
+        spans[i][1] = spans[i + 1][1]
+        del spans[i + 1]
+    cells = []
+    for start, end in spans:
+        block = inked[:, start : end + 1]
+        rows = np.flatnonzero(block.any(axis=1))
+        top, bottom = int(rows[0]), int(rows[-1]) + 1
+        share = float(block[top:bottom].mean())
+        cells.append(
+            InkCell(
+                start / width,
+                top / height,
+                (end + 1 - start) / width,
+                (bottom - top) / height,
+                round(min(1.0, max(STUDY_ENVELOPE_MIN_ALPHA, share)), 2),
+            )
+        )
+    return cells
+
+
 # --------------------------------------------------------------------------- seating
 
 
@@ -2575,20 +2648,35 @@ class Author:
             max(0, int(key.box.x) - pad) : int(key.box.x + key.box.w) + pad,
         ]
 
-    def _ink_fraction(self, track: TextTrack) -> float:
-        """The glyph ink's share of the probed keys' boxes: the study envelope's opacity."""
-        fractions = []
-        for key in self._probe_keys(track):
+    def _ink_cells(self, track: TextTrack) -> list[InkCell]:
+        """The study envelopes of a track: its longest reading's ink, in word cells.
+
+        Measured on the longest probed key, whose box carries the fullest
+        layout; the cells are fractions of that box and apply to every run.
+        A track whose box shows no ink of its colour is one full cell at the
+        minimum opacity, so the finding is still shown.
+        """
+        for key in self._probe_keys(track)[:1]:
             crop = self._key_crop(key, pad=0)
             if crop.size == 0:
-                continue
+                break
             mask = text_mask(crop, text_colour(crop, track.colour))
-            fractions.append(float(mask.mean()) / 255.0)
-        if not fractions:
-            return STUDY_ENVELOPE_MIN_ALPHA
-        return round(
-            min(1.0, max(STUDY_ENVELOPE_MIN_ALPHA, float(np.mean(fractions)))), 2
-        )
+            cells = ink_cells(mask, STUDY_ENVELOPE_GAP)
+            if cells:
+                # The crop is the box clipped to the frame: map the cells from
+                # crop fractions to fractions of the key box.
+                box = key.box
+                left = (max(0, int(box.x)) - box.x) / box.w
+                top = (max(0, int(box.y)) - box.y) / box.h
+                sx = crop.shape[1] / box.w
+                sy = crop.shape[0] / box.h
+                return [
+                    InkCell(
+                        left + c.x * sx, top + c.y * sy, c.w * sx, c.h * sy, c.alpha
+                    )
+                    for c in cells
+                ]
+        return [InkCell(0.0, 0.0, 1.0, 1.0, STUDY_ENVELOPE_MIN_ALPHA)]
 
     @staticmethod
     def _text_attrs(
@@ -2630,27 +2718,28 @@ class Author:
             return 0
         count = 0
         if self.ev.rights == "third-party":
-            # Study mode: the words are source text, so only their envelope is
-            # authored, at the opacity of the ink's share of the box.
-            alpha = self._ink_fraction(track)
+            # Study mode: the words are source text, so only their envelopes
+            # are authored: one cell per word, at the ink's share of the cell.
+            cells = self._ink_cells(track)
             for r, run in enumerate(runs):
                 t0, t1 = _snap(
                     run.t0, run.t1, shot, head=r == 0, tail=r == len(runs) - 1
                 )
                 box = run.box
-                parent.add_shape(
-                    id=f"{ident}-{r + 1}",
-                    name="text envelope (study mode: no source text)",
-                    shape="rect",
-                    x=round(box.x, 2),
-                    y=round(box.y, 2),
-                    width=round(box.w, 2),
-                    height=round(box.h, 2),
-                    fill=_hex(track.colour, alpha),
-                    start=round(t0, 4),
-                    end=round(t1, 4),
-                )
-                count += 1
+                for c, cell in enumerate(cells):
+                    parent.add_shape(
+                        id=f"{ident}-{r + 1}-{c + 1}",
+                        name="text envelope (study mode: no source text)",
+                        shape="rect",
+                        x=round(box.x + cell.x * box.w, 2),
+                        y=round(box.y + cell.y * box.h, 2),
+                        width=round(cell.w * box.w, 2),
+                        height=round(cell.h * box.h, 2),
+                        fill=_hex(track.colour, cell.alpha),
+                        start=round(t0, 4),
+                        end=round(t1, 4),
+                    )
+                    count += 1
             return count
         ref_text, colour, match, probed = self._track_font(track)
         origin_x, origin_y = match.origin_x, match.origin_y

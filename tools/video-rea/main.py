@@ -31,8 +31,8 @@
 #     also tried in tabular figures, letter spacing fitted to the measured width,
 #     each track seated on a still of the asset rendered by scene-render so the
 #     engine's ink lands on the measured ink, OCR variants of one caption merged,
-#     numeric counters interpolated per frame; study mode draws text envelopes
-#     at the opacity of the ink's share of the box),
+#     numeric counters interpolated per frame; study mode draws one envelope
+#     per word, trimmed to its ink and at the ink's share of it),
 #     moving regions as vectorized sprites (traced colour layers as path
 #     shapes), a dissolve or wipe inside a shot as a second background faded
 #     in over it (each background measured from the sampled frame that agrees

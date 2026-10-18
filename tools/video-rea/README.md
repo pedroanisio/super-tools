@@ -106,9 +106,10 @@ returned by a tool is recorded and raised under its own code.
 `--rights own|licensed|third-party` is required. Third-party material is
 handled in study mode, decided from the `rights` field in the evidence and not
 from any per-video setting: the recreation emits no source pixels, audio or
-text. Text and sprite findings become envelope shapes (a text envelope is
-painted at the opacity of the glyph ink's share of its box, so it carries the
-text's mean luminance), no plate or footage
+text. Text and sprite findings become envelope shapes (a text track becomes
+one rectangle per word, trimmed to the word's ink and painted at the ink's
+share of it, so the envelopes carry the words' mean luminance and layout
+without the words), no plate or footage
 fallback is ever taken even with `--allow-raster`, no audio track or captions
 are written, and the MCX document carries no source asset. Every background
 is one flat shape, painted with whichever of the dominant colour and the mean

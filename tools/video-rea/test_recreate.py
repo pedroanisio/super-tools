@@ -1830,22 +1830,24 @@ class TextSeatTests(Base):
             )
         self.assertEqual(ctx.exception.code, "text_seat")
 
-    def drawn_text(self, rights: str) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
-        """A 2 s clip with HELLO in DejaVu Sans Bold over flat grey, and its evidence."""
+    def drawn_text(
+        self, rights: str, text: str = "HELLO", pad: int = 2
+    ) -> tuple[R.Evidence, list[int], list[R.FontFile]]:
+        """A 2 s clip with `text` in DejaVu Sans Bold over flat grey, and its evidence."""
         face = ImageFont.truetype(BOLD, 40)
         image = Image.new("RGB", (320, 120), (120, 120, 120))
-        ImageDraw.Draw(image).text((20, 30), "HELLO", font=face, fill=(255, 255, 255))
+        ImageDraw.Draw(image).text((20, 30), text, font=face, fill=(255, 255, 255))
         left, top, right, bottom = ImageDraw.Draw(image).textbbox(
-            (20, 30), "HELLO", font=face
+            (20, 30), text, font=face
         )
-        box = [left - 2, top - 2, right - left + 4, bottom - top + 4]
+        box = [left - pad, top - pad, right - left + 2 * pad, bottom - top + 2 * pad]
         source = self.clip([np.array(image)] * 24)
         document = evidence_document(rights=rights, source=str(source))
         document["findings"][0]["value"].update(width=320, height=120)
         track = document["findings"][5]
         track["value"]["box"] = box
         track["value"]["keys"] = [
-            dict(t=t, text="HELLO", box=box, colour=[255, 255, 255]) for t in (0.0, 0.5)
+            dict(t=t, text=text, box=box, colour=[255, 255, 255]) for t in (0.0, 0.5)
         ]
         fonts = [
             f
@@ -1855,9 +1857,9 @@ class TextSeatTests(Base):
         return load_evidence(self.write_evidence(document)), box, fonts
 
     def authored(
-        self, rights: str, engine: Path | None
+        self, rights: str, engine: Path | None, text: str = "HELLO", pad: int = 2
     ) -> tuple[str, R.Author, list[int]]:
-        ev, box, fonts = self.drawn_text(rights)
+        ev, box, fonts = self.drawn_text(rights, text, pad)
         author = R.Author(ev, self.dir / "out", fonts=fonts, engine=engine)
         plan = Plan(fidelity=0.9)
         for shot in ev.shots:
@@ -1908,20 +1910,109 @@ class TextSeatTests(Base):
             (x, y), (box[0] - 2 + match["origin"][0], box[1] - 2 + match["origin"][1])
         )
 
+    @staticmethod
+    def rects(xml: str, prefix: str) -> list[dict[str, float]]:
+        """The rect shapes whose id starts with `prefix`: x, y, width, height, alpha."""
+        found = []
+        for line in xml.splitlines():
+            if f'id="{prefix}' not in line or 'shape="rect"' not in line:
+                continue
+            rect = {
+                k: float(line.split(f' {k}="')[1].split('"')[0])
+                for k in ("x", "y", "width", "height")
+            }
+            fill = line.split('fill="')[1].split('"')[0]
+            rect["alpha"] = int(fill[7:9], 16) / 255 if len(fill) == 9 else 1.0
+            found.append(rect)
+        return found
+
     def test_study_envelopes_take_the_measured_ink_fraction(self):
         xml, author, box = self.authored("third-party", fake_engine(self.dir))
         self.assertEqual(author.font_matches, [])
         self.assertFalse((self.dir / "out/seat").exists(), "study mode renders no text")
-        envelope = next(line for line in xml.splitlines() if 'id="s1-text1-1"' in line)
-        fill = envelope.split('fill="')[1].split('"')[0]
-        self.assertEqual(len(fill), 9)
-        alpha = int(fill[7:9], 16) / 255
+        cells = self.rects(xml, "s1-text1-1-")
+        self.assertEqual(len(cells), 1, "one word is one envelope")
+        cell = cells[0]
         frame = author.frame(0.0)
-        crop = frame[box[1] : box[1] + box[3], box[0] : box[0] + box[2]]
-        fraction = float((crop.min(axis=2) > 187).mean())
-        self.assertGreater(fraction, 0.1)
-        self.assertLess(fraction, 0.6)
-        self.assertAlmostEqual(alpha, fraction, delta=0.05)
+        ink = frame.min(axis=2) > 187
+        rows = np.flatnonzero(ink.any(axis=1))
+        cols = np.flatnonzero(ink.any(axis=0))
+        # The envelope is trimmed to the ink, not the padded key box.
+        self.assertAlmostEqual(cell["x"], cols[0], delta=1.0)
+        self.assertAlmostEqual(cell["y"], rows[0], delta=1.0)
+        self.assertAlmostEqual(cell["x"] + cell["width"], cols[-1] + 1, delta=1.0)
+        self.assertAlmostEqual(cell["y"] + cell["height"], rows[-1] + 1, delta=1.0)
+        fraction = float(ink[rows[0] : rows[-1] + 1, cols[0] : cols[-1] + 1].mean())
+        self.assertGreater(fraction, 0.2)
+        self.assertLess(fraction, 0.8)
+        self.assertAlmostEqual(cell["alpha"], fraction, delta=0.05)
+
+    def test_study_envelopes_follow_the_ink_one_cell_per_word(self):
+        xml, author, box = self.authored(
+            "third-party", fake_engine(self.dir), text="HELLO WORLD", pad=6
+        )
+        cells = sorted(self.rects(xml, "s1-text1-1-"), key=lambda c: c["x"])
+        self.assertEqual(len(cells), 2, "two words are two envelopes")
+        hello, world = cells
+        self.assertGreater(world["x"], hello["x"] + hello["width"] + 4, "a word gap")
+        frame = author.frame(0.0)
+        ink = frame.min(axis=2) > 187
+        for cell in cells:
+            x0, y0 = int(round(cell["x"])), int(round(cell["y"]))
+            x1 = int(round(cell["x"] + cell["width"]))
+            y1 = int(round(cell["y"] + cell["height"]))
+            self.assertGreater(x0, box[0], "trimmed inside the padded box")
+            self.assertGreater(y0, box[1])
+            self.assertLess(y1, box[1] + box[3])
+            self.assertTrue(ink[y0:y1, x0].any(), "left edge on ink")
+            self.assertTrue(ink[y0:y1, x1 - 1].any(), "right edge on ink")
+            self.assertTrue(ink[y0, x0:x1].any(), "top edge on ink")
+            self.assertTrue(ink[y1 - 1, x0:x1].any(), "bottom edge on ink")
+            fraction = float(ink[y0:y1, x0:x1].mean())
+            self.assertAlmostEqual(cell["alpha"], fraction, delta=0.05)
+        self.assertEqual(len(self.rects(xml, "s1-text1-2-")), 0, "one run")
+
+    def test_ink_cells_split_on_gaps_trim_rows_and_stay_bounded(self):
+        mask = np.zeros((20, 100), dtype=np.uint8)
+        mask[4:12, 10:30] = 255  # a word
+        mask[6:16, 33:35] = 255  # a 3 px letter gap, under 0.35 of the 14 px line
+        mask[2:10, 60:80] = 255  # a 25 px word gap: next word
+        cells = R.ink_cells(mask, gap=0.35)
+        self.assertEqual(len(cells), 2)
+        first, second = cells
+        self.assertEqual((first.x, first.w), (0.1, 0.25))
+        self.assertEqual((first.y, first.h), (0.2, 0.6))
+        self.assertAlmostEqual(first.alpha, (8 * 20 + 10 * 2) / (12 * 25), places=2)
+        self.assertEqual((second.x, second.y, second.w, second.h), (0.6, 0.1, 0.2, 0.4))
+        self.assertEqual(second.alpha, 1.0)
+        self.assertEqual(R.ink_cells(np.zeros((20, 100), dtype=np.uint8), 0.35), [])
+        self.assertEqual(R.ink_cells(np.zeros((0, 0), dtype=np.uint8), 0.35), [])
+        comb = np.zeros((10, 400), dtype=np.uint8)
+        comb[:, ::8] = 255  # 50 one-pixel strokes, gaps of 7 px > 0.35 * 10
+        bounded = R.ink_cells(comb, gap=0.35)
+        self.assertEqual(len(bounded), R.STUDY_ENVELOPE_CELLS)
+        self.assertEqual(R.ink_cells(comb, gap=0.35, limit=3)[0].x, 0.0)
+        self.assertEqual(len(R.ink_cells(comb, gap=0.35, limit=3)), 3)
+
+    def test_study_envelopes_fall_back_to_the_box_without_ink(self):
+        ev, box, fonts = self.drawn_text("third-party")
+        author = R.Author(ev, self.dir / "out", fonts=fonts)
+        author.frame = lambda t: np.full((120, 320, 3), 120, dtype=np.uint8)  # type: ignore[method-assign]
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        xml = author.build(plan).decode()
+        cells = self.rects(xml, "s1-text1-1-")
+        self.assertEqual(len(cells), 1)
+        self.assertEqual(
+            (cells[0]["x"], cells[0]["y"], cells[0]["width"], cells[0]["height"]),
+            tuple(float(v) for v in box),
+        )
+        self.assertAlmostEqual(
+            cells[0]["alpha"], R.STUDY_ENVELOPE_MIN_ALPHA, delta=0.01
+        )
 
 
 class PipelineTests(Base):
