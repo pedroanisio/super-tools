@@ -450,6 +450,26 @@ class AnalysisTests(Base):
         self.assertEqual((kept[0], kept[-1]), (keys[0], keys[-1]))
         self.assertEqual(downsample_keys(keys[:10]), keys[:10])
 
+    def test_background_reports_the_mean_colour_outside_exclusions(self):
+        # A textured frame has no background colour; the flat stand-in that
+        # study mode must draw is the mean outside the measured elements. Three
+        # equal bands keep every colour under the flat share.
+        frame = np.zeros((40, 60, 3), np.uint8)
+        frame[:, :20] = (10, 20, 30)
+        frame[:, 20:40] = (50, 60, 70)
+        frame[:, 40:] = (90, 100, 110)
+        frame[5:15, 5:15] = (250, 250, 250)
+        excluded = background(frame, [Box(5, 5, 10, 10)])
+        # 700 + 800 + 800 band pixels remain; the white block counts only when
+        # nothing is excluded.
+        self.assertEqual(excluded.mean, (52, 62, 72))
+        self.assertEqual(background(frame).mean, (60, 70, 79))
+        self.assertFalse(excluded.flat)
+        self.assertEqual(excluded.fill, (52, 62, 72), "textured")
+        flat = np.full((40, 60, 3), (200, 210, 220), np.uint8)
+        flat[5:15, 5:25] = (10, 10, 10)
+        self.assertEqual(background(flat).fill, (200, 210, 220), "dominant when flat")
+
     def test_cutout_keys_flat_backgrounds_and_segments_textured_ones(self):
         frame = np.full((60, 80, 3), (235, 235, 235), np.uint8)
         frame[20:40, 30:50] = (200, 30, 30)
@@ -752,14 +772,16 @@ class AuthorTests(Base):
             "own",
             ["native", "native"],
             shape_value=dict(
-                geometry=dict(type="polygon", points=[[10, 10], [15, 10], [12, 15]])
+                geometry=dict(type="polygon", points=[[10, 10], [15, 10], [12, 15]]),
+                keys=[dict(t=1.0, box=[10, 10, 5, 5]), dict(t=1.5, box=[10, 10, 5, 5])],
             ),
         )
         node = self.shape_node(xml)
         self.assertEqual(node.get("shape"), "path")
         self.assertEqual(node.get("path"), "M0 0 L5 0 L2 5 Z")
         self.assertEqual((node.get("x"), node.get("y")), ("10", "10"))
-        # A traced polygon has no size to animate; its path is the outline.
+        # A traced polygon of constant size and place has nothing to animate;
+        # its path is the outline.
         self.assertEqual(node.findall("animate"), [])
         xml, _, _ = self.build(
             "own",
@@ -854,6 +876,69 @@ class AuthorTests(Base):
         self.assertIsNotNone(root.find(".//group[@id='s1-bg2-layers']"))
         self.assertIsNotNone(root.find(".//shape[@id='s1-bg2-layer1']"))
         self.assertIsNotNone(fade.find("animate[@property='opacity']"))
+
+    def test_near_rectangular_or_resizing_polygons_stay_rectangles(self):
+        # A traced polygon is a static outline. Argon's growing bars came back
+        # from measure as four-vertex polygons within 2 px of their box and lost
+        # their height keys as paths; a polygon whose vertices sit on the box
+        # corners, or whose box changes size, is authored as a rect.
+        track = R.Track(
+            "shape",
+            1.0,
+            1.5,
+            (1, 2, 3),
+            (R.BoxKey(1.0, Box(330, 420, 270, 480)),),
+            R.Geometry(
+                "polygon",
+                0.0,
+                ((330, 422), (330, 897), (598, 899), (599, 422)),
+            ),
+        )
+        self.assertEqual(R.shape_attributes(track, track.keys[0].box)["shape"], "rect")
+        triangle = R.Geometry("polygon", 0.0, ((10, 10), (15, 10), (12, 15)))
+        static = R.Track(
+            "shape", 1.0, 1.5, (1, 2, 3), (R.BoxKey(1.0, Box(10, 10, 5, 5)),), triangle
+        )
+        self.assertEqual(
+            R.shape_attributes(static, static.keys[0].box)["shape"], "path"
+        )
+        growing = R.Track(
+            "shape",
+            1.0,
+            1.5,
+            (1, 2, 3),
+            (R.BoxKey(1.0, Box(10, 10, 5, 5)), R.BoxKey(1.5, Box(10, 10, 20, 12))),
+            triangle,
+        )
+        attrs = R.shape_attributes(growing, growing.keys[0].box)
+        self.assertEqual(attrs["shape"], "rect")
+        self.assertNotIn("path", attrs)
+
+    def test_study_mode_textured_background_is_the_mean_colour(self):
+        # Three equal bands: no colour reaches the flat share, the mean is the
+        # middle band.
+        frame = np.zeros((36, 64, 3), np.uint8)
+        frame[:12] = (10, 20, 30)
+        frame[12:24] = (50, 60, 70)
+        frame[24:] = (90, 100, 110)
+        source = self.clip([frame] * 24)
+        document = evidence_document(rights="third-party", source=str(source))
+        ev = load_evidence(self.write_evidence(document))
+        author = R.Author(ev, self.dir / "out", fonts=[])
+        plan = Plan(
+            fidelity=0.9,
+            shots=[
+                ShotPlan(s, "native", background(author.frame(s.t0))) for s in ev.shots
+            ],
+        )
+        root = ET.fromstring(author.build(plan).decode())
+        bg = root.find(".//shape[@id='s1-bg']")
+        assert bg is not None
+        fill = bg.get("fill") or ""
+        rgb = [int(fill[i : i + 2], 16) for i in (1, 3, 5)]
+        self.assertLessEqual(
+            max(abs(a - b) for a, b in zip(rgb, (50, 60, 70))), 4, fill
+        )
 
     def test_background_fit_excludes_every_measured_element(self):
         # The gradient medians and the traced residual must not see panels,

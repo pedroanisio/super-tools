@@ -683,10 +683,20 @@ def sample_times(
 class Background:
     colour: tuple[int, int, int]
     flat_fraction: float
+    mean: tuple[int, int, int] | None = None
 
     @property
     def flat(self) -> bool:
         return self.flat_fraction >= FLAT_FRACTION
+
+    @property
+    def fill(self) -> tuple[int, int, int]:
+        """The one colour a flat stand-in for this background is painted with:
+        the dominant colour when the frame is flat, otherwise the mean, which
+        is the single colour closest to a textured frame in least squares."""
+        if self.flat or self.mean is None:
+            return self.colour
+        return self.mean
 
 
 def background(frame: np.ndarray, exclude: list[Box] | None = None) -> Background:
@@ -705,7 +715,8 @@ def background(frame: np.ndarray, exclude: list[Box] | None = None) -> Backgroun
     distance = np.abs(pixels.astype(np.float32) - centre).max(axis=1)
     flat = pixels[distance <= FLAT_DISTANCE]
     colour = tuple(int(round(v)) for v in (flat.mean(axis=0) if len(flat) else centre))
-    return Background(colour, float(len(flat) / len(pixels)))  # type: ignore[arg-type]
+    mean = tuple(int(round(float(v))) for v in pixels.mean(axis=0))
+    return Background(colour, float(len(flat) / len(pixels)), mean)  # type: ignore[arg-type]
 
 
 def downsample_keys(
@@ -1414,9 +1425,47 @@ def _num(value: float) -> str:
     return str(int(rounded)) if rounded == int(rounded) else str(rounded)
 
 
+# A polygon vertex this close to a box corner, in pixels or as a share of the
+# shorter side, is a traced rectangle corner, not a shape of its own.
+CORNER_TOLERANCE_PX = 3.0
+CORNER_TOLERANCE_SHARE = 0.02
+
+
+def _is_rectangle(points: tuple[tuple[float, float], ...], box: Box) -> bool:
+    """Four vertices, one within tolerance of each corner of the box."""
+    if len(points) != 4:
+        return False
+    tolerance = max(CORNER_TOLERANCE_PX, CORNER_TOLERANCE_SHARE * min(box.w, box.h))
+    corners = [
+        (box.x, box.y),
+        (box.x + box.w, box.y),
+        (box.x + box.w, box.y + box.h),
+        (box.x, box.y + box.h),
+    ]
+    for cx, cy in corners:
+        if not any(
+            abs(x - cx) <= tolerance and abs(y - cy) <= tolerance for x, y in points
+        ):
+            return False
+    return True
+
+
+def _resizes(track: Track) -> bool:
+    """Whether the track's boxes change size between keys (a path cannot scale)."""
+    first = track.keys[0].box
+    return any(
+        abs(k.box.w - first.w) > 0.5 or abs(k.box.h - first.h) > 0.5
+        for k in track.keys[1:]
+    )
+
+
 def shape_attributes(track: Track, box: Box) -> dict[str, Any]:
     """The scene-render primitive for a measured shape: its kind, corner radius,
-    polygon path and inside stroke. Without geometry the shape is a rectangle."""
+    polygon path and inside stroke. Without geometry the shape is a rectangle.
+    A polygon is a static outline, so one whose vertices sit on the box corners,
+    or whose box changes size over the track, is authored as a rect instead:
+    measure traces near-rectangles as polygons within a pixel or two of the
+    box, and a path would freeze a bar that grows."""
     attrs: dict[str, Any] = dict(
         shape="rect",
         x=round(box.x, 2),
@@ -1430,7 +1479,12 @@ def shape_attributes(track: Track, box: Box) -> dict[str, Any]:
         attrs["radius"] = min(geometry.radius, box.w / 2, box.h / 2)
     elif geometry is not None and geometry.kind == "ellipse":
         attrs["shape"] = "ellipse"
-    elif geometry is not None and geometry.kind == "polygon":
+    elif (
+        geometry is not None
+        and geometry.kind == "polygon"
+        and not _is_rectangle(geometry.points, box)
+        and not _resizes(track)
+    ):
         attrs["shape"] = "path"
         attrs["path"] = _polygon_path(geometry.points, box)
         attrs["fillRule"] = "nonzero"
@@ -1717,7 +1771,7 @@ class Author:
                     y=0,
                     width=ev.width,
                     height=ev.height,
-                    fill=_hex(bg.colour),
+                    fill=_hex(bg.fill),
                     start=start,
                     end=end,
                 )
