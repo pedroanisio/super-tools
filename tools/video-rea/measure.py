@@ -2823,7 +2823,7 @@ def _supplement_large_texts(frames, times, seeds, tracks, scratch, budget, flat)
     return tracks, used
 
 
-def _continue_text_tracks(frames, times, tracks, read, budget):
+def _continue_text_tracks(frames, times, tracks, read, budget, scheduled_times=None):
     """Independently read neighbouring poses, stopping at a failed sample.
 
     Discovery deduplicates persistent ink. Continuation must therefore revisit
@@ -2832,9 +2832,16 @@ def _continue_text_tracks(frames, times, tracks, read, budget):
     """
     tiles, paths = [], []
     masks = {}
+    known = [key for tr in tracks for key in tr["value"]["keys"]]
     for track in tracks:
         keys = track["value"]["keys"]
-        for direction, seed in ((-1, keys[0]), (1, keys[-1])):
+        canonical = max(keys, key=lambda k: (_reading_size(k["text"]), k["confidence"]))
+        for direction, endpoint in ((-1, keys[0]), (1, keys[-1])):
+            seed = dict(
+                endpoint,
+                text=canonical["text"],
+                box=endpoint["box"][:2] + canonical["box"][2:],
+            )
             i = min(range(len(times)), key=lambda j: abs(times[j] - seed["t"]))
             box = seed["box"].copy()
             colour = seed["colour"]
@@ -2864,12 +2871,14 @@ def _continue_text_tracks(frames, times, tracks, read, budget):
             for j in range(
                 i + direction, len(times) if direction > 0 else -1, direction
             ):
+                if scheduled_times is not None and times[j] not in scheduled_times:
+                    continue
                 observed = _graphic_ink_pose(
                     mask(i),
                     mask(j),
                     box,
                     0.45,
-                    radius=max(32, round(frames[j].shape[0] * 0.10)),
+                    radius=max(32, round(frames[j].shape[0] * 0.15)),
                 )
                 if numeric:
                     x, y, w, h = box
@@ -2884,36 +2893,60 @@ def _continue_text_tracks(frames, times, tracks, read, budget):
                         and 0.3 * w <= c <= 1.5 * w
                         and area >= 5
                     ]
+                    if not digits:
+                        break
                     if digits:
                         observed = min(
                             digits, key=lambda b: (b[0] - x) ** 2 + (b[1] - y) ** 2
                         )
+                unregistered = observed is None
                 if observed is None:
-                    break
+                    # A changing background can defeat ink registration even
+                    # for a stationary HUD. The crop still requires an OCR read.
+                    observed = box.copy()
                 # Position follows measured motion; size stays with the seed.
                 observed[2:] = seed["box"][2:]
                 x, y, w, h = observed
-                pad = max(4, round(h * 0.25))
+                pad = max(8 if numeric else 4, round(h * 0.25))
                 left, top = max(0, x - pad), max(0, y - pad)
                 tile = 255 - mask(j)[top : y + h + pad, left : x + w + pad]
-                tiles.append((j, left, top, tile))
+                if pale and not numeric:
+                    # The blue channel separates pale ink from warm artwork
+                    # without discarding its antialiased translucent strokes.
+                    blue = frames[j][top : y + h + pad, left : x + w + pad, 2]
+                    tile = cv2.cvtColor(255 - blue, cv2.COLOR_GRAY2RGB)
+                if not any(
+                    key["t"] == times[j]
+                    and _overlap(key["box"], observed) > 0.7
+                    and (
+                        key["text"].strip().isdigit()
+                        if numeric
+                        else SequenceMatcher(
+                            None, seed["text"].casefold(), key["text"].casefold()
+                        ).ratio()
+                        >= 0.85
+                    )
+                    for key in known
+                ):
+                    tiles.append((j, left, top, tile))
                 path.append((j, observed))
                 i, box = j, observed
+                if unregistered:
+                    break
             paths.append((track, seed, path))
-    unique = {}
-    for i, x, y, a in tiles:
-        unique.setdefault(
-            (
-                i,
-                round(x / 4),
-                round(y / 4),
-                round(a.shape[0] / 4),
-                round(a.shape[1] / 4),
-            ),
-            (i, x, y, a),
-        )
-    tiles = sorted(unique.values(), key=lambda tile: times[tile[0]])
-    readings = read(tiles, budget, psm=6) if tiles and budget > 0 else []
+    unique = []
+    for item in sorted(tiles, key=lambda item: -item[3].shape[1]):
+        i, x, y, tile = item
+        box = [x, y, tile.shape[1], tile.shape[0]]
+        if not any(
+            j == i
+            and _overlap(box, [left, top, a.shape[1], a.shape[0]]) > 0.8
+            and _area_ratio(box, [left, top, a.shape[1], a.shape[0]]) > 0.65
+            for j, left, top, a in unique
+        ):
+            unique.append(item)
+    tiles = sorted(unique, key=lambda tile: (tile[3].shape[1], times[tile[0]]))
+    readings = known + (read(tiles, budget, psm=6) if tiles and budget > 0 else [])
     for track, seed, path in paths:
         numeric = seed["text"].strip().isdigit() and len(seed["text"].strip()) == 1
         added = []
@@ -2937,7 +2970,10 @@ def _continue_text_tracks(frames, times, tracks, read, budget):
             key = max(candidates, key=lambda k: k["confidence"])
             added.append(
                 dict(
-                    key, box=box.copy(), colour=seed["colour"], size_px=seed["size_px"]
+                    key,
+                    box=key["box"][:2] + box[2:],
+                    colour=seed["colour"],
+                    size_px=seed["size_px"],
                 )
             )
         if added:
@@ -2976,6 +3012,9 @@ def _continue_text_tracks(frames, times, tracks, read, budget):
             target["t1"] = max(merged)
             target["evidence"]["frames"] = sorted(merged)
             target["evidence"]["metric"]["samples"] = len(merged)
+    for track in joined:
+        if all(k["text"].strip().isdigit() for k in track["value"]["keys"]):
+            track["value"]["type"] = "counter"
     return _join_line_observations(joined)
 
 
@@ -3245,8 +3284,14 @@ def _source_texts(
                 i,
                 x,
                 y,
-                cv2.resize(tile, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC),
-                2,
+                cv2.resize(
+                    tile,
+                    None,
+                    fx=1.5 if isolated else 2,
+                    fy=1.5 if isolated else 2,
+                    interpolation=cv2.INTER_CUBIC,
+                ),
+                1.5 if isolated else 2,
             )
             if tile.shape[0] < 32
             else (i, x, y, tile, 1)
@@ -3256,7 +3301,7 @@ def _source_texts(
         jobs = []
         cursor = 0
         for _ in range(budget):
-            batch: list[tuple[int, int, int, np.ndarray, int]] = []
+            batch: list[tuple[int, int, int, np.ndarray, float]] = []
             height, width = 0, 0
             while cursor < len(prepared):
                 item = prepared[cursor]
@@ -3862,6 +3907,7 @@ def _source_texts(
     result = _join_line_observations(
         coarse + _small_word_labels(full, frames[0].shape[0])
     )
+    continued_hud_rows: list[JSON] = []
     if flat_graphic and calls < SOURCE_OCR_CALL_CAP:
         small_tracks = [
             tr
@@ -3891,23 +3937,55 @@ def _source_texts(
                 abs(k["t"] - key["t"]) <= 0.55
                 and _overlap(k["box"], key["box"]) > 0.5
                 and key["text"].casefold() in k["text"].casefold()
-                for tr in small_tracks
+                for tr in result
                 for k in tr["value"]["keys"]
             )
         ]
+        # A clipped token inside an independently read full line is not an
+        # additional HUD label (notably a title year or a label's leading count).
+        hud_observations = found + [k for tr in result for k in tr["value"]["keys"]]
+        continuation_seeds = [
+            tr
+            for tr in continuation_seeds
+            if not all(
+                any(
+                    q["t"] == k["t"]
+                    and len(q["text"]) > len(k["text"])
+                    and k["text"].casefold() in q["text"].casefold()
+                    and _overlap(k["box"], q["box"]) > 0.8
+                    and _area_ratio(k["box"], q["box"]) < 0.6
+                    for q in hud_observations
+                )
+                for k in tr["value"]["keys"]
+            )
+        ]
+        continuation_seeds = [
+            tr
+            for tr in continuation_seeds
+            if len(tr["value"]["keys"]) > 1
+            or tr["value"]["keys"][0]["text"].isdigit()
+            or any(
+                q["t"] != tr["t0"]
+                and abs(q["box"][0] - tr["value"]["keys"][0]["box"][0])
+                < 2 * q["box"][3]
+                and SequenceMatcher(
+                    None,
+                    q["text"].casefold(),
+                    tr["value"]["keys"][0]["text"].casefold(),
+                ).ratio()
+                >= 0.85
+                for q in hud_observations
+            )
+        ]
         continuation_seeds = _join_line_observations(continuation_seeds)
-        scheduled = [i for i, t in enumerate(times) if t in scheduled_times]
+        continued_hud_rows = found
         continued = _continue_text_tracks(
-            [frames[i] for i in scheduled],
-            [times[i] for i in scheduled],
+            frames,
+            times,
             continuation_seeds,
-            lambda tiles, budget, psm: pages(
-                [(scheduled[i], x, y, a) for i, x, y, a in tiles],
-                budget,
-                psm,
-                isolated=True,
-            ),
+            lambda tiles, budget, psm: pages(tiles, budget, psm, isolated=True),
             1,
+            scheduled_times=scheduled_times,
         )
         result = [tr for tr in result if tr not in small_tracks] + continued
     for fragment in list(result):
@@ -4147,6 +4225,88 @@ def _source_texts(
                 )
     if flat_graphic:
         result = _merge_concurrent_text(result)
+        # A stacked HUD first read as separate words must use those words'
+        # same-frame bounds, rather than a full block copied from another pose.
+        for track in result if continued_hud_rows else []:
+            for key in track["value"]["keys"]:
+                words = set(key["text"].casefold().split())
+                if len(words) < 3:
+                    continue
+                rows = [
+                    row
+                    for row in continued_hud_rows
+                    if row["t"] == key["t"]
+                    and row["text"].casefold() in words
+                    and row["box"][3] < key["box"][3] * 0.6
+                    and abs(row["box"][0] - key["box"][0]) < key["box"][2]
+                ]
+                if {row["text"].casefold() for row in rows} != words:
+                    continue
+                left = min(row["box"][0] for row in rows)
+                top = min(row["box"][1] for row in rows)
+                key["box"] = [
+                    left,
+                    top,
+                    max(row["box"][0] + row["box"][2] for row in rows) - left,
+                    max(row["box"][1] + row["box"][3] for row in rows) - top,
+                ]
+
+    if flat_graphic and extra_samples:
+        for track in result:
+            keys = track["value"]["keys"]
+            height = max(k["box"][3] for k in keys)
+            if not (frames[0].shape[0] * 0.065 < height <= frames[0].shape[0] * 0.08):
+                continue
+            # Confirmed medium-size lines share the existing in-between
+            # samples. Measure their pale glyph bounds, including gentle scale
+            # changes that invalidate a tight template's ink polarity.
+            added = []
+            for t, frame in sorted(extra_samples.items()):
+                if not keys[0]["t"] < t < keys[-1]["t"] or any(
+                    k["t"] == t for k in keys
+                ):
+                    continue
+                key = min(keys, key=lambda k: abs(k["t"] - t))
+                if min(key["colour"]) < 180 or key["box"][2] < 4 * height:
+                    continue
+                x, y, w, h = key["box"]
+                left, top = max(0, x - 12), max(0, y - 12)
+                ink = cv2.inRange(
+                    frame[top : y + h + 12, left : x + w + 12],
+                    (180, 180, 180),
+                    (255, 255, 255),
+                )
+                bx, by, bw, bh = cv2.boundingRect(ink)
+                if not (0.9 <= bw / w <= 1.1 and 0.9 <= bh / h <= 1.1):
+                    continue
+                reference = cv2.inRange(
+                    frames[times.index(key["t"])][y : y + h, x : x + w],
+                    (180, 180, 180),
+                    (255, 255, 255),
+                )
+                rx, ry, rw, rh = cv2.boundingRect(reference)
+                if not rw or not rh:
+                    continue
+                first = (
+                    cv2.resize(
+                        reference[ry : ry + rh, rx : rx + rw],
+                        (bw, bh),
+                        interpolation=cv2.INTER_NEAREST,
+                    )
+                    > 0
+                )
+                second = ink[by : by + bh, bx : bx + bw] > 0
+                if (
+                    float(np.count_nonzero(first & second))
+                    / max(1, int(np.count_nonzero(first | second)))
+                    < 0.8
+                ):
+                    continue
+                added.append(dict(key, t=t, box=[left + bx, top + by, bw, bh]))
+            if added:
+                track["value"]["keys"] = sorted(keys + added, key=lambda k: k["t"])
+                track["evidence"]["frames"] = [k["t"] for k in track["value"]["keys"]]
+                track["evidence"]["metric"]["samples"] = len(track["value"]["keys"])
     _rescale(result, 1 / factor)
     return result
 

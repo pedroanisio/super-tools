@@ -98,6 +98,102 @@ class V1gTextTests(unittest.TestCase):
 
         return read
 
+    def test_static_changing_counter_occlusion_has_two_complete_runs(self):
+        frames, boxes = [], []
+        readings = ["2", "2", "3", "4", None, "3", "4", "5", "6", "6"]
+        times = [0, 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.25, 3.5]
+        for text in readings:
+            frame, box = caption(
+                text or "BIG TYPE",
+                (640, 360),
+                (50, 280) if text else (0, 70),
+                24 if text else 110,
+            )
+            frames.append(frame)
+            boxes.append(box)
+        # Discovery supplied independent observations on either side of a wipe.
+        seeds = [
+            self.line_track(["2"], boxes[1], start=0.25),
+            self.line_track(["6"], boxes[8], start=3.25),
+        ]
+        for seed in seeds:
+            seed["value"]["type"] = "counter"
+            seed["value"]["keys"][0]["colour"] = [20, 20, 20]
+
+        def read(tiles, budget, psm):
+            # Recognition is supplied independently; exercise registration,
+            # changing numeric association and the occlusion boundary here.
+            return [
+                dict(
+                    t=times[i],
+                    text=readings[i],
+                    box=boxes[i],
+                    confidence=0.96,
+                    colour=[20, 20, 20],
+                    size_px=24,
+                )
+                for i, _, _, _ in tiles
+                if readings[i] is not None
+            ]
+
+        tracks = M._continue_text_tracks(
+            frames,
+            times,
+            seeds,
+            read,
+            1,
+            scheduled_times={0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5},
+        )
+        self.assertEqual(
+            [
+                [
+                    (k["t"], k["text"])
+                    for k in tr["value"]["keys"]
+                    if k["t"] not in {0.25, 3.25}
+                ]
+                for tr in tracks
+            ],
+            [
+                [(0, "2"), (0.5, "3"), (1, "4")],
+                [(2, "3"), (2.5, "4"), (3, "5"), (3.5, "6")],
+            ],
+        )
+
+    def test_stacked_hud_lines_share_first_readable_sample(self):
+        frames, boxes = [], []
+        for y in (100, 115, 132, 153):
+            frame, upper = caption("ranking", (640, 360), (420, y), 18)
+            image = Image.fromarray(frame)
+            draw = ImageDraw.Draw(image)
+            font = ImageFont.truetype(FONT, 18)
+            draw.text(
+                (420, y + 26), "14 explainer videos", font=font, fill=(20, 20, 20)
+            )
+            x, top, right, bottom = draw.textbbox(
+                (420, y + 26), "14 explainer videos", font=font
+            )
+            frames.append(np.array(image))
+            boxes.append((upper, [x, top, right - x, bottom - top]))
+        # Only the lower line was discovered at the first scheduled sample;
+        # the upper line was independently read at an in-between instant.
+        seeds = [
+            self.line_track(["14 explainer videos"], boxes[0][1]),
+            self.line_track(["ranking"], boxes[1][0], start=0.25),
+        ]
+        times = [0, 0.25, 0.5, 1]
+        tracks = M._continue_text_tracks(
+            frames,
+            times,
+            seeds,
+            self.continuation_reader(frames, times),
+            1,
+            scheduled_times={0, 0.5, 1},
+        )
+        for track in tracks:
+            self.assertTrue(
+                {0, 0.5, 1}.issubset({k["t"] for k in track["value"]["keys"]})
+            )
+
     def test_static_label_continues_without_discovery(self):
         frame, box = caption("ranking", (640, 360), (420, 200), 18)
         frames, times = [frame] * 5, [0, 0.5, 1, 1.5, 2]
