@@ -731,6 +731,44 @@ class AnalysisTests(Base):
         self.assertEqual(R.DETAIL_RADIUS, 3.0)
         self.assertEqual(R.procedural_background(np.full_like(frame, 150)).detail, [])
 
+    def test_soften_is_a_gaussian_of_the_given_sigma(self):
+        canvas = np.zeros((41, 41, 3), np.uint8)
+        canvas[:, 20] = 255
+        soft = R.soften(canvas, 2.0)
+        row = soft[20, :, 0].astype(np.float64)
+        x = np.arange(41)
+        centre = (row * x).sum() / row.sum()
+        sigma = float(np.sqrt(((x - centre) ** 2 * row).sum() / row.sum()))
+        self.assertAlmostEqual(sigma, 2.0, delta=0.1)
+        self.assertAlmostEqual(row.sum(), 255.0, delta=3.0, msg="energy is kept")
+        np.testing.assert_array_equal(R.soften(canvas, 0.0), canvas)
+
+    def test_detail_layers_are_fitted_over_the_softened_base(self):
+        # The engine blurs the posterized layers by BACKGROUND_SOFTEN cells, so
+        # the detail alphas are fitted over that softened base, not the crisp
+        # painting: at a traced edge the blur is what the detail corrects.
+        frame = np.full((120, 160, 3), 150, np.uint8)
+        frame[30:90, 30:70] = 40
+        for y in range(20, 100, 8):
+            frame[y : y + 2, 80:140] = 135
+        fit = R.procedural_background(frame)
+        self.assertTrue(fit.layers, "the dark block is a traced layer")
+        self.assertTrue(fit.detail)
+        crisp = R.render_background(
+            R.BackgroundFit(fit.axis, fit.stops, fit.layers, fit.scale), 160, 120
+        )
+        keep = np.ones((120, 160), bool)
+        softened = R.soften(crisp, R.BACKGROUND_SOFTEN * fit.scale)
+        expected = R.detail_layers(frame, softened, keep)
+        self.assertEqual(
+            [(d.colour, d.alpha) for d in fit.detail],
+            [(d.colour, d.alpha) for d in expected],
+        )
+        over_crisp = R.detail_layers(frame, crisp, keep)
+        self.assertNotEqual(
+            [d.alpha for d in fit.detail], [d.alpha for d in over_crisp]
+        )
+
     def test_paint_blends_translucent_layers_over_the_canvas(self):
         canvas = np.full((16, 20, 3), 128, np.uint8)
         layer = R.VectorLayer("M2 2 L18 2 L18 14 L2 14 Z", (255, 255, 255), 192, 0.5)
@@ -1632,7 +1670,10 @@ class AuthorTests(Base):
         soften = root.find(".//effects/effect[@id='s1-bg-soften-detail']")
         assert soften is not None
         self.assertEqual(soften.get("type"), "blur")
-        self.assertEqual(float(soften.get("radius", 0)), R.BACKGROUND_SOFTEN * 1)
+        self.assertEqual(float(soften.get("radius", 0)), R.DETAIL_SOFTEN)
+        self.assertLess(
+            R.DETAIL_SOFTEN, R.BACKGROUND_SOFTEN * 1, "detail stays crisper"
+        )
         shapes = group.findall("shape")
         self.assertTrue(shapes)
         for shape in shapes:

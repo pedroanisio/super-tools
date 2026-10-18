@@ -62,10 +62,13 @@ BACKGROUND_TRACE_HEIGHT = 540
 # The traced layers are posterized contours: hard edges where the source is
 # soft. They are blurred by this many trace cells, in the layer group's own
 # units (the group is scaled by the trace factor, so one unit is one cell on
-# screen); the detail group is blurred by the same screen distance. With the
-# detail layers, argon's real runs scored 0.9089 at half a cell, 0.9139 at
-# three quarters and 0.9147 at one cell.
-BACKGROUND_SOFTEN = 1.0
+# screen; the engine's radius is a Gaussian sigma, applied before the scale).
+# The detail layers are fitted over the softened base and keep their own,
+# crisper blur, in frame pixels: softening the base more while the detail
+# stays sharp scored 0.9218 against 0.9037 on argon's background region, and
+# the blur ratio matters more than either value alone.
+BACKGROUND_SOFTEN = 1.5
+DETAIL_SOFTEN = 0.75
 # Local luminance detail the posterized layers miss (a document's print, the
 # edges of an object; SSIM loses most of its score there) is traced at full
 # resolution from the high-pass of the frame's grey (the grey minus its blur
@@ -1168,8 +1171,17 @@ def procedural_background(
     else:
         small, mask = frame, deviating
     fit.layers = posterize(small, mask, BACKGROUND_COLOURS)
-    fit.detail = detail_layers(frame, render_background(fit, w, h), keep)
+    base = soften(render_background(fit, w, h), BACKGROUND_SOFTEN * fit.scale)
+    fit.detail = detail_layers(frame, base, keep)
     return fit
+
+
+def soften(canvas: np.ndarray, sigma: float) -> np.ndarray:
+    """The canvas blurred by a Gaussian of ``sigma`` pixels, as the engine's blur
+    effect renders it; the canvas itself at zero."""
+    if sigma <= 0:
+        return canvas
+    return cv2.GaussianBlur(canvas, (0, 0), sigma)
 
 
 def render_background(fit: BackgroundFit, width: int, height: int) -> np.ndarray:
@@ -2505,13 +2517,11 @@ class Author:
                 )
             count += len(fit.layers)
         if fit.detail:
-            # Traced in frame pixels, so the group is not scaled; softened by
-            # the same screen distance as the layer group (its units are
-            # frame pixels, the layer group's are trace cells).
+            # Traced in frame pixels, so the group is not scaled, and kept
+            # crisper than the layers it corrects (its alphas were fitted
+            # over the softened layers).
             self._effect_root().add_effect(
-                id=f"{bg_id}-soften-detail",
-                type="blur",
-                radius=BACKGROUND_SOFTEN * fit.scale,
+                id=f"{bg_id}-soften-detail", type="blur", radius=DETAIL_SOFTEN
             )
             detail = parent.add_group(
                 id=f"{bg_id}-detail",
