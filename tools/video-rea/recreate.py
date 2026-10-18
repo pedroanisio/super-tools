@@ -1766,6 +1766,9 @@ class Author:
     ) -> int:
         ev = self.ev
         keys = ev.cameras.get(shot.index, [])
+        # Only the background rides the camera. Panels, shapes, sprites and
+        # text are measured as frame pixels, so they sit in the composition
+        # itself, above the camera group, and stay where the source shows them.
         parent = comp
         if camera_moves(keys):
             parent = comp.add_group(
@@ -1851,7 +1854,7 @@ class Author:
             if not (shot.t0 - 1e-6 <= o.t0 < shot.t1):
                 continue
             t0, t1 = _snap(o.t0, o.t1, shot)
-            parent.add_shape(
+            comp.add_shape(
                 id=f"{prefix}-overlay{j + 1}",
                 name="measured panel",
                 shape="rect",
@@ -1872,7 +1875,7 @@ class Author:
             first = keys_[0].box
             if track.kind == "shape":
                 attrs = shape_attributes(track, first)
-                node = parent.add_shape(
+                node = comp.add_shape(
                     id=f"{prefix}-shape{j + 1}",
                     name="measured shape",
                     fill=_hex(track.colour),
@@ -1892,7 +1895,7 @@ class Author:
                     _animate(node, "height", [(k.t, k.box.h) for k in keys_])
             else:
                 if ev.rights == "third-party":
-                    node = parent.add_shape(
+                    node = comp.add_shape(
                         id=f"{prefix}-sprite{j + 1}",
                         name="sprite envelope (study mode: no source pixels)",
                         shape="rect",
@@ -1912,7 +1915,7 @@ class Author:
                 image = cutout(self.frame(ref.t), ref.box, bg)
                 if not self.allow_raster:
                     self._vector_sprite(
-                        parent, f"{prefix}-sprite{j + 1}", track, keys_, image, t0, t1
+                        comp, f"{prefix}-sprite{j + 1}", track, keys_, image, t0, t1
                     )
                     count += 1
                     continue
@@ -1925,7 +1928,7 @@ class Author:
                     height=image.shape[0],
                     sha256=sha,
                 )
-                node = parent.add_layer(
+                node = comp.add_layer(
                     id=f"{prefix}-sprite{j + 1}-layer",
                     name="cut-out sprite",
                     asset=f"{prefix}-sprite{j + 1}",
@@ -1948,7 +1951,7 @@ class Author:
         for j, text in enumerate(ev.texts):
             if not (shot.t0 - 1e-6 <= text.t0 < shot.t1):
                 continue
-            count += self._text(assets, parent, shot, text, f"{prefix}-text{j + 1}")
+            count += self._text(assets, comp, shot, text, f"{prefix}-text{j + 1}")
         return count
 
     def _gradient(

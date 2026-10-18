@@ -762,6 +762,26 @@ class AuthorTests(Base):
             stat.S_IMODE((self.dir / "out/assets/audio.wav").stat().st_mode), 0o600
         )
 
+    def test_screen_space_elements_stay_outside_the_camera_group(self):
+        """Measured boxes are frame pixels: only the background rides the camera."""
+        xml, _, _ = self.build("own", ["native", "native"])
+        root = ET.fromstring(xml)
+        camera = root.find(".//group[@id='s1-camera']")
+        assert camera is not None
+        self.assertIsNotNone(camera.find(".//animate[@property='scaleX']"))
+        under_camera = {n.get("name") for n in camera.iter()} - {None}
+        self.assertIn("background", under_camera)
+        screen = {"measured panel", "measured shape", "vectorized sprite"}
+        self.assertEqual(under_camera & screen, set())
+        self.assertFalse([n for n in camera.iter("layer")], "text rides the frame")
+        comp = root.find(".//composition")
+        assert comp is not None
+        names = [n.get("name") for n in comp]
+        after_camera = names[names.index("shot 1 camera") + 1 :]
+        for name in screen:
+            self.assertIn(name, after_camera, name)
+        self.assertTrue(any(n.tag == "layer" for n in comp), "text layer in the comp")
+
     def shape_node(self, xml: str) -> ET.Element:
         node = ET.fromstring(xml).find(".//shape[@name='measured shape']")
         assert node is not None

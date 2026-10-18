@@ -27,7 +27,9 @@
 #     variants of one caption merged, numeric counters interpolated per frame),
 #     moving regions as vectorized sprites (traced colour layers as path
 #     shapes), a dissolve or wipe inside a shot as a second background faded
-#     in over it, camera motion as keyframes; encodes it with scene-render and
+#     in over it, camera motion as keyframes on the background alone (panels,
+#     shapes, sprites and text keep their measured frame positions); encodes it
+#     with scene-render and
 #     scores every shot
 #     against the source. No pixel of the source enters the scene; a shot that
 #     misses --fidelity is reported in recreation.json, not replaced. Only
