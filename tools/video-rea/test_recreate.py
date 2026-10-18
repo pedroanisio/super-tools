@@ -447,6 +447,22 @@ class EvidenceTests(Base):
                 load_evidence(self.write_evidence(document))
             self.assertEqual(ctx.exception.code, "invalid_evidence")
 
+    def test_sprite_occupancy_is_typed(self):
+        # A sprite finding's evidence.metric.occupancy is the share of its box
+        # the sprite's mask covers; study mode paints the envelope at it.
+        ev = load_evidence(self.write_evidence(evidence_document()))
+        self.assertIsNone(ev.tracks[1].occupancy)
+        document = evidence_document()
+        document["findings"][7]["evidence"] = dict(metric=dict(occupancy=0.1))
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.tracks[1].occupancy, 0.1)
+        for bad in (1.5, -0.1, "dense", float("nan")):
+            document = evidence_document()
+            document["findings"][7]["evidence"] = dict(metric=dict(occupancy=bad))
+            with self.assertRaises(RecreateError) as caught:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(caught.exception.code, "invalid_evidence", bad)
+
     def test_shape_fill_and_texture_are_typed(self):
         # V1g-c panel findings carry fill "textured" and the per-channel
         # texture_std of their pixels; both are optional, a shape without them
@@ -1009,12 +1025,16 @@ class AuthorTests(Base):
         allow_raster: bool = False,
         shape_value: dict | None = None,
         source: Path | None = None,
+        sprite: dict | None = None,
     ) -> tuple[str, R.Author, Plan]:
         source = source or self.source()
         document = evidence_document(rights=rights, source=str(source))
         if shape_value is not None:
             shape = next(f for f in document["findings"] if f["kind"] == "shape")
             shape["value"].update(shape_value)
+        if sprite is not None:
+            finding = next(f for f in document["findings"] if f["kind"] == "sprite")
+            finding.update(sprite)
         document["findings"][8]["value"]["streams"] = [
             dict(index=1, codec_type="audio")
         ]
@@ -1591,6 +1611,44 @@ class AuthorTests(Base):
         self.assertIn("text envelope", xml)
         self.assertEqual(author.font_matches, [])
         self.assertFalse(list((self.dir / "out").glob("assets/*.png")))
+
+    def test_study_envelopes_follow_the_sprite_box_at_its_occupancy(self):
+        # A walking line-art figure's box shrinks as the camera zooms out and
+        # its ink covers a tenth of the box: the envelope follows the keyed
+        # width and height and is painted at the measured occupancy, so a
+        # thin figure does not become a half-opaque slab over the background.
+        xml, _, _ = self.build(
+            "third-party",
+            ["native", "native"],
+            sprite=dict(
+                value=dict(
+                    colour=[0, 0, 0],
+                    keys=[
+                        dict(t=1.2, box=[30, 0, 27, 55]),
+                        dict(t=1.9, box=[40, 12, 6, 27]),
+                    ],
+                ),
+                evidence=dict(metric=dict(occupancy=0.1)),
+            ),
+        )
+        root = ET.fromstring(xml)
+        node = next(e for e in root.iter() if e.get("id") == "s2-sprite2")
+        self.assertEqual(node.get("fill"), "#0000001a")
+        self.assertEqual(
+            (node.get("x"), node.get("y"), node.get("width"), node.get("height")),
+            ("30", "0", "27", "55"),
+        )
+        animated = {a.get("property") for a in node.iter() if a.tag.endswith("animate")}
+        self.assertEqual(animated, {"x", "y", "width", "height"})
+        heights = next(a for a in node.iter() if a.get("property") == "height")
+        self.assertEqual(
+            [float(k.get("value")) for k in heights.findall("key")], [55.0, 27.0]
+        )
+        # Without the metric the envelope keeps the half-opaque default.
+        xml, _, _ = self.build("third-party", ["native", "native"])
+        root = ET.fromstring(xml)
+        node = next(e for e in root.iter() if e.get("id") == "s2-sprite2")
+        self.assertEqual(node.get("fill"), "#00ff0080")
 
     def test_textured_background_is_a_gradient_paint_with_vector_layers(self):
         frame = np.zeros((36, 64, 3), np.uint8)

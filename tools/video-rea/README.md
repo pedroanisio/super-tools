@@ -132,8 +132,10 @@ from any per-video setting: the recreation emits no source pixels, audio or
 text. Text and sprite findings become envelope shapes (a text track becomes
 one rectangle per word, trimmed to the word's ink and painted at the ink's
 share of it, so the envelopes carry the words' mean luminance and layout
-without the words), no plate or footage
-fallback is ever taken even with `--allow-raster`, no audio track or captions
+without the words; a sprite track becomes one rectangle that follows its
+keyed box in position and size, painted at the sprite's measured occupancy
+so thin line art stays faint and a solid asset stays dense), no plate or
+footage fallback is ever taken even with `--allow-raster`, no audio track or captions
 are written, and the MCX document carries no source asset. Every background
 is one flat shape, painted with whichever of the dominant colour and the mean
 colour of its representative frame outside the measured elements, each tried

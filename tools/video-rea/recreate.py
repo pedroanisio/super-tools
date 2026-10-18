@@ -133,6 +133,11 @@ TEXT_NUDGES = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1,
 # painted at the ink's share of the cell, so each carries the words' mean
 # luminance without the words. At most STUDY_ENVELOPE_CELLS cells per track.
 STUDY_ENVELOPE_MIN_ALPHA = 0.05
+# A sprite envelope follows the keyed box and is painted at the measured
+# occupancy (the share of the box the sprite's mask covers, as text envelopes
+# carry the ink's share), so thin line art is not a half-opaque slab; a track
+# measured without occupancy keeps the half-opaque default.
+STUDY_SPRITE_ALPHA = 0.5
 STUDY_ENVELOPE_GAP = 0.35
 STUDY_ENVELOPE_CELLS = 24
 # OpenType features are tried for text with figures: counters are set in
@@ -350,6 +355,7 @@ class Track:
     stroke: Stroke | None = None
     fill: str = "flat"
     texture: tuple[float, float, float] | None = None
+    occupancy: float | None = None
 
 
 @dataclass(frozen=True)
@@ -467,6 +473,18 @@ def _fill(raw: Any) -> str:
             "invalid_evidence", f"fill must be one of {', '.join(SHAPE_FILLS)}: {raw!r}"
         )
     return str(raw)
+
+
+def _occupancy(raw: Any) -> float | None:
+    """A sprite's measured mask share of its box, in [0, 1], when the finding has one."""
+    if raw is None:
+        return None
+    value = _length(raw, "occupancy")
+    if value > 1:
+        raise RecreateError(
+            "invalid_evidence", f"occupancy must be a share in [0, 1]: {raw!r}"
+        )
+    return value
 
 
 def _texture(raw: Any) -> tuple[float, float, float] | None:
@@ -668,6 +686,9 @@ def load_evidence(path: Path) -> Evidence:
                         _stroke(value.get("stroke")),
                         _fill(value.get("fill")),
                         _texture(value.get("texture_std")),
+                        _occupancy(
+                            f.get("evidence", {}).get("metric", {}).get("occupancy")
+                        ),
                     )
                 )
             elif kind == "audio":
@@ -2678,6 +2699,11 @@ class Author:
                     _animate(node, "height", [(k.t, k.box.h) for k in keys_])
             else:
                 if ev.rights == "third-party":
+                    alpha = (
+                        STUDY_SPRITE_ALPHA
+                        if track.occupancy is None
+                        else max(STUDY_ENVELOPE_MIN_ALPHA, track.occupancy)
+                    )
                     node = comp.add_shape(
                         id=f"{prefix}-sprite{j + 1}",
                         name="sprite envelope (study mode: no source pixels)",
@@ -2686,12 +2712,14 @@ class Author:
                         y=round(first.y, 2),
                         width=round(first.w, 2),
                         height=round(first.h, 2),
-                        fill=_hex(track.colour, 0.5),
+                        fill=_hex(track.colour, round(alpha, 4)),
                         start=round(t0, 4),
                         end=round(t1, 4),
                     )
                     _animate(node, "x", [(k.t, k.box.x) for k in keys_])
                     _animate(node, "y", [(k.t, k.box.y) for k in keys_])
+                    _animate(node, "width", [(k.t, k.box.w) for k in keys_])
+                    _animate(node, "height", [(k.t, k.box.h) for k in keys_])
                     count += 1
                     continue
                 ref = max(track.keys, key=lambda k: k.box.w * k.box.h)
