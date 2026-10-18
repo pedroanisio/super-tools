@@ -5705,6 +5705,331 @@ def _scale_geometry(value: JSON, scale: float) -> None:
         value["stroke"]["width_px"] *= scale
 
 
+def _sparse_contact_box(
+    frame: np.ndarray, reference: list[int], static: np.ndarray | None = None
+) -> list[int] | None:
+    """Separate a bounded moving ink pose from touching rules and window marks.
+
+    The head/body and chromatic carried part anchor the pose. Long straight
+    background rules are removed before component selection; sparse lower
+    fragments retain legs cut by the wipe. The reference bounds a search only.
+    """
+    px, py, pw, ph = reference
+    h, w = frame.shape[:2]
+    x, y = max(0, px - round(ph * 0.25)), max(0, py - round(ph * 0.12))
+    right, bottom = min(w, px + pw + round(ph * 0.25)), min(h, py + ph + 3)
+    # Sample columns to distinguish a broad band from the thin ground rule.
+    dark_rows = np.mean(frame[:, :: max(1, w // 240)].max(axis=2) < 90, axis=1)
+    band = h
+    run = 0
+    for row, covered in enumerate(dark_rows > 0.65):
+        run = run + 1 if covered else 0
+        if run >= max(4, round(h * 0.008)):
+            band = row - run + 1
+            break
+    bottom = min(bottom, band)
+    if bottom <= y:
+        return None
+    tile = frame[y:bottom, x:right]
+    dark = (tile.max(axis=2) < 150).astype(np.uint8)
+    colour = (np.ptp(tile, axis=2) > 80) & (tile[:, :, 0] > 100) & (tile[:, :, 1] > 70)
+    if static is not None:
+        ink = dark & ~static[: bottom - y]
+    else:
+        horizontal = cv2.morphologyEx(
+            dark, cv2.MORPH_OPEN, np.ones((1, max(10, round(ph * 0.3))), np.uint8)
+        )
+        vertical = cv2.morphologyEx(
+            dark,
+            cv2.MORPH_OPEN,
+            np.ones((max(10, round(min(ph, bottom - y) * 0.35)), 1), np.uint8),
+        )
+        ink = dark & ~(horizontal | vertical)
+        cy, cx = np.nonzero(colour)
+        if len(cx):
+            # A roof approaching the pencil from the side is not an arm.
+            ink[
+                round(py - y + ph * 0.25) : int(cy.min()), : max(0, int(cx.min()) - 1)
+            ] = 0
+    ink |= colour.astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    kept = np.zeros_like(ink)
+    cy, cx = np.nonzero(colour)
+    for label, (a, b, c, d, area) in enumerate(stats[1:], 1):
+        chromatic = bool(np.any(colour[labels == label]))
+        head = b + y < py + ph * 0.22
+        if (
+            len(cx)
+            and not (head or chromatic)
+            and (a < int(cx.min()) - ph * 0.15 or a + c > int(cx.max()) + ph * 0.16)
+        ):
+            continue
+        if (
+            len(cx)
+            and not (head or chromatic)
+            and b + y + d < py + ph * 0.78
+            and a < int(cx.min()) - ph * 0.04
+        ):
+            continue
+        lower_fragment = (
+            b > ph * 0.65 and d > ph * 0.025 and c < ph * 0.15 and area / (c * d) < 0.65
+        )
+        foot_fragment = (
+            b + y + d >= py + ph * 0.95
+            and c > ph * 0.02
+            and 2 <= d < ph * 0.04
+            and c > d * 1.8
+        )
+        if (
+            (
+                static is not None
+                or d >= ph * 0.14
+                or lower_fragment
+                or foot_fragment
+                or np.any(colour[labels == label])
+            )
+            and (
+                static is not None or c >= ph * 0.012 or np.any(colour[labels == label])
+            )
+            and (
+                band == h
+                or c < ph * 0.07
+                or b + y < py + ph * 0.3
+                or np.any(colour[labels == label])
+            )
+            and a + x >= px - ph * 0.2
+            and a + c + x <= px + pw + ph * 0.2
+        ):
+            kept[labels == label] = 1
+    by, bx = np.nonzero(kept)
+    if not len(bx):
+        return None
+    return [
+        int(bx.min() + x),
+        int(by.min() + y),
+        int(np.ptp(bx) + 1),
+        int(np.ptp(by) + 1),
+    ]
+
+
+def _sparse_ink_sprites(frames: list[np.ndarray], times: list[float]) -> list[JSON]:
+    """Measure moving sparse ink independently of its changing fill colour.
+
+    A bright field and an initially tall, sparse dark component
+    certify this path. Compact dots, shadow tones and horizontal rules do not
+    seed it. Keys measure the current ink, including detached nearby chromatic
+    parts. At drawing contact, local stroke segmentation measures every pose
+    and clips it above a broad wipe; no image data is retained in the finding.
+    """
+    # Recover an asset already present at the interval origin. Later shot
+    # appearances keep the existing event detector and its validation gates.
+    if times[0] != 0:
+        return []
+    h, w = frames[0].shape[:2]
+    rule = np.ones((1, max(20, round(w * 0.2))), np.uint8)
+
+    def parts(frame: np.ndarray) -> list[tuple[list[int], np.ndarray]]:
+        dark = (frame.max(axis=2) < 150).astype(np.uint8)
+        horizontal = cv2.morphologyEx(dark, cv2.MORPH_OPEN, rule)
+        colour = (
+            (np.ptp(frame, axis=2) > 80)
+            & (frame[:, :, 0] > 100)
+            & (frame[:, :, 1] > 70)
+        )
+        ink = ((dark > horizontal) | colour).astype(np.uint8)
+        components = _component_pixels(ink, 4)
+        for box, _ in components:
+            x, y, bw, bh = box
+            bottom = y + bh
+            for row in range(bottom, min(h, bottom + 3)):
+                if np.mean(horizontal[row, x : x + bw]) > 0.8:
+                    box[3] = row + 1 - y
+        return components
+
+    if float(np.mean(frames[0].min(axis=2) > 160)) < 0.75:
+        return []
+    seeds = [
+        (box, ids)
+        for box, ids in parts(frames[0])
+        if box[3] >= h * 0.3
+        and box[3] > box[2] * 1.5
+        and 0.02 < len(ids) / (box[2] * box[3]) < 0.45
+    ]
+    result = []
+    for seed, seed_ids in seeds:
+        prior = seed
+        keys: list[JSON] = []
+        contact = False
+        contact_from = None
+        contact_reference = None
+        static = None
+        for frame, t in zip(frames, times):
+            if float(np.mean(frame.min(axis=2) > 160)) < 0.65:
+                break
+            px, py, pw, ph = prior
+            measured_parts = parts(frame)
+            new_contact = py > 0 and any(
+                bw > pw * 1.5
+                and bh > ph * 0.2
+                and x < px + pw
+                and x + bw > px
+                and y < py + ph
+                and y + bh > py
+                for (x, y, bw, bh), _ in measured_parts
+            )
+            if new_contact and not contact and keys:
+                contact_from = t
+                contact_reference = prior.copy()
+                x = max(0, px - round(ph * 0.25))
+                y = max(0, py - round(ph * 0.12))
+                right = min(w, px + pw + round(ph * 0.25))
+                bottom = min(h, py + ph + 3)
+                tile = frame[y:bottom, x:right]
+                if not np.any(
+                    (np.ptp(tile, axis=2) > 80)
+                    & (tile[:, :, 0] > 100)
+                    & (tile[:, :, 1] > 70)
+                ):
+                    # For monochrome art, exact persistent support separates the
+                    # static drawing without erasing a moving upright body.
+                    samples = [
+                        f[y:bottom, x:right].max(axis=2) < 150
+                        for f, tt in zip(frames, times)
+                        if tt >= t
+                    ]
+                    static = np.logical_and.reduce(samples).astype(np.uint8)
+                # Revisit the short contact approach, where ground-connected
+                # feet can already lose detached ink at analysis resolution.
+                for key in keys:
+                    if key["t"] > t - 0.5:
+                        index = min(
+                            range(len(times)), key=lambda i: abs(times[i] - key["t"])
+                        )
+                        observed = _sparse_contact_box(
+                            frames[index], contact_reference, static
+                        )
+                        if observed is not None:
+                            key["box"] = observed
+            contact |= new_contact
+            if contact:
+                observed = _sparse_contact_box(
+                    frame, contact_reference or prior, static
+                )
+                if observed is None:
+                    break
+                keys.append(dict(t=t, box=observed))
+                continue
+            candidates = []
+            for box, ids in measured_parts:
+                x, y, bw, bh = box
+                gap_x = max(0, px - x - bw, x - px - pw)
+                gap_y = max(0, py - y - bh, y - py - ph)
+                chromatic = (
+                    float(np.mean(np.ptp(frame.reshape(-1, 3)[ids], axis=1) > 80)) > 0.2
+                )
+                entering = py == 0 and y == 0 and gap_x < ph * 0.6
+                if (
+                    (bh >= ph * 0.18 or (gap_x < 3 and gap_y < 3) or entering)
+                    and (bw < bh * 3 or entering)
+                    and (
+                        len(ids) / (bw * bh) < 0.65
+                        or chromatic
+                        or entering
+                        or (gap_x < 3 and gap_y < 3 and bh < ph * 0.25)
+                    )
+                    and gap_x < ph * 0.6
+                    and gap_y < ph * 0.3
+                    and bh <= ph * 1.4
+                    and (py == 0 or gap_x < 3 or chromatic)
+                ):
+                    candidates.append(box)
+            if not candidates:
+                break
+            left = min(b[0] for b in candidates)
+            top = min(b[1] for b in candidates)
+            right = max(b[0] + b[2] for b in candidates)
+            bottom = max(b[1] + b[3] for b in candidates)
+            prior = [left, top, right - left, bottom - top]
+            keys.append(dict(t=t, box=prior))
+        if len(keys) < 3 or keys[-1]["t"] - keys[0]["t"] < 0.2:
+            continue
+        if np.max(np.ptp([k["box"] for k in keys], axis=0)) <= 2:
+            continue
+        colour = np.median(frames[0].reshape(-1, 3)[seed_ids], axis=0).tolist()
+        result.append(
+            _finding(
+                "sprite",
+                keys[0]["t"],
+                keys[-1]["t"],
+                dict(keys=keys, colour=colour, appear_time=keys[0]["t"]),
+                "sparse dark ink and nearby elongated parts on a pale field",
+                [k["t"] for k in keys],
+                dict(
+                    ink_threshold=150,
+                    horizontal_rule_length=rule.shape[1],
+                    occupancy=len(seed_ids) / (seed[2] * seed[3]),
+                    contact_from=contact_from,
+                    contact_chromatic=contact_from is not None and static is None,
+                ),
+                0.65,
+                [
+                    "At contact, long straight rules and compact windows are excluded inside a bounded search. Monochrome drawings use persistent ink subtraction. Keys clip above a broad dark band. Source-resolution contact poses refine analysis keys when available; strokes indistinguishable from a touching drawing can be missed."
+                ],
+            )
+        )
+    return result
+
+
+def _sparse_native_keys(
+    sprites: list[JSON], rows: list[JSON]
+) -> dict[int, list[tuple[JSON, list[int]]]]:
+    """Request native contact poses through the existing shared source stream."""
+    result: dict[int, list[tuple[JSON, list[int]]]] = {}
+    for sprite in sprites:
+        contact = sprite["evidence"]["metric"].get("contact_from")
+        if contact is None or not sprite["evidence"]["metric"].get(
+            "contact_chromatic", False
+        ):
+            continue
+        keys = sprite["value"]["keys"]
+        approach = [k["box"] for k in keys if contact - 0.5 <= k["t"] <= contact]
+        left = min(b[0] for b in approach)
+        top = min(b[1] for b in approach)
+        reference = [
+            left,
+            top,
+            max(b[0] + b[2] for b in approach) - left,
+            max(b[1] + b[3] for b in approach) - top,
+        ]
+        for key in keys:
+            if key["t"] > contact - 0.5:
+                index = min(
+                    range(len(rows)), key=lambda i: abs(rows[i]["t"] - key["t"])
+                )
+                result.setdefault(index, []).append((key, reference))
+    return result
+
+
+def _sparse_source_frames(
+    source: Iterator[tuple[int, np.ndarray]],
+    rows: list[JSON],
+    wanted: list[int],
+    poses: dict[int, list[tuple[JSON, list[int]]]],
+    factor: float,
+) -> Iterator[tuple[int, np.ndarray]]:
+    """Refine sprite keys, forwarding the original geometry/OCR frames exactly."""
+    by_number = {row["frame"]: i for i, row in enumerate(rows)}
+    geometry = set(wanted)
+    for number, frame in source:
+        index = by_number[number]
+        for key, reference in poses.get(index, []):
+            box = _sparse_contact_box(frame, [round(v / factor) for v in reference])
+            if box is not None:
+                key["box"] = [v * factor for v in box]
+        if index in geometry:
+            yield number, frame
+
+
 def events(
     frames: list[np.ndarray],
     times: list[float],
@@ -6053,9 +6378,35 @@ def events(
                 ),
                 growth_interpolation="linear",
             )
-    return [tr for tr in tracks if tr["kind"] == "shape"], [
-        tr for tr in tracks if tr["kind"] == "sprite"
-    ]
+    sparse = _sparse_ink_sprites(frames, times)
+    sprites = [tr for tr in tracks if tr["kind"] == "sprite"]
+    for ink in sparse:
+
+        def contained(track: JSON) -> bool:
+            if track["t0"] < ink["t0"] or track["t1"] > ink["t1"]:
+                return False
+            keys = ink["value"]["keys"]
+            for key in track["value"]["keys"]:
+                box = [
+                    float(
+                        np.interp(
+                            key["t"],
+                            [k["t"] for k in keys],
+                            [k["box"][i] for k in keys],
+                        )
+                    )
+                    for i in range(4)
+                ]
+                x, y, bw, bh = key["box"]
+                intersection = max(
+                    0, min(x + bw, box[0] + box[2]) - max(x, box[0])
+                ) * max(0, min(y + bh, box[1] + box[3]) - max(y, box[1]))
+                if intersection / (bw * bh) < 0.8:
+                    return False
+            return True
+
+        sprites = [tr for tr in sprites if not contained(tr)]
+    return [tr for tr in tracks if tr["kind"] == "shape"], sprites + sparse
 
 
 def audio(
@@ -6442,7 +6793,9 @@ def measure(
             wanted = _source_frame_indices(
                 rows[a:b], boxes, shapes, texts, text_samples
             )
-            native_numbers.extend(rows[a + i]["frame"] for i in wanted)
+            sprite_poses = _sparse_native_keys(sprites, rows[a:b])
+            selected = sorted(set(wanted) | set(sprite_poses))
+            native_numbers.extend(rows[a + i]["frame"] for i in selected)
             prepared.append(
                 dict(
                     a=a,
@@ -6451,6 +6804,8 @@ def measure(
                     sample=sample,
                     confirmation_samples=confirmation_samples,
                     wanted=wanted,
+                    selected=selected,
+                    sprite_poses=sprite_poses,
                     text_samples=text_samples,
                     boxes=boxes,
                     shapes=shapes,
@@ -6483,6 +6838,13 @@ def measure(
             texts, status = shot["texts"], shot["status"]
             readings, ocr_boxes = shot["readings"], shot["ocr_boxes"]
             full_samples: dict[int, np.ndarray] = {}
+            geometry_frames = _sparse_source_frames(
+                islice(native_frames, len(shot["selected"])),
+                rows[a:b],
+                shot["wanted"],
+                shot["sprite_poses"],
+                factor,
+            )
             source_geometry(
                 Path(path),
                 stream,
@@ -6494,8 +6856,11 @@ def measure(
                 texts,
                 shot["text_samples"],
                 full_samples,
-                islice(native_frames, len(shot["wanted"])),
+                geometry_frames,
             )
+            # source_geometry can return early for a sprite-only shot.
+            for _ in geometry_frames:
+                pass
             shapes = [
                 shape
                 for shape in shapes
