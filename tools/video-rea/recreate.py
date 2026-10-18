@@ -103,7 +103,7 @@ TEXT_SEAT_MARGIN = 16
 # faces it ranks closest apart, and SSIM can: the best few are each seated on
 # an engine still and the still that best reproduces the source crop over
 # its inpainted plate decides the track's font. Bounded renders per track.
-TEXT_CANDIDATES = 3
+TEXT_CANDIDATES = 5
 # The engine's stems come out thinner than the source's for the faces it has
 # (the measured face is rarely installed, and video softens stems), and a
 # centred stroke in the text colour thickens a stem by its width. The gap

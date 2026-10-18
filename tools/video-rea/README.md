@@ -53,7 +53,7 @@ text becomes text assets in one font per text track (glyph-mask comparison
 over every fontconfig family at several probed instants, numbers also tried
 in tabular figures, the letter spacing fitted to the measured width within a
 quarter em, with the measured colour corrected against the surround; the
-three faces the glyph-mask comparison ranks closest are each seated on a
+five faces the glyph-mask comparison ranks closest are each seated on a
 still of the asset rendered alone by scene-render, whose ink box differs
 from the preview's by a pixel or two: the layer origin is taken from that
 still and the letter spacing confirmed on a second still, kept under

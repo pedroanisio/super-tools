@@ -2010,6 +2010,33 @@ class TextSeatTests(Base):
         self.assertEqual(len(only["candidates"]), 1)
         self.assertTrue((self.dir / "single/seat/s1-text1.png").exists())
 
+    def test_the_five_closest_faces_are_seated(self):
+        # Overlap ranks faces whose stems differ by a hair the same, and the
+        # still tells them apart, so the five closest faces are each seated.
+        ev, _, _ = self.drawn_text("own")
+        fonts = [f for f in font_candidates() if f.family == "Inter"]
+        self.assertGreaterEqual(len(fonts), 7)
+        engine = fake_engine(self.dir)
+        author = R.Author(ev, self.dir / "out", fonts=fonts, engine=engine)
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        author.build(plan)
+        (match,) = author.font_matches
+        self.assertEqual(R.TEXT_CANDIDATES, 5)
+        self.assertEqual(len(match["candidates"]), 5)
+        self.assertEqual(
+            len({(c["family"], c["weight"]) for c in match["candidates"]}), 5
+        )
+        stills = sorted(
+            p.name
+            for p in (self.dir / "out/seat").iterdir()
+            if p.suffix == ".png" and "-c" in p.name
+        )
+        self.assertEqual(stills, [f"s1-text1-c{n}.png" for n in range(1, 6)])
+
     def test_stem_width_is_the_mean_stroke_of_a_mask(self):
         # A horizontal bar's distance transform is exact: a bar `h` rows high
         # measures `h` for even `h`, and an empty mask measures nothing.
