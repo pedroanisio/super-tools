@@ -35,7 +35,9 @@ moving sprites, loudness, silence and (offline, optional) a transcript.
 `recreate` authors the scene with the `sr_core` SDK and nothing in it is a
 copy of the source: flat backgrounds and panels become shapes, measured
 shapes keep their outline (rounded rectangles with their corner radius and an
-inside stroke, ellipses, polygons as closed paths), a textured
+inside stroke, ellipses, polygons as closed paths; a four-vertex polygon on
+the box corners or one whose box changes size is a rectangle, since a path
+cannot scale), a textured
 background becomes a fitted linear gradient paint plus traced colour layers
 (k-means posterization at reduced resolution, contours as path shapes), OCR
 text becomes text assets in one font per text track (glyph-mask comparison
@@ -83,8 +85,10 @@ handled in study mode, decided from the `rights` field in the evidence and not
 from any per-video setting: the recreation emits no source pixels, audio or
 text. Text and sprite findings become envelope shapes, no plate or footage
 fallback is ever taken even with `--allow-raster`, no audio track or captions
-are written, and the MCX document carries no source asset. The evidence itself
-stays complete.
+are written, and the MCX document carries no source asset. Every background
+is one flat shape: the dominant colour when the frame is flat, otherwise the
+mean colour outside the measured elements. The evidence itself stays
+complete.
 
 ## MCX export
 
