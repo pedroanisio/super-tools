@@ -1155,10 +1155,55 @@ def _same_structure(a: np.ndarray, b: np.ndarray) -> bool:
     return cosine >= 0.82 and support >= 0.75
 
 
-def lighting_changes(frames: list[np.ndarray], rows: list[JSON]) -> list[JSON]:
+def negative_frames(
+    frames: list[np.ndarray], candidates: set[int] | None = None
+) -> dict[int, tuple[int, float]]:
+    """Test only large-difference gate candidates for isolated polarity reversal.
+
+    Twelve RGB levels tolerate codec error without matching unrelated views.
+    A normal neighbour match disqualifies the ordinary end of an inverse pair.
+    The measure pipeline supplies candidates from its existing cut gate.
+    """
+    plain: dict[tuple[int, int], float] = {}
+
+    def difference(i: int, j: int) -> float:
+        pair = (min(i, j), max(i, j))
+        if pair not in plain:
+            plain[pair] = float(cv2.absdiff(frames[i], frames[j]).mean())
+        return plain[pair]
+
+    if candidates is None:
+        candidates = set()
+        for i in range(1, len(frames)):
+            if difference(i - 1, i) >= 8:
+                candidates.update((i - 1, i))
+    result = {}
+    for i in sorted(candidates):
+        neighbours = [j for j in (i - 1, i + 1) if 0 <= j < len(frames)]
+        if not neighbours or min(difference(i, j) for j in neighbours) <= 12:
+            continue
+        matches = [
+            (float(cv2.absdiff(255 - frames[i], frames[j]).mean()), j)
+            for j in neighbours
+        ]
+        mae, j = min(matches)
+        if mae <= 12:
+            result[i] = (j, mae)
+    return {i: match for i, match in result.items() if match[0] not in result}
+
+
+def lighting_changes(
+    frames: list[np.ndarray],
+    rows: list[JSON],
+    inversions: dict[int, tuple[int, float]] | None = None,
+) -> list[JSON]:
     """Report >=8/255 RGB impulses over >=70% of pixels with unchanged edges."""
+    if inversions is None:
+        inversions = negative_frames(frames)
     changes = []
     for i in range(1, len(frames)):
+        if i in inversions or i - 1 in inversions:
+            continue
         delta = np.abs(frames[i].astype(float) - frames[i - 1])
         difference = float(np.mean(delta))
         if (
@@ -1217,7 +1262,9 @@ def _merge_short_shots(frames: list[np.ndarray], breaks: dict[int, JSON]) -> Non
             )
 
 
-def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
+def _raw_cut_breaks(
+    frames: list[np.ndarray], rows: list[JSON], candidates: set[int] | None = None
+) -> dict[int, JSON]:
     """Veto matching edges; require scene score or an impulse and view break.
 
     Flash/short-view frame indices in the metrics use interval-relative indices.
@@ -1238,6 +1285,8 @@ def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
         jump = differences[i] / max(typical, 0.25)
         if rows[i]["score"] < 0.3 and (jump < 4 or differences[i] < 4):
             continue
+        if candidates is not None:
+            candidates.update((i - 1, i))
         cosine, support = _structure(frames[i - 1], frames[i])
         if cosine >= 0.82 and support >= 0.75:
             continue
@@ -1303,6 +1352,60 @@ def cut_breaks(frames: list[np.ndarray], rows: list[JSON]) -> dict[int, JSON]:
             )
             result[first] = value
     return result
+
+
+def _negative_cuts(
+    frames: list[np.ndarray],
+    rows: list[JSON],
+    breaks: dict[int, JSON],
+    inversions: dict[int, tuple[int, float]],
+) -> dict[int, JSON]:
+    """Resolve a negative pulse at its content boundary after flash heuristics."""
+    result = dict(breaks)
+    for i in sorted(inversions):
+        # Suppress only edges certified to show the same content in reverse.
+        for edge in (i, i + 1):
+            neighbour = i - 1 if edge == i else i + 1
+            if (
+                0 <= neighbour < len(frames)
+                and neighbour not in inversions
+                and float(cv2.absdiff(255 - frames[i], frames[neighbour]).mean()) <= 12
+            ):
+                result.pop(edge, None)
+        if i - 1 not in inversions:
+            continue
+        left, right = inversions[i - 1][0], inversions[i][0]
+        if float(cv2.absdiff(frames[left], frames[right]).mean()) <= 12:
+            result.pop(i, None)
+            continue
+        # Each member matches the normal content on its own side of the cut.
+        if left < i - 1 and right > i:
+            cosine, support = _structure(frames[left], frames[right])
+            result[i] = dict(
+                scene_score=rows[i]["score"],
+                difference=float(cv2.absdiff(frames[i - 1], frames[i]).mean()),
+                structure_cosine=cosine,
+                edge_support=support,
+                transition="negative flash",
+                transition_start_frame=i - 1,
+                transition_end_frame=i + 1,
+            )
+    return result
+
+
+def cut_breaks(
+    frames: list[np.ndarray],
+    rows: list[JSON],
+    inversions: dict[int, tuple[int, float]] | None = None,
+    legacy: dict[int, JSON] | None = None,
+) -> dict[int, JSON]:
+    """Detect ordinary cuts and resolve negative flashes at the content change."""
+    return _negative_cuts(
+        frames,
+        rows,
+        _raw_cut_breaks(frames, rows) if legacy is None else legacy,
+        negative_frames(frames) if inversions is None else inversions,
+    )
 
 
 def gradual_spans(
@@ -1733,6 +1836,46 @@ def _glyph_line(frame: np.ndarray, box: list[int], text: str | None = None) -> b
         if hierarchy is not None and np.count_nonzero(hierarchy[0, :, 3] >= 0) >= 2:
             return True
     return False
+
+
+def _line_has_endpoints(frame: np.ndarray, box: list[int]) -> bool:
+    """An unbounded straight panel strip cannot support a text identity.
+
+    Use native surroundings after discovery/confirmation, so rejecting a panel
+    does not reshuffle bounded OCR pages or change other lines' readings.
+    """
+    x, y, w, h = box
+    crop = frame[max(0, y) : y + h, max(0, x) : x + w]
+    if not crop.size:
+        return False
+    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    cutoff, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    reverse = np.mean(binary > 0) > 0.5
+    if reverse:
+        binary = 255 - binary
+    # A panel boundary has no glyph endpoints: its foreground continues above
+    # and below the OCR envelope. Inspect the same threshold outside that
+    # envelope before treating its connected strip as a letter.
+    pad = max(3, round(h * 0.25))
+    top, bottom = max(0, y - pad), min(frame.shape[0], y + h + pad)
+    outer = cv2.cvtColor(frame[top:bottom, max(0, x) : x + w], cv2.COLOR_RGB2GRAY)
+    extended = ((outer <= cutoff) if reverse else (outer > cutoff)).astype(np.uint8)
+    _, outside_labels, outside_stats, _ = cv2.connectedComponentsWithStats(extended)
+    removed = False
+    for label, (_, by, _, bh, _) in enumerate(outside_stats[1:], 1):
+        if by < y - top - h * 0.15 and by + bh > y + h - top + h * 0.15:
+            core = outside_labels[y - top : y + h - top] == label
+            # Only a straight, effectively constant cross-section certifies a
+            # panel edge. A glyph touching other ink can also leave the crop;
+            # its changing contour is not evidence for rejecting the reading.
+            if float(np.mean(core != np.median(core, axis=0))) <= 0.02:
+                binary[core] = 0
+                removed = True
+    # Preserve bounded ink even when it shares an envelope with a panel edge.
+    if not removed:
+        return True
+    _, _, remaining, _ = cv2.connectedComponentsWithStats(binary)
+    return any(area >= 2 and bh >= 0.55 * h for _, _, _, bh, area in remaining[1:])
 
 
 def _reading_size(text: str) -> int:
@@ -3044,6 +3187,207 @@ def _continue_text_tracks(frames, times, tracks, read, budget, scheduled_times=N
     return _join_line_observations(joined)
 
 
+def _panel_text_consensus(frames, times, tracks, scratch, budget, prior):
+    """Reread full registered lines, independently of a photographic camera.
+
+    High-pass blue ink separates pale type from warm, slowly zooming artwork.
+    A page contains independent full-line observations; their consensus is used
+    only at registered poses, never to extend through a failed ink match.
+    """
+    masks = []
+    for frame in frames:
+        blue = frame[:, :, 2].astype(np.float32)
+        detail = blue - cv2.GaussianBlur(blue, (0, 0), 3)
+        masks.append(
+            cv2.cvtColor((255 * (detail > 10)).astype(np.uint8), cv2.COLOR_GRAY2RGB)
+        )
+    tiles = []
+    for n, track in enumerate(tracks):
+        keys = track["value"]["keys"]
+        if len(keys) < 2:
+            continue
+        seed = max(keys, key=lambda k: (_reading_size(k["text"]), k["confidence"]))
+        i = times.index(seed["t"])
+        for j, t in enumerate(times):
+            if t < track["t0"] - 0.55 or t > track["t1"] + 0.55:
+                continue
+            pose = _graphic_ink_pose(masks[i], masks[j], seed["box"], 0.4, 24)
+            if pose is None:
+                continue
+            x, y, w, h = pose
+            left, top = max(0, x - 8), max(0, y - 2)
+            crop = frames[j][top : y + h + 2, left : x + w + 8, 2]
+            _, ink = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            tile = cv2.copyMakeBorder(
+                255 - ink, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255
+            )
+            scale = min(2.0, 1600 / tile.shape[1])
+            tile = cv2.cvtColor(
+                cv2.resize(tile, None, fx=scale, fy=scale), cv2.COLOR_GRAY2RGB
+            )
+            tiles.append((n, t, left, top, scale, tile))
+    readings = {}
+    cursor = 0
+    used = 0
+    for _ in range(budget):
+        batch = []
+        height, width = 24, 0
+        while cursor < len(tiles):
+            item = tiles[cursor]
+            tile = item[-1]
+            nh, nw = height + tile.shape[0] + 48, max(width, tile.shape[1] + 48)
+            if nh * nw > _SOURCE_PAGE_PIXELS:
+                if batch:
+                    break
+                cursor += 1
+                continue
+            batch.append(item)
+            height, width = nh, nw
+            cursor += 1
+        if not batch:
+            break
+        atlas = np.full((height, width, 3), 255, np.uint8)
+        offsets = []
+        row = 24
+        for n, t, left, top, scale, tile in batch:
+            h, w = tile.shape[:2]
+            atlas[row : row + h, 24 : 24 + w] = tile
+            offsets.append((row, row + h, n, t, left, top, scale))
+            row += h + 48
+        observed, _ = _line_ocr_tracks([atlas], [0], [], scratch, psm=11)
+        used += 1
+        for tr in observed:
+            for key in tr["value"]["keys"]:
+                x, y, w, h = key["box"]
+                offset = next((o for o in offsets if o[0] <= y and y + h <= o[1]), None)
+                if offset is None:
+                    continue
+                row, _, n, t, left, top, scale = offset
+                box = [
+                    round((x - 24) / scale + left - 12),
+                    round((y - row) / scale + top - 12),
+                    round(w / scale),
+                    round(h / scale),
+                ]
+                readings.setdefault((n, t), []).append(dict(key, box=box, t=t))
+    for n, track in enumerate(tracks):
+        observed = []
+        for (index, t), words in readings.items():
+            if index != n:
+                continue
+            words.sort(key=lambda k: k["box"][0])
+            text = " ".join(w["text"] for w in words)
+            text = " ".join(re.sub(r"[^\w/ ]", "", text).replace("/", " / ").split())
+            boxes = [w["box"] for w in words]
+            left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+            box = [
+                left,
+                top,
+                max(b[0] + b[2] for b in boxes) - left,
+                max(b[1] + b[3] for b in boxes) - top,
+            ]
+            observed.append(dict(words[0], text=text, box=box, t=t))
+        if len(observed) < 2:
+            continue
+        previous = [
+            dict(
+                k,
+                text=" ".join(
+                    re.sub(r"[^\w/ ]", "", k["text"]).replace("/", " / ").split()
+                ),
+            )
+            for k in prior
+            if any(
+                _overlap(k["box"], q["box"]) > 0.7
+                and _area_ratio(k["box"], q["box"]) > 0.6
+                for q in observed
+            )
+        ]
+        candidates = observed + previous
+        canonical = max(
+            candidates,
+            key=lambda k: (
+                sum(
+                    sum(c.isalnum() for c in word)
+                    for word in k["text"].split()
+                    if len(word) > 1
+                ),
+                "/" in k["text"],
+                sum(q["text"] == k["text"] for q in candidates),
+                k["confidence"],
+            ),
+        )
+        if sum(c.isalnum() for c in canonical["text"]) < max(
+            sum(c.isalnum() for c in k["text"]) for k in track["value"]["keys"]
+        ):
+            continue
+        agreeing = [
+            k
+            for k in observed
+            if SequenceMatcher(None, k["text"], canonical["text"]).ratio() >= 0.85
+        ]
+        if len(agreeing) < 2:
+            continue
+        keys = []
+        original_keys = {k["t"]: k for k in track["value"]["keys"]}
+        for key in agreeing:
+            j = times.index(key["t"])
+            original = original_keys.get(key["t"])
+            if original is not None and (
+                SequenceMatcher(None, original["text"], canonical["text"]).ratio()
+                >= 0.9
+                and original["box"][2] >= 0.95 * key["box"][2]
+                and (
+                    original["text"].casefold() == canonical["text"].casefold()
+                    or (
+                        original["box"][0] <= key["box"][0] + 2
+                        and original["box"][0] + original["box"][2]
+                        >= key["box"][0] + key["box"][2] - 2
+                    )
+                )
+            ):
+                # A full native line envelope includes translucent/antialiased
+                # fringes that the contrast-only confirmation intentionally omits.
+                # A changed reading can mean a clipped low-contrast end glyph.
+                # Preserve its envelope only if it covers the confirmed ink;
+                # two native pixels allow crop/upscale rounding and fringes.
+                key = dict(key, box=original["box"].copy())
+            keys.append(
+                dict(
+                    key,
+                    text=canonical["text"],
+                    size_px=key["box"][3],
+                    colour=_glyph_colour(frames[j], key["box"]),
+                )
+            )
+        keys.sort(key=lambda k: k["t"])
+        track["value"]["keys"] = keys
+        track["value"]["box"] = max(keys, key=lambda k: k["box"][2])["box"].copy()
+        track["t0"], track["t1"] = keys[0]["t"], keys[-1]["t"]
+        track["evidence"]["frames"] = [k["t"] for k in keys]
+        track["evidence"]["metric"].update(samples=len(keys), panel_consensus=True)
+    # Concurrent fragments inside a separately confirmed whole line are the
+    # same ink, including fragments whose OCR letters disagree with the line.
+    tracks[:] = [
+        tr
+        for tr in tracks
+        if not any(
+            other is not tr
+            and all(
+                any(
+                    abs(k["t"] - q["t"]) < 0.1
+                    and q["box"][2] > 2 * k["box"][2]
+                    and _overlap(k["box"], q["box"]) > 0.95
+                    for q in other["value"]["keys"]
+                )
+                for k in tr["value"]["keys"]
+            )
+            for other in tracks
+        )
+    ]
+    return used
+
+
 def _source_texts(
     frames: list[np.ndarray],
     times: list[float],
@@ -3053,6 +3397,7 @@ def _source_texts(
     photographic: bool | None = None,
     overlay_regions: list[list[int]] | None = None,
     extra_samples: dict[float, np.ndarray] | None = None,
+    graphic_panels: bool = False,
 ) -> list[JSON]:
     """Discover bounded native pages; independently reread before emitting a line.
 
@@ -3282,6 +3627,7 @@ def _source_texts(
 
     found: list[JSON] = []
     calls = 0
+    source_observations: list[JSON] = []
     call_lock = Lock()
     for i in (
         [0]
@@ -3432,6 +3778,7 @@ def _source_texts(
                                 size_px=h / scale,
                             )
                         )
+        source_observations.extend(result)
         return result
 
     seen = [(times.index(k["t"]), k["box"]) for k in found]
@@ -4333,6 +4680,23 @@ def _source_texts(
                 track["value"]["keys"] = sorted(keys + added, key=lambda k: k["t"])
                 track["evidence"]["frames"] = [k["t"] for k in track["value"]["keys"]]
                 track["evidence"]["metric"]["samples"] = len(track["value"]["keys"])
+    if graphic_panels and calls < SOURCE_OCR_CALL_CAP:
+        calls += _panel_text_consensus(
+            frames,
+            times,
+            result,
+            scratch,
+            min(2, SOURCE_OCR_CALL_CAP - calls),
+            found + source_observations,
+        )
+    result = [
+        track
+        for track in result
+        if any(
+            _line_has_endpoints(frames[times.index(key["t"])], key["box"])
+            for key in track["value"]["keys"]
+        )
+    ]
     _rescale(result, 1 / factor)
     return result
 
@@ -4459,7 +4823,13 @@ def _merge_strokes(tracks: list[JSON]) -> list[JSON]:
     return result
 
 
-def _rigid_sprite(track: JSON, frames: list[np.ndarray], times: list[float]) -> bool:
+def _rigid_sprite(
+    track: JSON,
+    frames: list[np.ndarray],
+    times: list[float],
+    *,
+    all_poses: bool = False,
+) -> bool:
     """A textured asset must preserve its pixels after box alignment.
 
     Check the near-complete reveal at native resolution up to 96px. An RMS
@@ -4467,8 +4837,18 @@ def _rigid_sprite(track: JSON, frames: list[np.ndarray], times: list[float]) -> 
     antialiasing/exposure changes preserve the asset's structure.
     """
     keys = track["value"]["keys"]
+    if all_poses:
+        aspects = [k["box"][2] / max(1, k["box"][3]) for k in keys]
+        if max(aspects) > 2 * min(aspects):
+            # Low-contrast background fragments can pass pixel RMS despite
+            # jumping between a tall sliver and an unrelated short patch.
+            return False
     area = max(k["box"][2] * k["box"][3] for k in keys)
-    complete = [k for k in keys if k["box"][2] * k["box"][3] >= area * 0.8]
+    complete = (
+        keys
+        if all_poses
+        else [k for k in keys if k["box"][2] * k["box"][3] >= area * 0.8]
+    )
     if len(complete) < 3 or complete[-1]["t"] - complete[0]["t"] < 0.2:
         return False
     selected = [
@@ -4497,7 +4877,7 @@ def _rigid_sprite(track: JSON, frames: list[np.ndarray], times: list[float]) -> 
         observed = patch - patch.mean(axis=(0, 1))
         denominator = float(np.linalg.norm(ref) * np.linalg.norm(observed))
         correlations.append(float(np.sum(ref * observed)) / max(denominator, 1e-9))
-    return bool(np.median(correlations) >= 0.9)
+    return bool((min(correlations) if all_poses else np.median(correlations)) >= 0.9)
 
 
 class _ColourIndex:
@@ -5458,6 +5838,64 @@ def _stage_shape_tracks(
     return result
 
 
+def _stage_camera(
+    stages: list[JSON], times: list[float]
+) -> tuple[list[JSON], JSON, list[str]] | None:
+    """Use certified panel exteriors across texture changes and reveal motion.
+
+    Width measures scale independently of the rising curtain's bottom edge.
+    Both sides of abrupt edge motion are already retained by the region pass.
+    No extra decoding or similarity solves are needed for these observations.
+    """
+    panels = [tr for tr in stages if tr["value"].get("fill") == "textured"]
+    if not panels:
+        return None
+    poses = {k["t"]: k["box"] for tr in panels for k in tr["value"]["keys"]}
+    if min(poses) > times[0] + 0.1 or max(poses) < times[-1] - 0.1:
+        return None
+    intact = {
+        k["t"]: k["box"][3] >= 0.9 * max(q["box"][3] for q in tr["value"]["keys"])
+        for tr in panels
+        for k in tr["value"]["keys"]
+    }
+    x, y, width, height = poses[min(poses)]
+    keys = []
+    vertical_offset = 0.0
+    for t, (left, top, bw, bh) in sorted(poses.items()):
+        scale = bw / width
+        if intact[t]:
+            vertical_offset = (bh - scale * height) / 2
+        keys.append(
+            dict(
+                t=t,
+                scale=scale,
+                rotation=0.0,
+                tx=left - scale * x,
+                ty=top - scale * y + vertical_offset,
+                correlation=1.0,
+            )
+        )
+    return (
+        keys,
+        dict(
+            keyframes=[
+                {n: v for n, v in k.items() if n != "correlation"} for k in keys
+            ],
+            interpolation="linear",
+            fit_residual_px=0.0,
+            scale_residual=0.0,
+            estimated_frames=len(keys),
+            requested_frames=len(keys),
+            rotation_dropped=True,
+            rotation_threshold_degrees=0.05,
+            identifiable=True,
+            reason="Certified textured panel exterior: width and intact centre constrain similarity; top edge preserves translation through curtain rise.",
+            registration_method="panel exterior",
+        ),
+        [],
+    )
+
+
 def still_layout(
     frames: list[np.ndarray],
     times: list[float],
@@ -6037,6 +6475,7 @@ def events(
     camera_keys: list[JSON] | None = None,
     texts: list[JSON] | None = None,
     excluded_regions: list[list[int]] | None = None,
+    stage_shapes: list[JSON] | None = None,
 ) -> tuple[list[JSON], list[JSON]]:
     """Track connected foreground regions, retaining identity through size/drift.
 
@@ -6146,14 +6585,27 @@ def events(
             excluded[
                 max(0, y - 3) : min(h, y + bh + 3), max(0, x - 3) : min(w, x + bw + 3)
             ] = 1
+    # A certified panel's full swept envelope is background, including the
+    # newly exposed poster before it is completely uncovered. As with OCR
+    # envelopes above, classify that region before generating residual seeds.
+    stage_excluded = np.zeros((h, w), np.uint8)
+    for panel in stage_shapes or []:
+        for key in panel["value"]["keys"]:
+            x, y, bw, bh = key["box"]
+            stage_excluded[
+                max(0, y - 3) : min(h, y + bh + 3), max(0, x - 3) : min(w, x + bw + 3)
+            ] = 1
     tracks: list[JSON] = []
     for index, (frame, t) in enumerate(zip(frames, times)):
+        if stage_shapes and frame[:4, :4].max() > 35:
+            continue
         f: np.ndarray = frame.astype(np.float32)
         matrix = transform(t)
         first = cv2.warpAffine(reference, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
         first = np.where(mask[:, :, None] > 0, reference, first)
         valid_warp = cv2.warpAffine(np.ones((h, w), np.uint8), matrix, (w, h))
         allowed = (excluded == 0) & ((overlay_excluded == 0) | (np.ptp(f, axis=2) > 50))
+        allowed &= stage_excluded == 0
         observed = cv2.warpAffine(common, matrix, (w, h), flags=cv2.INTER_NEAREST)
         uncertainty = cv2.warpAffine(
             tolerance, matrix, (w, h), borderMode=cv2.BORDER_REFLECT
@@ -6161,8 +6613,6 @@ def events(
         low = cv2.warpAffine(lower, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
         high = cv2.warpAffine(upper, matrix, (w, h), borderMode=cv2.BORDER_REFLECT)
         residual = np.maximum(low - f, f - high).max(axis=2)
-        colour_index = _ColourIndex(frame, allowed)
-
         median_changed = (residual > uncertainty) & (observed > 0)
         first_changed = np.max(np.abs(f - first), axis=2) > 25
         # Preserve the late-reveal detector when a new fill occupies the
@@ -6185,6 +6635,9 @@ def events(
             for tr in tracks
             if t - tr["t1"] < 0.6 and tr["evidence"]["metric"].get("uniform", 0) > 0.7
         ]
+        if index and not seeds and not colours:
+            continue
+        colour_index = _ColourIndex(frame, allowed)
         if index == 0:
             mean = cv2.blur(f, (3, 3))
             variance = np.maximum(0, cv2.blur(f * f, (3, 3)) - mean * mean).mean(axis=2)
@@ -6324,7 +6777,10 @@ def events(
         for tr in _merge_strokes(tracks)
         if len(tr["value"]["keys"]) >= 3
         and (tr["kind"] != "sprite" or tr["t1"] - tr["t0"] >= 0.2)
-        and (tr["kind"] != "sprite" or _rigid_sprite(tr, frames, times))
+        and (
+            tr["kind"] != "sprite"
+            or _rigid_sprite(tr, frames, times, all_poses=bool(stage_shapes))
+        )
         and (
             tr["t0"] > times[0]
             # A later shot boundary is also an interval-relative appearance;
@@ -6556,6 +7012,361 @@ def _rescale(findings: list[JSON], factor: float) -> None:
                 key["box"] = [x / factor for x in key["box"]]
 
 
+def _full_width_ink(ink: np.ndarray, matched: np.ndarray, height: int) -> bool:
+    """Require surviving ink in each glyph-height-wide horizontal segment.
+
+    A cap-height spans roughly one wide glyph or two narrow ones. It preserves
+    top/bottom wipes across letter shapes while detecting a missing final glyph
+    or word. Empty spaces carry no claim and require no matching pixels.
+    """
+    columns = np.flatnonzero(ink.sum(axis=0))
+    if not len(columns):
+        return False
+    left, right = int(columns[0]), int(columns[-1]) + 1
+    count = max(1, math.ceil((right - left) / max(1, height)))
+    for segment in np.array_split(np.arange(left, right), count):
+        total = int(ink[:, segment].sum())
+        if total and int(matched[:, segment].sum()) < max(1, total * 0.10):
+            return False
+    return True
+
+
+def _refine_text_lifetimes(
+    frames: list[np.ndarray],
+    times: list[float],
+    tracks: list[JSON],
+    scheduled: set[float],
+    camera_keys: list[JSON],
+    identifiable: bool,
+) -> int:
+    """Extend contiguous, polarity-aware line ink on already decoded normal frames.
+
+    Ten percent of reference ink must survive in rows/columns with >=65%
+    agreement, with matched ink in every glyph-height-wide segment. This
+    admits vertical wipes and dissolves but waits for horizontal reveals.
+    Uncertified endpoints retain their OCR lifetime.
+    Full envelopes come from the unobscured reference, never the crossing edge.
+    Camera motion is used only when it also explains the observed text poses.
+    """
+    comparisons = 0
+    clock = np.array(times)
+
+    def matrix(t: float) -> np.ndarray:
+        pose = {
+            n: float(
+                np.interp(t, [k["t"] for k in camera_keys], [k[n] for k in camera_keys])
+            )
+            for n in ("scale", "rotation", "tx", "ty")
+        }
+        angle = math.radians(pose["rotation"])
+        a, b = pose["scale"] * math.cos(angle), pose["scale"] * math.sin(angle)
+        return np.array([[a, -b, pose["tx"]], [b, a, pose["ty"]], [0, 0, 1]])
+
+    for track in tracks:
+        keys = track["value"]["keys"]
+        if len(keys) < 2:
+            continue
+        moving = identifiable and bool(camera_keys)
+        if moving:
+            first, last = keys[0], keys[-1]
+            x, y, w, h = first["box"]
+            points = np.array([[x, y, 1], [x + w, y + h, 1]]).T
+            mapped = matrix(last["t"]) @ np.linalg.inv(matrix(first["t"])) @ points
+            actual = np.array(
+                [last["box"][:2], np.add(last["box"][:2], last["box"][2:])]
+            ).T
+            moving = float(np.max(np.abs(mapped[:2] - actual))) <= 3
+        # Similar lines in the same place (typing, replacement captions) cannot
+        # be separated by a partial-ink test; retain independently read bounds.
+        ambiguous = len({k["text"] for k in keys}) > 1 or any(
+            other is not track
+            and any(
+                _overlap(k["box"], q["box"]) > 0.5
+                for k in (keys[0], keys[-1])
+                for q in (other["value"]["keys"][0], other["value"]["keys"][-1])
+            )
+            for other in tracks
+        )
+        if ambiguous or (
+            not moving
+            and max(abs(a - b) for a, b in zip(keys[0]["box"], keys[-1]["box"])) > 2
+        ):
+            continue
+        width_rate = float(
+            np.median(
+                [
+                    (q["box"][2] - k["box"][2]) / (q["t"] - k["t"])
+                    for i, k in enumerate(keys)
+                    for q in keys[i + 1 :]
+                    if q["t"] > k["t"]
+                ]
+            )
+        )
+        additions = []
+        uncertain = False
+        for direction, seed in ((-1, keys[0]), (1, keys[-1])):
+            index = int(np.argmin(np.abs(clock - seed["t"])))
+            if abs(times[index] - seed["t"]) > 1e-5:
+                continue
+            x, y, w, h = seed["box"]
+            pad = max(3, round(h * 0.3))
+            left, top = max(0, x - pad), max(0, y - pad)
+            right, bottom = (
+                min(frames[0].shape[1], x + w + pad),
+                min(frames[0].shape[0], y + h + pad),
+            )
+            reference: np.ndarray = frames[index][top:bottom, left:right].astype(
+                np.float32
+            )
+            if min(reference.shape[:2]) < 3:
+                continue
+            surround = np.median(
+                np.concatenate(
+                    (reference[0], reference[-1], reference[:, 0], reference[:, -1])
+                ),
+                axis=0,
+            )
+            contrast = np.array(seed["colour"]) - surround
+            channel = int(np.argmax(np.abs(contrast)))
+            polarity = 1 if contrast[channel] >= 0 else -1
+            gray = reference[:, :, channel]
+            high = polarity * (gray - cv2.GaussianBlur(gray, (0, 0), 1.5))
+            threshold = max(2.0, float(np.percentile(high, 95)) * 0.20)
+            ink = (high > threshold).astype(np.uint8)
+            # Only components meeting the original envelope belong to the line.
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+            selected = np.zeros_like(ink)
+            clipped = 0
+            for label in range(1, count):
+                bx, by, bw, bh, area = stats[label]
+                inside = int(
+                    np.count_nonzero(
+                        labels[
+                            max(0, y - top) : min(labels.shape[0], y + h - top),
+                            max(0, x - left) : min(labels.shape[1], x + w - left),
+                        ]
+                        == label
+                    )
+                )
+                if area >= 2 and inside >= area * 0.5:
+                    selected[labels == label] = 1
+                    if (
+                        bx == 0
+                        or by == 0
+                        or bx + bw == ink.shape[1]
+                        or by + bh == ink.shape[0]
+                    ):
+                        clipped += int(area)
+            ink = selected
+            if int(ink.sum()) < 12:
+                continue
+            _, _, iw, ih = cv2.boundingRect(ink)
+            glyph_heights = [
+                int(bh)
+                for bx, by, bw, bh, area in stats[1:]
+                if bh >= h * 0.55 and area >= 2
+            ]
+            glyph_height = (
+                max(h, round(float(np.median(glyph_heights)))) if glyph_heights else h
+            )
+            if (
+                iw < w * 0.6
+                or ih < h * 0.6
+                or (not moving and clipped > ink.sum() * 0.25)
+            ):
+                uncertain = True
+                break
+            # The confirmed native line envelope survives downsampling better
+            # than thresholded antialiasing fringes or neighbouring artwork.
+            full_box = seed["box"].copy()
+            origin = matrix(seed["t"]) if moving else np.eye(3)
+
+            def observe(j: int) -> tuple[bool, list[int]]:
+                nonlocal comparisons, uncertain
+                comparisons += 1
+                transform = (
+                    matrix(times[j]) @ np.linalg.inv(origin) if moving else np.eye(3)
+                )
+                if moving:
+                    # Measured line widths calibrate the camera's scale across
+                    # foreground/background registration support changes.
+                    # Median pair slopes reject a single clipped OCR envelope.
+                    width = w + width_rate * (times[j] - seed["t"])
+                    if times[j] < keys[0]["t"] or times[j] > keys[-1]["t"]:
+                        # Extrapolated OCR widths cannot certify subpixel growth;
+                        # cap that correction to one analysis pixel.
+                        width = float(np.clip(width, w - 1, w + 1))
+                    ratio = (
+                        width
+                        / w
+                        / max(1e-6, math.hypot(transform[0, 0], transform[1, 0]))
+                    )
+                    if 0.95 <= ratio <= 1.05:
+                        centre = np.array([x + w / 2, y + h / 2])
+                        transform[:2, 2] += transform[:2, :2] @ centre * (1 - ratio)
+                        transform[:2, :2] *= ratio
+                corners = np.array(
+                    [
+                        [full_box[0], full_box[1], 1],
+                        [full_box[0] + full_box[2], full_box[1] + full_box[3], 1],
+                    ]
+                ).T
+                mapped = transform @ corners
+                measured = [
+                    round(mapped[0, 0]),
+                    round(mapped[1, 0]),
+                    round(mapped[0, 1] - mapped[0, 0]),
+                    round(mapped[1, 1] - mapped[1, 0]),
+                ]
+                # A camera can follow the surround while a revealed line has
+                # independent translation. Register its ink in a bounded local
+                # neighbourhood, preserving the complete reference envelope.
+                local = transform @ np.array([[1, 0, left], [0, 1, top], [0, 0, 1]])
+                margin = max(6, round(h * 0.5))
+                local[:2, 2] -= local[:2, :2] @ np.array([margin, margin])
+                tile = cv2.warpAffine(
+                    frames[j][:, :, channel],
+                    local[:2].astype(np.float32),
+                    (right - left + 2 * margin, bottom - top + 2 * margin),
+                    flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                ).astype(np.float32)
+                high = polarity * (tile - cv2.GaussianBlur(tile, (0, 0), 1.5))
+                cutoff = max(1.5, min(threshold, float(np.percentile(high, 95)) * 0.25))
+                other = (high > cutoff).astype(np.uint8)
+                # Normalised ink correlation chooses translation without a new
+                # camera solve, decode, or reading. The original camera remains
+                # unchanged and still supplies scale and rotation.
+                score = cv2.matchTemplate(
+                    other.astype(np.float32),
+                    ink.astype(np.float32),
+                    cv2.TM_CCORR_NORMED,
+                )
+                _, peak, _, position = cv2.minMaxLoc(score)
+                dx, dy = position
+                region = other[dy : dy + ink.shape[0], dx : dx + ink.shape[1]]
+                match = ink & region
+                support = 0
+                for axis in (0, 1):
+                    total = ink.sum(axis=axis)
+                    shared = match.sum(axis=axis)
+                    valid = (total >= 2) & (shared >= total * 0.65)
+                    support = max(support, int(shared[valid].sum()))
+                precision = float(
+                    (region & cv2.dilate(ink, np.ones((3, 3), np.uint8))).sum()
+                ) / max(1, int(region.sum()))
+                offset = transform[:2, :2] @ np.array([dx - margin, dy - margin])
+                present = (
+                    support >= max(4, int(ink.sum()) * 0.10)
+                    and precision >= 0.55
+                    and peak >= 0.35
+                    and _full_width_ink(
+                        ink,
+                        ink & cv2.dilate(region, np.ones((3, 3), np.uint8)),
+                        glyph_height,
+                    )
+                )
+                if (
+                    present
+                    and not moving
+                    and region.sum() >= ink.sum() * 0.7
+                    and peak < 0.65
+                ):
+                    # Dense mismatching ink is deformation/scale ambiguity,
+                    # whereas a wipe leaves a matching subset of the template.
+                    uncertain = True
+                    return False, measured
+                if present and not moving and float(np.max(np.abs(offset))) > 1:
+                    uncertain = True
+                    return False, measured
+                measured[0] += round(offset[0])
+                measured[1] += round(offset[1])
+                return present, measured
+
+            present, _ = observe(index)
+            if not present:
+                continue
+            endpoint, endpoint_box = index, full_box
+            j = index + direction
+            # A scheduled sample with absent ink terminates the search. Walking
+            # every intervening normal frame establishes continuity independently
+            # of whether OCR happened to read the line at that scheduled sample.
+            while 0 <= j < len(times):
+                present, box = observe(j)
+                if not present:
+                    break
+                endpoint, endpoint_box = j, box
+                j += direction
+            if endpoint != index:
+                additions.append(dict(seed, t=times[endpoint], box=endpoint_box))
+        if additions and not uncertain:
+            keys = sorted(keys + additions, key=lambda k: k["t"])
+            track["value"]["keys"] = keys
+            track["t0"], track["t1"] = keys[0]["t"], keys[-1]["t"]
+            track["evidence"]["frames"] = [k["t"] for k in keys]
+            track["evidence"]["metric"]["samples"] = len(keys)
+    return comparisons
+
+
+def _cover_inversions(
+    tracks: list[JSON],
+    frames: list[np.ndarray],
+    times: list[float],
+    a: int,
+    b: int,
+    inversions: dict[int, tuple[int, float]],
+    factor: float,
+) -> None:
+    """Continue a visible track using its matched normal neighbour's pose.
+
+    Only normal frames supply geometry/colour evidence. A locally unchanged
+    crop certifies the existing box; no inverted image enters a measurement.
+    Inferred lifetime extensions do not add an OCR or geometry observation.
+    """
+    for i in range(a, b):
+        if i not in inversions:
+            continue
+        j = inversions[i][0]
+        if not a <= j < b:
+            continue
+        for track in tracks:
+            keys = track["value"].get("keys", [])
+            if not keys or track["t0"] <= times[i] <= track["t1"]:
+                continue
+            key = min(keys, key=lambda key: abs(key["t"] - times[j]))
+            if abs(key["t"] - times[j]) > 0.6:
+                continue
+            reference = min(range(a, b), key=lambda k: abs(times[k] - key["t"]))
+            if reference in inversions:
+                continue
+            x, y, w, h = [round(v * factor) for v in key["box"]]
+            first = frames[reference][y : y + h, x : x + w]
+            last = frames[j][y : y + h, x : x + w]
+            if not first.size or float(cv2.absdiff(first, last).mean()) > 8:
+                continue
+            if track["kind"] == "text":
+                a_gray = cv2.cvtColor(first, cv2.COLOR_RGB2GRAY).astype(np.float32)
+                b_gray = cv2.cvtColor(last, cv2.COLOR_RGB2GRAY).astype(np.float32)
+                sign = (
+                    1
+                    if float(np.mean(key["colour"])) >= float(np.median(a_gray))
+                    else -1
+                )
+                ink = (
+                    sign * (a_gray - cv2.GaussianBlur(a_gray, (0, 0), 1.5)) > 2
+                ).astype(np.uint8)
+                match = ink & (
+                    sign * (b_gray - cv2.GaussianBlur(b_gray, (0, 0), 1.5)) > 1.5
+                )
+                if not _full_width_ink(ink, match, h):
+                    continue
+            if times[i] < track["t0"]:
+                track["t0"] = times[i]
+                if "appear_time" in track["value"]:
+                    track["value"]["appear_time"] = times[i]
+            else:
+                track["t1"] = times[i]
+
+
 def measure(
     path: Path,
     start: float,
@@ -6633,8 +7444,11 @@ def measure(
             ["Container duration may include audio padding."],
         )
     ]
-    breaks = cut_breaks(frames, rows)
-    lighting = lighting_changes(frames, rows)
+    negative_candidates: set[int] = set()
+    raw_breaks = _raw_cut_breaks(frames, rows, negative_candidates)
+    inversions = negative_frames(frames, negative_candidates)
+    breaks = cut_breaks(frames, rows, inversions, raw_breaks)
+    lighting = lighting_changes(frames, rows, inversions)
     spans = gradual_spans(frames, rows, breaks)
     breaks = {
         i: value
@@ -6649,8 +7463,10 @@ def measure(
         prepared: list[JSON] = []
         native_numbers: list[int] = []
         for a, b in zip(boundaries, boundaries[1:]):
-            shot_frames = frames[a:b]
-            shot_times = times[a:b]
+            normal = [i for i in range(a, b) if i not in inversions]
+            shot_rows = [rows[i] for i in normal]
+            shot_frames = [frames[i] for i in normal]
+            shot_times = [times[i] for i in normal]
             t0 = times[a]
             t1 = times[b] if b < len(times) else end - start
             gradual = [
@@ -6714,16 +7530,50 @@ def measure(
                     ],
                 ],
             )
+            if any(i in inversions for i in range(a, b)):
+                shot_finding["value"]["inversions"] = [
+                    dict(
+                        t0=times[i],
+                        t1=times[i + 1] if i + 1 < len(times) else end - start,
+                        mae=inversions[i][1],
+                    )
+                    for i in range(a, b)
+                    if i in inversions
+                ]
             # Dense frames retain onset precision; camera/overlay analysis is sampled at 2 fps plus shot end.
+            scheduled_times = times[a:b]
             sample = [0] + [
                 i
-                for i in range(1, len(shot_times))
-                if shot_times[i] - shot_times[0] >= 0.5
-                and int((shot_times[i] - shot_times[0]) * 2)
-                > int((shot_times[i - 1] - shot_times[0]) * 2)
+                for i in range(1, len(scheduled_times))
+                if scheduled_times[i] - scheduled_times[0] >= 0.5
+                and int((scheduled_times[i] - scheduled_times[0]) * 2)
+                > int((scheduled_times[i - 1] - scheduled_times[0]) * 2)
             ]
-            if sample[-1] != len(shot_times) - 1:
-                sample.append(len(shot_times) - 1)
+            if sample[-1] != len(scheduled_times) - 1:
+                sample.append(len(scheduled_times) - 1)
+            scheduled = [a + i for i in sample]
+
+            def normal_index(i: int) -> int:
+                return min(
+                    range(len(normal)), key=lambda j: (abs(normal[j] - i), normal[j])
+                )
+
+            sample = sorted({normal_index(i) for i in scheduled})
+            stage_shapes = _stage_shape_tracks(shot_frames, shot_times, t1)
+            if stage_shapes:
+                clean = [
+                    i
+                    for i, frame in enumerate(shot_frames)
+                    if frame[:4, :4].max() <= 35
+                ]
+                sample = sorted(
+                    {
+                        min(
+                            clean, key=lambda j: (abs(shot_times[j] - shot_times[i]), j)
+                        )
+                        for i in sample
+                    }
+                )
             sf = [shot_frames[i] for i in sample]
             st = [shot_times[i] for i in sample]
             mask, boxes = overlays(sf, 2 * factor)
@@ -6737,7 +7587,8 @@ def measure(
                 x, y, bw, bh = box["box"]
                 mask[y : y + bh, x : x + bw] = 1
             camera_mask = camera_exclusions(sf, mask)
-            keys, metric, limits = camera(sf, st, camera_mask)
+            panel_camera = _stage_camera(stage_shapes, shot_times)
+            keys, metric, limits = panel_camera or camera(sf, st, camera_mask)
             _refine_alpha(sf, keys, boxes)
             readings: dict[tuple, str] = {}
             ocr_boxes = [v["box"].copy() for v in boxes]
@@ -6749,9 +7600,15 @@ def measure(
                 keys,
                 texts,
                 [box["box"] for box in boxes],
+                stage_shapes,
             )
             layout, layout_status = still_layout(
-                sf, st, texts, t1, [box["box"] for box in boxes if box["alpha"] < 0.95]
+                sf,
+                st,
+                texts,
+                t1,
+                [box["box"] for box in boxes if box["alpha"] < 0.95]
+                + [key["box"] for tr in stage_shapes for key in tr["value"]["keys"]],
             )
             layout = [
                 item
@@ -6770,17 +7627,19 @@ def measure(
             for item in layout:
                 item["limitations"] += layout_status["limitations"]
             shapes += layout
-            shapes += _stage_shape_tracks(shot_frames, shot_times, t1)
+            shapes += stage_shapes
             needs_source = bool(shutil.which("tesseract")) and factor < 0.5
             confirmation_samples = (
                 sorted(
                     {
-                        min(
-                            range(len(shot_times)),
-                            key=lambda j: abs(shot_times[j] - (stt + 0.25)),
+                        normal_index(
+                            min(
+                                range(a, b),
+                                key=lambda j: abs(times[j] - (times[i] + 0.25)),
+                            )
                         )
-                        for stt in st
-                        if stt + 0.25 < t1
+                        for i in scheduled
+                        if times[i] + 0.25 < t1
                     }
                     - set(sample)
                 )
@@ -6791,18 +7650,23 @@ def measure(
                 sorted(set(sample + confirmation_samples)) if needs_source else []
             )
             wanted = _source_frame_indices(
-                rows[a:b], boxes, shapes, texts, text_samples
+                shot_rows, boxes, shapes, texts, text_samples
             )
-            sprite_poses = _sparse_native_keys(sprites, rows[a:b])
+            sprite_poses = _sparse_native_keys(sprites, shot_rows)
             selected = sorted(set(wanted) | set(sprite_poses))
-            native_numbers.extend(rows[a + i]["frame"] for i in selected)
+            native_numbers.extend(shot_rows[i]["frame"] for i in selected)
             prepared.append(
                 dict(
                     a=a,
                     b=b,
+                    normal=normal,
+                    rows=shot_rows,
                     shot=shot_finding,
                     sample=sample,
                     confirmation_samples=confirmation_samples,
+                    scheduled_text_times={
+                        shot_times[normal_index(i)] for i in scheduled
+                    },
                     wanted=wanted,
                     selected=selected,
                     sprite_poses=sprite_poses,
@@ -6828,11 +7692,15 @@ def measure(
         )
         for shot in prepared:
             a, b = shot["a"], shot["b"]
-            shot_times = times[a:b]
+            normal, shot_rows = shot["normal"], shot["rows"]
+            shot_times = [times[i] for i in normal]
             t0, t1 = shot["shot"]["t0"], shot["shot"]["t1"]
             findings.append(shot["shot"])
             sample, confirmation_samples = shot["sample"], shot["confirmation_samples"]
-            sf, st = [frames[a + i] for i in sample], [times[a + i] for i in sample]
+            sf, st = (
+                [frames[normal[i]] for i in sample],
+                [times[normal[i]] for i in sample],
+            )
             boxes, shapes, sprites = shot["boxes"], shot["shapes"], shot["sprites"]
             keys, metric, limits = shot["keys"], shot["metric"], shot["limits"]
             texts, status = shot["texts"], shot["status"]
@@ -6840,7 +7708,7 @@ def measure(
             full_samples: dict[int, np.ndarray] = {}
             geometry_frames = _sparse_source_frames(
                 islice(native_frames, len(shot["selected"])),
-                rows[a:b],
+                shot_rows,
                 shot["wanted"],
                 shot["sprite_poses"],
                 factor,
@@ -6848,7 +7716,7 @@ def measure(
             source_geometry(
                 Path(path),
                 stream,
-                rows[a:b],
+                shot_rows,
                 factor,
                 boxes,
                 shapes,
@@ -6896,7 +7764,9 @@ def measure(
                         identifiable=metric["identifiable"],
                         reason=metric["reason"],
                     ),
-                    "normalized-correlation similarity with free rotation; static-overlay mask excluded",
+                    "certified panel exterior similarity; width and intact centre; retained step poses"
+                    if metric.get("registration_method") == "panel exterior"
+                    else "normalized-correlation similarity with free rotation; static-overlay mask excluded",
                     st,
                     metric,
                     0.85 if not limits else 0.2,
@@ -6935,7 +7805,11 @@ def measure(
                     refined,
                     factor,
                     Path(tmp),
-                    photographic=bool(metric["identifiable"]),
+                    photographic=False
+                    if metric.get("registration_method") == "panel exterior"
+                    else bool(metric["identifiable"]),
+                    graphic_panels=metric.get("registration_method")
+                    == "panel exterior",
                     overlay_regions=[
                         [round(v / factor) for v in box["box"]] for box in boxes
                     ],
@@ -6943,11 +7817,44 @@ def measure(
                         shot_times[i]: full_samples[i] for i in confirmation_samples
                     },
                 )
+                if metric.get("registration_method") == "panel exterior":
+                    # Exposure substitutions support consensus, while published
+                    # text poses retain the shot-bound OCR/confirmation cadence.
+                    text_key_times = shot["scheduled_text_times"] | {
+                        shot_times[i] for i in confirmation_samples
+                    }
+                    for tr in texts:
+                        tr["value"]["keys"] = [
+                            k for k in tr["value"]["keys"] if k["t"] in text_key_times
+                        ]
+                        if tr["value"]["keys"]:
+                            tr["t0"], tr["t1"] = (
+                                tr["value"]["keys"][0]["t"],
+                                tr["value"]["keys"][-1]["t"],
+                            )
+                            tr["evidence"]["frames"] = [
+                                k["t"] for k in tr["value"]["keys"]
+                            ]
+                            tr["evidence"]["metric"]["samples"] = len(
+                                tr["value"]["keys"]
+                            )
                 status["source_ocr_call_cap"] = SOURCE_OCR_CALL_CAP
             statuses.append(dict(t0=t0, t1=t1, **status))
             texts = [tr for tr in texts if len(tr["value"]["keys"]) > 1]
+            _refine_text_lifetimes(
+                [frames[i] for i in normal],
+                shot_times,
+                texts,
+                shot["scheduled_text_times"],
+                [
+                    dict(k, tx=k["tx"] * factor, ty=k["ty"] * factor)
+                    for k in findings[-1]["value"]["keyframes"]
+                ],
+                bool(metric["identifiable"]),
+            )
             regions += texts + shapes + sprites
             _rescale(regions, factor)
+            _cover_inversions(regions, frames, times, a, b, inversions, factor)
             findings += regions
             # Do not carry native OCR frames into the next shot's segmentation.
             full_samples.clear()
