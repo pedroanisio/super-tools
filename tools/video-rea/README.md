@@ -120,8 +120,11 @@ calls `measure_video`, `recreate_scene`, `verify_render` and
 `orchestration.json` (`video-rea-orchestration/1`) records the server name,
 version and protocol, the listed tools and every call's arguments, result and
 timing, and is rewritten after each call so a failed run is still auditable.
-A tool result that is not a JSON object with the keys the next step needs, or
-a server that lacks a tool, is the typed error `mcp_protocol`; a typed error
+A tool result that is not a JSON object with the keys the next step needs, a
+server that lacks a tool, or a server that does not complete the handshake
+(initialize and the tool listing) within `HANDSHAKE_SECONDS` is the typed
+error `mcp_protocol`, and a failed run's record carries the error's code and
+message under `error`; a typed error
 returned by a tool is recorded and raised under its own code.
 
 ## Rights and study mode

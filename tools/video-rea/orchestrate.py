@@ -44,6 +44,12 @@ MEASURE_KEYS = ("findings", "stages")
 RECREATE_KEYS = ("render", "scene", "native_share", "procedural", "raster_assets")
 VERIFY_KEYS = ("ssim_all", "psnr_avg_db", "min_shot_ssim", "compare_video")
 MCX_KEYS = ("mcx", "observations", "valid")
+# The server is a child process; a child that never answers the initialize
+# request (an import that hangs, a sandbox that starves it) must not hang the
+# client forever. The handshake (initialize and the tool listing) is bounded
+# and a stall is a typed mcp_protocol failure. Tool calls themselves run as
+# long as measuring or rendering the interval takes.
+HANDSHAKE_SECONDS = 120.0
 
 
 def default_output() -> Path:
@@ -148,10 +154,12 @@ class Driver:
         )
         self.session: ClientSession | None = None
 
-    def save(self, status: str | None = None) -> None:
+    def save(self, status: str | None = None, error: JSON | None = None) -> None:
         if status is not None:
             self.record["status"] = status
             self.record["finished"] = _now()
+        if error is not None:
+            self.record["error"] = error
         write_json(self.out / "orchestration.json", self.record)
 
     async def call(self, tool: str, arguments: JSON, required: Sequence[str]) -> JSON:
@@ -217,14 +225,25 @@ class Driver:
         async with stdio_client(params, errlog=_errlog()) as (read, write):
             async with ClientSession(read, write) as session:
                 self.session = session
-                init = await session.initialize()
-                info = init.server_info
-                self.record["server"] = dict(
-                    name=info.name,
-                    version=info.version,
-                    protocol=init.protocol_version,
-                )
-                listed = await session.list_tools()
+                try:
+                    init = await asyncio.wait_for(
+                        session.initialize(), HANDSHAKE_SECONDS
+                    )
+                    info = init.server_info
+                    self.record["server"] = dict(
+                        name=info.name,
+                        version=info.version,
+                        protocol=init.protocol_version,
+                    )
+                    listed = await asyncio.wait_for(
+                        session.list_tools(), HANDSHAKE_SECONDS
+                    )
+                except TimeoutError:
+                    raise RecreateError(
+                        "mcp_protocol",
+                        "server did not complete the MCP handshake within "
+                        f"{HANDSHAKE_SECONDS} s",
+                    ) from None
                 names = [tool.name for tool in listed.tools]
                 self.record["tools"] = names
                 self.save()
@@ -287,6 +306,11 @@ class Driver:
         return report
 
 
+def _error_record(exc: BaseException) -> JSON:
+    """The failure as the record stores it: its typed code and message."""
+    return dict(code=getattr(exc, "code", "io_error"), message=str(exc))
+
+
 def _leaf(group: BaseExceptionGroup[BaseException]) -> BaseException:
     """The first non-group exception inside nested exception groups."""
     for exc in group.exceptions:
@@ -329,10 +353,11 @@ def orchestrate(
         )
     except BaseExceptionGroup as group:
         # anyio task groups wrap the failure; surface the typed error itself.
-        driver.save("failed")
-        raise _leaf(group) from None
-    except RecreateError:
-        driver.save("failed")
+        failure = _leaf(group)
+        driver.save("failed", _error_record(failure))
+        raise failure from None
+    except RecreateError as exc:
+        driver.save("failed", _error_record(exc))
         raise
     driver.save("completed")
     write_json(out / "report.json", report)

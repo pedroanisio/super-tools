@@ -3481,6 +3481,30 @@ class OrchestrationTests(Base):
             O.orchestrate(self.dir / "x.mp4", 0.0, 1.0, "own", out, None, 2.0)
         self.assertEqual(ctx.exception.code, "invalid_argument")
 
+    def test_stalled_server_handshake_is_a_typed_failure_within_the_bound(self):
+        # A child that never answers the MCP initialize request (a server that
+        # fails to come up, or a sandbox that starves it) must not hang the
+        # client forever: the handshake is bounded by HANDSHAKE_SECONDS and a
+        # stall is reported as a typed mcp_protocol error.
+        import orchestrate as O
+
+        stub = self.dir / "stalled_server.py"
+        stub.write_text("import sys\nsys.stdin.buffer.read()\n")
+        with (
+            patch.object(O, "SERVER", stub),
+            patch.object(O, "HANDSHAKE_SECONDS", 0.5),
+        ):
+            with self.assertRaises(RecreateError) as caught:
+                O.orchestrate(
+                    self.dir / "missing.mp4", 0.0, 1.0, "own", self.dir / "o", None, 0.9
+                )
+        self.assertEqual(caught.exception.code, "mcp_protocol")
+        self.assertIn("handshake", str(caught.exception))
+        self.assertIn("0.5", str(caught.exception))
+        record = json.loads((self.dir / "o" / "orchestration.json").read_text())
+        self.assertEqual(record["calls"], [])
+        self.assertIn("handshake", record["error"]["message"])
+
     def test_cli_orchestrate_reports_typed_failures(self):
         cli = CliTests()
         cli.dir = self.dir
