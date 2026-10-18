@@ -23,7 +23,7 @@
 #     box corners or with a changing box is a rectangle),
 #     textured backgrounds as a fitted gradient paint plus traced colour layers
 #     (path shapes vectorized at reduced resolution and softened by a blur of
-#     one and a half trace cells, with the local luminance detail they miss
+#     one and three-quarter trace cells, with the local luminance detail they miss
 #     traced at full resolution into crisper translucent black and white
 #     layers whose opacities are fitted over the softened base; the plate under a
 #     translucent panel is recovered from its measured alpha and colour before

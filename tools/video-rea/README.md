@@ -40,7 +40,7 @@ the box corners or one whose box changes size is a rectangle, since a path
 cannot scale), a textured
 background becomes a fitted linear gradient paint plus traced colour layers
 (k-means posterization at reduced resolution, contours as path shapes,
-softened by a blur effect of one and a half trace cells because the source
+softened by a blur effect of one and three-quarter trace cells because the source
 is soft where the contours are hard; the local luminance detail the
 posterized layers miss, a document's print or an object's edges, is traced
 at full resolution from the frame's grey high-pass into translucent black

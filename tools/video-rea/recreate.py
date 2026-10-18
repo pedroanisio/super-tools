@@ -66,9 +66,11 @@ BACKGROUND_TRACE_HEIGHT = 540
 # The detail layers are fitted over the softened base and keep their own,
 # crisper blur, in frame pixels: softening the base more while the detail
 # stays sharp scored 0.9218 against 0.9037 on argon's background region, and
-# the blur ratio matters more than either value alone.
-BACKGROUND_SOFTEN = 1.5
-DETAIL_SOFTEN = 0.75
+# the blur ratio matters more than either value alone. A preview sweep at
+# three instants of argon (base sigma 2 to 4 screen px, detail 0.5 to 1.25)
+# peaked at 3.5 and 1.0, a thousandth or two over 3.0 and 0.75.
+BACKGROUND_SOFTEN = 1.75
+DETAIL_SOFTEN = 1.0
 # Local luminance detail the posterized layers miss (a document's print, the
 # edges of an object; SSIM loses most of its score there) is traced at full
 # resolution from the high-pass of the frame's grey (the grey minus its blur
