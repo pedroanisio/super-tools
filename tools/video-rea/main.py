@@ -23,7 +23,8 @@
 #     box corners or with a changing box is a rectangle),
 #     textured backgrounds as a fitted gradient paint plus traced colour layers
 #     (path shapes vectorized at reduced resolution, softened by a blur of half
-#     a trace cell), OCR text as text assets
+#     a trace cell; the plate under a translucent panel is recovered from its
+#     measured alpha and colour before the trace), OCR text as text assets
 #     in one font per track (the best match over several probed instants, numbers
 #     also tried in tabular figures, letter spacing fitted to the measured width,
 #     OCR variants of one caption merged, numeric counters interpolated per frame),
@@ -32,7 +33,8 @@
 #     in over it (each background measured from the sampled frame that agrees
 #     best with the segment's other sampled frames, never from a one-frame
 #     remnant at the cut), camera motion as keyframes on the background alone (panels,
-#     shapes, sprites and text keep their measured frame positions); encodes it
+#     shapes, sprites and text keep their measured frame positions), blending
+#     in display-encoded values as the measurements were fitted; encodes it
 #     with scene-render and
 #     scores every shot
 #     against the source. No pixel of the source enters the scene; a shot that

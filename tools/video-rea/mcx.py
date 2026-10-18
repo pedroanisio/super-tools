@@ -34,6 +34,8 @@ from recreate import Evidence, RecreateError, _sha256, load_evidence
 JSON = dict[str, Any]
 SCHEMA_PATH = Path(__file__).with_name("mcx-1.0.0.schema.json")
 SPEC_VERSION = "1.0.0"
+# Gradient stop interpolation spaces scene-render 1.1 defines.
+INTERPOLATION_SPACES = ("linear", "srgb", "oklab", "oklch")
 TOOL_VERSION = "2.0.0"
 ID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
 MIME = {
@@ -246,9 +248,16 @@ class Exporter:
                 raise RecreateError(
                     "invalid_mcx", f"paint {paint.get('id')} has no stops"
                 )
+            space = paint.get("interpolationSpace", "linear")
+            if space not in INTERPOLATION_SPACES:
+                raise RecreateError(
+                    "invalid_mcx",
+                    f"paint {paint.get('id')} interpolates in unknown space {space!r}",
+                )
             if paint.tag == "linearGradient":
                 found[paint.get("id", "")] = dict(
                     kind="linear",
+                    interpolationSpace=space,
                     vector=[
                         float(paint.get(name, default))
                         for name, default in (
@@ -272,6 +281,21 @@ class Exporter:
                     "invalid_mcx", f"unsupported paint element <{paint.tag}>"
                 )
         return found
+
+    @staticmethod
+    def _blend_space(project: ET.Element) -> JSON:
+        """The space the scene composites in. MCX fixes alpha to
+        premultiplied-linear, so a scene that blends display-encoded values
+        (project linearLight="false", as recreate authors) is recorded as a
+        document extension for the consumer to reproduce."""
+        value = project.get("linearLight", "true")
+        if value not in ("true", "false"):
+            raise RecreateError(
+                "invalid_mcx", f"project linearLight is not boolean: {value!r}"
+            )
+        return dict(
+            blend="linear" if value == "true" else "display-encoded", transfer="srgb"
+        )
 
     def _fill(self, value: str, node: JSON) -> JSON:
         """A fill colour; a gradient reference becomes its mean colour plus the exact paint."""
@@ -928,6 +952,7 @@ class Exporter:
                 workingSpace="srgb",
                 alpha="premultiplied-linear",
             ),
+            "extensions": {"videorea.composite.space": self._blend_space(project)},
             "assets": self.assets,
             "compositions": {"main": main},
             "editorial": self._editorial(),

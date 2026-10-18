@@ -49,6 +49,9 @@ TRACE_SCALE = 4
 PATH_EPSILON = 0.01
 GRADIENT_STOPS = 6
 BACKGROUND_DISTANCE = 24.0
+# A measured panel at or above this alpha hides its plate (measure reports it
+# as `solid`); below it the plate is recovered from the panel's alpha and colour.
+OPAQUE_ALPHA = 0.97
 # Textured backgrounds are posterized into this many colours and traced at
 # this many rows (1080p is traced at half resolution). On a document photograph
 # 540 rows and 24 colours scored 0.8818 SSIM against 0.8686 for 270 rows and 12
@@ -982,17 +985,45 @@ def posterize(frame: np.ndarray, mask: np.ndarray, colours: int) -> list[VectorL
 def background_exclusions(ev: Evidence, shot: Shot) -> list[Box]:
     """Every measured element of the shot, so the background fit never sees it.
 
-    Panels, shapes and sprites are authored on top of the background; a bar
-    that also reaches the gradient medians or the traced residual is painted
-    twice and tints the background around it. Every key box of every track
-    inside the shot is excluded, not only the box at the reference frame.
+    Solid panels, shapes, sprites and text are authored on top of the
+    background; a bar that also reaches the gradient medians or the traced
+    residual is painted twice and tints the background around it, and a
+    counter's digits at the reference frame become a ghost under every later
+    value. Every key box of every track and text inside the shot is excluded,
+    not only the box at the reference frame; a translucent panel is not, its
+    plate is recovered instead (`uncomposite`).
     """
     inside = lambda t0: shot.t0 - 1e-6 <= t0 < shot.t1  # noqa: E731
-    boxes = [o.box for o in ev.overlays if inside(o.t0)]
+    boxes = [o.box for o in ev.overlays if inside(o.t0) and o.alpha >= OPAQUE_ALPHA]
     for track in ev.tracks:
         if inside(track.t0):
             boxes.extend(key.box for key in track.keys)
-    return boxes
+    for text in ev.texts:
+        if inside(text.t0):
+            boxes.extend(key.box for key in text.keys)
+    unique: dict[tuple[float, float, float, float], Box] = {}
+    for b in boxes:
+        unique.setdefault((b.x, b.y, b.w, b.h), b)
+    return list(unique.values())
+
+
+def uncomposite(frame: np.ndarray, overlays: Sequence[Overlay]) -> np.ndarray:
+    """The frame with its translucent panels removed: inside each panel the
+    plate is `(pixel - alpha * colour) / (1 - alpha)`, the inverse of the blend
+    measure fitted. A panel at or above OPAQUE_ALPHA hides its plate and is
+    left in place (callers exclude it). The frame itself is not modified."""
+    plate = frame.copy()
+    for o in overlays:
+        if o.alpha >= OPAQUE_ALPHA:
+            continue
+        b = o.box
+        region = plate[int(b.y) : int(b.y + b.h), int(b.x) : int(b.x + b.w)]
+        if region.size == 0:
+            continue
+        colour = np.array(o.colour, np.float32)
+        recovered = (region.astype(np.float32) - o.alpha * colour) / (1 - o.alpha)
+        region[:] = np.clip(recovered, 0, 255).round().astype(np.uint8)
+    return plate
 
 
 def procedural_background(
@@ -1703,8 +1734,12 @@ class Author:
         return times[min(range(len(times)), key=lambda i: (totals[i], times[i]))]
 
     def segment_frame(self, shot: Shot, segment: BackgroundSegment) -> np.ndarray:
-        """The frame a segment's background is measured from."""
-        return self.frame(self.representative_instant(shot, segment))
+        """The frame a segment's background is measured from, with the
+        translucent panels on screen at that instant removed, so the plate
+        under a panel is traced and the panel is painted over it once."""
+        t = self.representative_instant(shot, segment)
+        visible = [o for o in self.ev.overlays if o.t0 - 1e-6 <= t < o.t1]
+        return uncomposite(self.frame(t), visible)
 
     def _segment_background(
         self,
@@ -1757,12 +1792,19 @@ class Author:
         self._effects = None
         scene = Scene(version="auto")
         self._scene = scene
+        # measure fits panel alpha and colour, sprite edges and the gradient
+        # medians in display-encoded values, the space the source itself was
+        # composited in. scene-render blends in linear light unless told
+        # otherwise, which lightens every translucent edge (argon's panel
+        # rendered at 98 where the fit predicts 64), so the project blends
+        # encoded values and gradients interpolate in sRGB.
         scene.add_project(
             width=ev.width,
             height=ev.height,
             fps=ev.fps,
             duration=round(ev.duration, 6),
             background="#000000",
+            linearLight=False,
         )
         meta = scene.add_metadata()
         meta.add_meta(
@@ -2128,7 +2170,9 @@ class Author:
             if fit.axis == "y"
             else dict(x1=0, y1=0, x2=1, y2=0)
         )
-        gradient = self._paint_root().add_linearGradient(id=f"{bg_id}-paint", **vector)
+        gradient = self._paint_root().add_linearGradient(
+            id=f"{bg_id}-paint", interpolationSpace="srgb", **vector
+        )
         for offset, colour in fit.stops:
             gradient.add_stop(offset=offset, color=_hex(colour))
         parent.add_shape(
@@ -2450,7 +2494,11 @@ def recreate(
             t: author.frame(t)
             for t in sample_times(shot, frame_seconds=ev.frame_seconds)
         }
-        exclude = [o.box for o in ev.overlays if shot.t0 - 1e-6 <= o.t0 < shot.t1]
+        exclude = [
+            o.box
+            for o in ev.overlays
+            if shot.t0 - 1e-6 <= o.t0 < shot.t1 and o.alpha >= OPAQUE_ALPHA
+        ]
         first = background_segments(shot, ev.frame_seconds)[0]
         bg = background(author.segment_frame(shot, first), exclude)
         plan.shots.append(

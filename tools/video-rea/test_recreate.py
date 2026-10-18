@@ -1212,15 +1212,71 @@ class AuthorTests(Base):
         # shapes or sprites of the shot, or a bar authored as a shape is also
         # baked into the background paint (argon shot 2 came out purple to
         # orange). Every key box of every track inside the shot is excluded.
+        # A translucent panel is not excluded: the plate under it is recovered
+        # from its measured alpha and colour (uncomposite), so the background
+        # keeps whatever shows through it. A solid panel hides its plate.
         ev = R.load_evidence(self.write_evidence(evidence_document()))
+        self.assertEqual(ev.overlays[0].alpha, 0.5)
+        ev.overlays.append(R.Overlay(0.0, 1.0, R.Box(1, 1, 8, 8), (0, 0, 0), 0.98))
         first = [[b.x, b.y, b.w, b.h] for b in R.background_exclusions(ev, ev.shots[0])]
         second = [
             [b.x, b.y, b.w, b.h] for b in R.background_exclusions(ev, ev.shots[1])
         ]
-        self.assertEqual(first, [[2, 2, 20, 10]])
+        self.assertEqual(R.OPAQUE_ALPHA, 0.97)
+        # Text key boxes are excluded too (a counter's digits at the
+        # representative frame were traced into argon's background as a
+        # ghost); a box repeated by several keys is listed once.
+        self.assertEqual(first, [[1, 1, 8, 8], [4, 20, 30, 10]])
         self.assertEqual(
             second, [[10, 10, 5, 5], [10, 10, 20, 12], [30, 10, 8, 8], [40, 12, 8, 8]]
         )
+
+    def test_uncomposite_recovers_the_plate_under_a_translucent_panel(self):
+        # argon's headline panel is a dark rectangle at alpha 0.61 over a
+        # document photograph; the text under it shows through in the source
+        # and was missing from the recreation, whose trace never saw it.
+        rng = np.random.default_rng(3)
+        plate = rng.integers(40, 220, (36, 64, 3)).astype(np.uint8)
+        panel = R.Overlay(0.0, 1.0, R.Box(4, 6, 30, 12), (10, 10, 14), 0.6)
+        solid = R.Overlay(0.0, 1.0, R.Box(40, 20, 10, 10), (250, 250, 250), 0.98)
+        frame = plate.astype(np.float32)
+        for o, a in ((panel, 0.6), (solid, 0.98)):
+            region = frame[o.box.y : o.box.y + o.box.h, o.box.x : o.box.x + o.box.w]
+            region[:] = (1 - a) * region + a * np.array(o.colour, np.float32)
+        frame = frame.round().astype(np.uint8)
+        plate_back = R.uncomposite(frame, [panel, solid])
+        inside = (slice(6, 18), slice(4, 34))
+        error = np.abs(plate_back[inside].astype(int) - plate[inside].astype(int))
+        self.assertLess(error.mean(), 1.2)
+        self.assertLessEqual(error.max(), 3)
+        outside = np.ones((36, 64), bool)
+        outside[inside] = False
+        self.assertTrue((plate_back[outside] == frame[outside]).all())
+        self.assertEqual(plate_back.dtype, np.uint8)
+        self.assertIsNot(plate_back, frame)
+
+    def test_segment_frame_recovers_the_plate_under_the_visible_panel(self):
+        # The frame a background is measured from has the shot's translucent
+        # panels removed when they are on screen at that instant.
+        ev = load_evidence(self.write_evidence(evidence_document()))
+        author = R.Author(ev, self.dir / "out", fonts=[])
+        shot = ev.shots[0]  # camera motion: the sampled instant stands
+        segment = R.background_segments(shot, ev.frame_seconds)[0]
+        plate = np.full((36, 64, 3), (120, 120, 120), np.uint8)
+        composite = plate.copy()
+        composite[2:12, 2:22] = (160, 65, 65)  # 0.5 * (200, 10, 10) + 0.5 * plate
+        author._frames[round(segment.sample, 4)] = composite
+        measured = author.segment_frame(shot, segment)
+        self.assertLessEqual(np.abs(measured[2:12, 2:22].astype(int) - 120).max(), 1)
+        self.assertTrue((measured[12:] == plate[12:]).all())
+        later = ev.shots[1]
+        later_segment = R.background_segments(later, ev.frame_seconds)[0]
+        for t in {
+            later_segment.sample,
+            *author._segment_instants(later, later_segment),
+        }:
+            author._frames[round(t, 4)] = composite
+        self.assertTrue((author.segment_frame(later, later_segment) == composite).all())
 
     def test_raster_opt_in_restores_cut_out_sprites(self):
         xml, author, _ = self.build("own", ["native", "native"], allow_raster=True)
@@ -1279,6 +1335,17 @@ class AuthorTests(Base):
         self.assertIn("<linearGradient", xml)
         self.assertIn('fill="url(#s1-bg-paint)"', xml)
         self.assertIn('id="s1-bg-layer1"', xml)
+        # measure fits panel alpha, colours and the gradient medians in
+        # display-encoded values; scene-render composites in linear light by
+        # default (argon's panel rendered at 98 where the fit predicts 64), so
+        # the project blends encoded values and the gradient interpolates in
+        # sRGB.
+        root = ET.fromstring(xml)
+        self.assertEqual(root.find("project").get("linearLight"), "false")
+        self.assertEqual(
+            root.find(".//linearGradient[@id='s1-bg-paint']").get("interpolationSpace"),
+            "srgb",
+        )
         self.assertIn('name="background layer"', xml)
         # The traced contours are hard edges where the source is soft, so the
         # layer group is softened by half a trace cell (local units: the group
@@ -1889,10 +1956,10 @@ class McxTests(Base):
 </scene>
 """
 
-    def exporter(self, scene: str) -> X.Exporter:
-        out = self.dir / "run"
+    def exporter(self, scene: str, name: str = "run") -> X.Exporter:
+        out = self.dir / name
         out.mkdir()
-        self.clip([np.zeros((36, 64, 3), np.uint8)] * 24, name="run/recreate.mp4")
+        self.clip([np.zeros((36, 64, 3), np.uint8)] * 24, name=f"{name}/recreate.mp4")
         Image.new("RGBA", (8, 6), (255, 0, 0, 255)).save(out / "sprite.png")
         (out / "recreate.scene.xml").write_text(scene.format(out=out))
         ev = load_evidence(self.write_evidence(evidence_document()))
@@ -1987,6 +2054,14 @@ class McxTests(Base):
         paint = bg["extensions"]["videorea.paint.gradient"]
         self.assertEqual(paint["kind"], "linear")
         self.assertEqual(paint["vector"], [0.0, 0.0, 0.0, 1.0])
+        self.assertEqual(paint["interpolationSpace"], "linear")
+        # MCX fixes alpha to premultiplied-linear; the space the scene blends
+        # in is recorded as a document extension so a consumer can reproduce
+        # a display-encoded blend.
+        self.assertEqual(
+            document["extensions"]["videorea.composite.space"],
+            dict(blend="linear", transfer="srgb"),
+        )
         self.assertEqual(paint["stops"][1]["color"]["rgba"], [1.0, 1.0, 1.0, 1.0])
         self.assertEqual(main["nodes"]["spr"]["media"]["assetId"], "sprite")
         self.assertEqual(document["assets"]["sprite"]["kind"], "image")
@@ -2011,6 +2086,39 @@ class McxTests(Base):
             {i["kind"] for i in document["editorial"]["items"].values()},
             {"sequence", "shot", "take"},
         )
+
+    def test_display_encoded_blending_is_recorded(self):
+        scene = self.SCENE.replace(
+            'background="#101010"/>', 'background="#101010" linearLight="false"/>'
+        ).replace(
+            '<linearGradient id="sky"',
+            '<linearGradient id="sky" interpolationSpace="srgb"',
+        )
+        document = self.exporter(scene).document()
+        self.assertEqual(X.validate_mcx(document), [])
+        self.assertEqual(
+            document["extensions"]["videorea.composite.space"],
+            dict(blend="display-encoded", transfer="srgb"),
+        )
+        bg = document["compositions"]["main"]["nodes"]["bg"]
+        paint = bg["extensions"]["videorea.paint.gradient"]
+        self.assertEqual(paint["interpolationSpace"], "srgb")
+
+    def test_blend_space_defects_are_typed_errors(self):
+        defects = (
+            ('background="#101010"/>', 'background="#101010" linearLight="maybe"/>'),
+            (
+                '<linearGradient id="sky"',
+                '<linearGradient id="sky" interpolationSpace="hsl"',
+            ),
+        )
+        for i, (old, new) in enumerate(defects):
+            with self.subTest(defect=new):
+                with self.assertRaises(RecreateError) as ctx:
+                    self.exporter(
+                        self.SCENE.replace(old, new), name=f"run{i}"
+                    ).document()
+                self.assertEqual(ctx.exception.code, "invalid_mcx")
 
     def test_malformed_scenes_are_typed_errors(self):
         for scene, message in (

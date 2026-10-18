@@ -41,7 +41,10 @@ cannot scale), a textured
 background becomes a fitted linear gradient paint plus traced colour layers
 (k-means posterization at reduced resolution, contours as path shapes,
 softened by a blur effect of half a trace cell because the source is soft
-where the contours are hard), OCR
+where the contours are hard; the plate under a translucent panel is recovered
+from the panel's measured alpha and colour before the trace, so what shows
+through the panel is traced once and the panel is painted over it; text and
+tracked boxes are excluded from the fit), OCR
 text becomes text assets in one font per text track (glyph-mask comparison
 over every fontconfig family at several probed instants, numbers also tried
 in tabular figures, the letter spacing fitted to the measured width within a
@@ -57,7 +60,11 @@ cut can land on a one-frame remnant of the previous shot), camera
 motion becomes keyframes on a group that holds only the background (panels,
 shapes, sprites and text are measured in frame pixels and keep those
 positions above it), and the
-source audio becomes an audio track with caption cues. scene-render encodes
+source audio becomes an audio track with caption cues. The project blends in
+display-encoded values (`linearLight="false"`, gradients interpolated in
+sRGB), because every alpha, colour and gradient median was fitted in that
+space and scene-render's default linear-light blend lightens every
+translucent edge. scene-render encodes
 the scene; every shot is then scored against the source. A shot that misses
 `--fidelity` stays procedural and its score and reason are recorded in
 `recreation.json`; the report says `procedural: true` and `raster_assets: 0`.
