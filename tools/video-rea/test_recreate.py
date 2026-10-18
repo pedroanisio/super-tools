@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import patch
 
@@ -68,6 +69,18 @@ HAS_OCR = shutil.which("tesseract") is not None
 BOLD = subprocess.run(
     ["fc-match", "-f", "%{file}", "DejaVu Sans:bold"], capture_output=True, text=True
 ).stdout.strip()
+
+
+def luminance_factor(
+    colour: Sequence[int], base: Sequence[int], tolerance: float = 1.0
+) -> float | None:
+    """The factor of FILL_LUMINANCE_FACTORS that scales `base` onto `colour`
+    within `tolerance` per channel, or None when no factor does."""
+    for factor in R.FILL_LUMINANCE_FACTORS:
+        scaled = [min(255, round(b * factor)) for b in base]
+        if max(abs(c - s) for c, s in zip(colour, scaled)) <= tolerance:
+            return factor
+    return None
 
 
 def evidence_document(**overrides) -> dict:
@@ -964,6 +977,32 @@ class AuthorTests(Base):
         self.assertEqual(attrs["shape"], "rect")
         self.assertNotIn("path", attrs)
 
+    def test_choose_fill_refines_the_candidate_luminance(self):
+        # SSIM compares local luminances by ratio, so the flat fill that agrees
+        # best with a frame of dark and bright halves is darker than the mean.
+        # The chosen fill keeps the candidate's chroma, scaled by one factor
+        # of a fixed grid, and beats the raw candidate on the same frames.
+        frame = np.zeros((36, 64, 3), np.uint8)
+        frame[:, :32] = (20, 16, 12)
+        frame[:, 32:] = (200, 160, 120)
+        mean = (110, 88, 66)
+        chosen = R.choose_fill([mean], [frame])
+        self.assertNotEqual(chosen, mean)
+        factor = chosen[0] / mean[0]
+        self.assertIn(round(factor, 1), R.FILL_LUMINANCE_FACTORS)
+        for value, base in zip(chosen, mean):
+            self.assertLessEqual(abs(value - base * factor), 1.0, (chosen, factor))
+        score = lambda c: R.ssim_gray(np.full(frame.shape, c, np.uint8), frame)  # noqa: E731
+        self.assertGreater(score(chosen), score(mean))
+        # A flat frame is matched exactly: factor 1 of the frame's own colour.
+        flat = np.full((36, 64, 3), (90, 50, 30), np.uint8)
+        self.assertEqual(
+            R.choose_fill([(90, 50, 30), (10, 10, 10)], [flat]), (90, 50, 30)
+        )
+        # Scaling never leaves the 8-bit range.
+        bright = np.full((36, 64, 3), (255, 255, 255), np.uint8)
+        self.assertEqual(R.choose_fill([(200, 200, 200)], [bright]), (255, 255, 255))
+
     def test_study_mode_background_fill_is_chosen_against_the_frame(self):
         # A curtain over a dark floor: the largest colour bin is the floor, the
         # stand-in that agrees with the frame is the mean, and study mode
@@ -982,7 +1021,10 @@ class AuthorTests(Base):
             20, 120, (36, 36, 3), dtype=np.uint8
         )
         alone = background(backdrop)
-        self.assertEqual((alone.flat, alone.fill), (False, (238, 229, 216)))
+        self.assertEqual((alone.flat, alone.colour), (False, (238, 229, 216)))
+        # The stand-in is the dominant colour at the luminance that agrees best
+        # with the frame (the dark subject pulls it below the backdrop).
+        self.assertEqual(luminance_factor(alone.fill, alone.colour), 0.9)
         assert alone.mean is not None
         later = np.full((36, 64, 3), alone.mean, np.uint8)
         source = self.clip([frame] * 12 + [backdrop] + [later] * 11)
@@ -995,15 +1037,19 @@ class AuthorTests(Base):
                 ShotPlan(s, "native", background(author.frame(s.t0))) for s in ev.shots
             ],
         )
-        self.assertEqual(plan.shots[0].background.fill, plan.shots[0].background.mean)
+        first = plan.shots[0].background
+        assert first.mean is not None
+        self.assertIsNotNone(luminance_factor(first.fill, first.mean))
+        self.assertIsNone(luminance_factor(first.fill, first.colour))
         root = ET.fromstring(author.build(plan).decode())
         for shot_id, expected in (("s1-bg", (104, 24, 24)), ("s2-bg", alone.mean)):
             bg = root.find(f".//shape[@id='{shot_id}']")
             assert bg is not None
             fill = bg.get("fill") or ""
-            rgb = [int(fill[i : i + 2], 16) for i in (1, 3, 5)]
-            self.assertLessEqual(
-                max(abs(a - b) for a, b in zip(rgb, expected)), 10, (shot_id, fill)
+            rgb = tuple(int(fill[i : i + 2], 16) for i in (1, 3, 5))
+            # The clip is H.264 encoded, so the colour is near, not exact.
+            self.assertIsNotNone(
+                luminance_factor(rgb, expected, tolerance=10), (shot_id, fill)
             )
 
     def test_segment_background_is_sampled_at_the_representative_instant(self):
@@ -1023,6 +1069,16 @@ class AuthorTests(Base):
         means = [frame.reshape(-1, 3).mean(0) for frame in (curtain, remnant)]
         for rights in ("third-party", "own"):
             document = evidence_document(rights=rights, source=str(source))
+            # The camera keyframes map the shot's first frame to every later
+            # one, so a shot with camera motion keeps that reference frame.
+            ev = load_evidence(self.write_evidence(document))
+            author = R.Author(ev, self.dir / f"out-{rights}-camera", fonts=[])
+            shot = ev.shots[0]
+            segment = R.background_segments(shot, ev.frame_seconds)[0]
+            self.assertTrue(camera_moves(ev.cameras[0]))
+            self.assertEqual(author.representative_instant(shot, segment), 0.0)
+            document["findings"][3]["value"]["identifiable"] = False
+            document["findings"][3]["value"]["reason"] = "Camera not identifiable."
             ev = load_evidence(self.write_evidence(document))
             author = R.Author(ev, self.dir / f"out-{rights}", fonts=[])
             shot = ev.shots[0]
@@ -1050,6 +1106,19 @@ class AuthorTests(Base):
                 rgb = np.array([int(colour[i : i + 2], 16) for i in (1, 3, 5)])
                 to_curtain, to_remnant = (np.abs(rgb - m).sum() for m in means)
                 self.assertLess(to_curtain, to_remnant, (rights, colour))
+
+    def test_segment_instants_keep_the_cut_instant_despite_rounding(self):
+        # sample_times rounds to the millisecond, so the first instant of a
+        # shot starting at 12.2833 is 12.283, a hair before the segment; it
+        # is still the segment's own cut frame (fixture3's shot 5 lost it).
+        ev = load_evidence(self.write_evidence(evidence_document()))
+        author = R.Author(ev, self.dir / "out", fonts=[])
+        shot = R.Shot(4, 12.283333333333333, 15.0)
+        segment = R.background_segments(shot, ev.frame_seconds)[0]
+        self.assertEqual(
+            author._segment_instants(shot, segment),
+            [12.283, 12.783, 13.283, 13.783, 14.283, 14.783],
+        )
 
     def test_background_fit_excludes_every_measured_element(self):
         # The gradient medians and the traced residual must not see panels,

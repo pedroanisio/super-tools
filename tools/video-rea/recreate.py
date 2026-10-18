@@ -55,6 +55,10 @@ BACKGROUND_TRACE_HEIGHT = 270
 # group's own units (the group is scaled by the trace factor, so one unit is
 # one cell on screen).
 BACKGROUND_SOFTEN = 0.5
+# A flat stand-in is scored by SSIM, which compares local luminances by ratio,
+# so the best flat colour for a frame of dark and bright regions is darker than
+# the mean; each candidate is tried at these luminance factors.
+FILL_LUMINANCE_FACTORS = tuple(round(0.5 + 0.1 * i, 1) for i in range(16))
 MAX_TEXT_LAYERS = 400
 FONT_PROBE_KEYS = 3
 FONT_FAMILIES = (
@@ -710,11 +714,25 @@ class Background:
 def choose_fill(
     candidates: Sequence[tuple[int, int, int]], frames: Sequence[np.ndarray]
 ) -> tuple[int, int, int]:
-    """The candidate colour whose flat frame agrees best, by mean SSIM, with the frames."""
-    return max(
-        candidates,
-        key=lambda c: sum(ssim_gray(np.full(f.shape, c, np.uint8), f) for f in frames),
-    )
+    """The candidate colour whose flat frame agrees best, by mean SSIM, with the
+    frames, then scaled in luminance by the factor of FILL_LUMINANCE_FACTORS
+    that agrees best (ties keep the unscaled colour). SSIM here is a grey
+    measure, so the candidate is chosen at its own luminance first; scaling
+    every candidate would leave only chroma, which it cannot see, to decide."""
+
+    def agreement(colour: tuple[int, int, int]) -> float:
+        return sum(ssim_gray(np.full(f.shape, colour, np.uint8), f) for f in frames)
+
+    chosen = max(candidates, key=agreement)
+    scaled = [
+        (
+            min(255, int(round(chosen[0] * factor))),
+            min(255, int(round(chosen[1] * factor))),
+            min(255, int(round(chosen[2] * factor))),
+        )
+        for factor in FILL_LUMINANCE_FACTORS
+    ]
+    return max(scaled, key=lambda c: (agreement(c), c == chosen))
 
 
 def background(
@@ -1563,13 +1581,17 @@ class Author:
         return self._frames[key]
 
     def _segment_instants(self, shot: Shot, segment: BackgroundSegment) -> list[float]:
-        """The instants verify samples inside a segment, after its fade when it
-        has one (frames during a dissolve are blends of two backgrounds)."""
-        after = segment.fade.t1 if segment.fade is not None else segment.start
+        """The instants verify samples inside a segment and outside the shot's
+        transitions (frames during a dissolve or wipe are blends of two
+        backgrounds). The instants are rounded to the millisecond, so the
+        bounds allow half a frame: the cut instant of a shot starting at
+        12.2833 is 12.283."""
+        slack = self.ev.frame_seconds / 2
         return [
             t
             for t in sample_times(shot, frame_seconds=self.ev.frame_seconds)
-            if max(segment.start, after) - 1e-6 <= t <= segment.end + 1e-6
+            if segment.start - slack <= t <= segment.end + slack
+            and not any(tr.t0 - slack < t < tr.t1 + slack for tr in shot.transitions)
         ]
 
     def representative_instant(self, shot: Shot, segment: BackgroundSegment) -> float:
@@ -1578,7 +1600,11 @@ class Author:
         instants and `segment.sample`, the earliest on a tie. A cut can land on
         a one-frame remnant of the previous shot, so the first frame alone is
         not evidence of what the segment shows; with fewer than three instants
-        there is no majority and the sampled instant stands."""
+        there is no majority and the sampled instant stands. A shot with camera
+        motion keeps it too: its camera keyframes map the shot's first frame
+        onto every later one, so the background has to be that frame."""
+        if camera_moves(self.ev.cameras.get(shot.index, [])):
+            return segment.sample
         times = sorted({segment.sample, *self._segment_instants(shot, segment)})
         if len(times) < 3:
             return segment.sample

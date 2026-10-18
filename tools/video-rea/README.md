@@ -94,9 +94,11 @@ text. Text and sprite findings become envelope shapes, no plate or footage
 fallback is ever taken even with `--allow-raster`, no audio track or captions
 are written, and the MCX document carries no source asset. Every background
 is one flat shape, painted with whichever of the dominant colour and the mean
-colour of its representative frame outside the measured elements agrees
-better, by the SSIM `verify` scores, with the frames sampled inside that
-background segment. The
+colour of its representative frame outside the measured elements, each tried
+at a fixed grid of luminance factors, agrees better by the SSIM `verify`
+scores with the frames sampled inside that background segment (SSIM compares
+local luminances by ratio, so the best flat colour for a frame with dark and
+bright regions is darker than its mean). The
 evidence itself stays complete.
 
 ## MCX export
