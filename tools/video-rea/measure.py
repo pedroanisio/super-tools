@@ -781,9 +781,35 @@ def source_geometry(
             key["colour"] = _glyph_colour(
                 frame, [round(v / factor) for v in key["box"]]
             )
+        stage_regions: list[JSON] | None = None
         for key, shape in shape_keys.get(i, []):
             coarse = [round(v / factor) for v in key["box"]]
-            if shape["method"].startswith("still-layout"):
+            if shape["method"].startswith("textured-stage"):
+                if stage_regions is None:
+                    stage_regions = _stage_regions(
+                        frame,
+                        statistics=any(
+                            k is s["value"]["keys"][0]
+                            for k, s in shape_keys.get(i, [])
+                            if s["method"].startswith("textured-stage")
+                        ),
+                    )
+                regions = [
+                    v
+                    for v in stage_regions
+                    if (v.get("fill") == "textured")
+                    == (shape["value"].get("fill") == "textured")
+                ]
+                if regions:
+                    measured = min(
+                        regions,
+                        key=lambda v: sum(abs(a - b) for a, b in zip(v["box"], coarse)),
+                    )
+                    key["box"] = [v * factor for v in measured["box"]]
+                    if key is shape["value"]["keys"][0]:
+                        shape["value"].update(measured)
+                        shape["value"]["box"] = [v * factor for v in measured["box"]]
+            elif shape["method"].startswith("still-layout"):
                 signature = (id(shape), tuple(coarse))
                 if signature not in still_poses:
                     measured = _flat_geometry(frame, coarse, shape["value"]["colour"])
@@ -5205,6 +5231,233 @@ def _unread_glyph_lines(frame: np.ndarray) -> list[list[int]]:
     return lines
 
 
+def _stage_regions(frame: np.ndarray, *, statistics: bool = True) -> list[JSON]:
+    """Measure broad rectangular textured panels and their separate warm rims.
+
+    A dark, consistent four-corner surround certifies the exterior boundary;
+    interior colour connectivity is deliberately not required. Thin horizontal
+    bands are segmented before the panel, so a rising band separates a reveal.
+    This conservative path does not change the flat-colour decomposition.
+    """
+    h, w = frame.shape[:2]
+    corners = np.array(
+        [
+            np.median(frame[y : y + 4, x : x + 4], axis=(0, 1))
+            for y, x in ((0, 0), (0, w - 4), (h - 4, 0), (h - 4, w - 4))
+        ]
+    )
+    if corners.max() > 35 or np.max(np.ptp(corners, axis=0)) > 20:
+        return []
+    background = np.median(corners, axis=0)
+    rgb: np.ndarray = frame.astype(np.float32)
+    warm = (
+        (rgb[:, :, 0] > rgb[:, :, 2] * 1.5)
+        & (rgb[:, :, 1] > rgb[:, :, 2] * 1.6)
+        & (rgb[:, :, 1] > 80)
+    )
+    rows = np.flatnonzero(warm.sum(axis=1) > w * 0.5)
+    bands = [
+        run
+        for run in np.split(rows, np.flatnonzero(np.diff(rows) > 1) + 1)
+        if len(run) >= max(2, round(h / 240))
+    ]
+    # The full-width floor rule is separate from a bounded panel rim.
+    bands = [run for run in bands if np.median(warm[run].sum(axis=1)) < w * 0.9]
+    mask = (np.max(np.abs(rgb - background), axis=2) > 18).astype(np.uint8)
+    if bands:
+        mask[bands[0][0] :] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 5), np.uint8))
+    candidates: list[JSON] = []
+    # Only boxes and occupancy are needed here. Avoid sorting every native
+    # pixel into component-id arrays at every reveal pose.
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+    for row in stats[1:]:
+        x, y, bw, bh, count = map(int, row)
+        if (
+            count < 32
+            or bw < w * 0.5
+            or bw > w * 0.9
+            or bh < 3
+            or bh > h * 0.85
+            or x < 4
+            or x + bw > w - 4
+            or count < bw * bh * 0.85
+        ):
+            continue
+        if statistics:
+            tile = frame[y : y + bh, x : x + bw].reshape(-1, 3)
+            if max(np.std(tile, axis=0)) <= 8:
+                continue
+        candidates.append(
+            dict(box=[x, y, bw, bh], fill="textured", geometry=dict(type="rectangle"))
+        )
+    result = sorted(candidates, key=lambda v: v["box"][1])[:1]
+    for value in result:
+        x, y, bw, bh = value["box"]
+        # The low-threshold component includes antialiased glow. Fit the
+        # exterior step in a narrow edge neighbourhood, including the dark
+        # vignette inside a photograph rather than tracking its bright face.
+        horizontal = rgb[y + bh // 5 : y + bh * 4 // 5, :, 0].mean(axis=0)
+        vertical = rgb[:, x + bw // 5 : x + bw * 4 // 5, 0].mean(axis=1)
+
+        def edge(profile: np.ndarray, position: int, sign: int, radius: int) -> int:
+            delta = np.diff(profile)
+            left, right = max(0, position - radius), min(len(delta), position + radius)
+            return left + int(np.argmax(sign * delta[left:right])) + 1
+
+        left = edge(horizontal, x, 1, max(3, round(w * 0.015)))
+        right = edge(horizontal, x + bw, -1, max(3, round(w * 0.015)))
+        top = edge(vertical, y, 1, 2)
+        # The rim defines the bottom directly; a reveal never moves the top
+        # to an interior stripe or changes the bottom to a colour quantile.
+        bottom = (
+            int(bands[0][0])
+            if bands
+            else edge(vertical, y + bh, -1, max(2, round(h * 0.008)))
+        )
+        if right > left and bottom > top:
+            value["box"] = [left, top, right - left, bottom - top]
+        if statistics:
+            left, top, bw, bh = value["box"]
+            tile = frame[top : top + bh, left : left + bw].reshape(-1, 3)
+            value["colour"] = np.median(tile, axis=0).tolist()
+            value["texture_std"] = np.std(tile, axis=0).tolist()
+    if bands and (result or bands[0][-1] < h * 0.2):
+        run = bands[0]
+        middle = int(run[len(run) // 2])
+        xs = np.flatnonzero(warm[middle])
+        x, right = int(xs[0]), int(xs[-1]) + 1
+        y, bottom = int(run[0]), int(run[-1]) + 1
+        # The lower quartile measures the band below its specular bevel,
+        # keeping the brighter highlight from becoming its base colour.
+        rim: JSON = dict(
+            box=[x, y, right - x, bottom - y], geometry=dict(type="rectangle")
+        )
+        if statistics:
+            tile = frame[y:bottom, x:right]
+            pixels = tile[warm[y:bottom, x:right]]
+            rim["colour"] = np.percentile(pixels, 25, axis=0).tolist()
+        result.append(rim)
+    return result
+
+
+def _stage_shape_tracks(
+    frames: list[np.ndarray], times: list[float], end: float
+) -> list[JSON]:
+    """Track certified textured panels, sampling fast edge motion densely.
+
+    Bright corner washes are missing observations, never lifetime boundaries.
+    Scheduled keys use the nearest supported non-wash frame. Abrupt scale and
+    reveal edges additionally retain their immediately surrounding poses.
+    """
+    scheduled = [0] + [
+        i
+        for i in range(1, len(times))
+        if int((times[i] - times[0]) * 2) > int((times[i - 1] - times[0]) * 2)
+    ]
+    if scheduled[-1] != len(times) - 1:
+        scheduled.append(len(times) - 1)
+    representatives = [
+        scheduled[i]
+        for i in np.unique(
+            np.rint((len(scheduled) - 1) * np.array([0.25, 0.5, 0.75])).astype(int)
+        )
+    ]
+    clean = [i for i, frame in enumerate(frames) if frame[:4, :4].max() <= 35]
+    if not clean:
+        return []
+    representatives = [
+        min(clean, key=lambda j: (abs(times[j] - times[i]), j)) for i in representatives
+    ]
+    if not any(
+        any(
+            v.get("fill") == "textured" and v["box"][3] > frames[i].shape[0] * 0.2
+            for v in _stage_regions(frames[i])
+        )
+        for i in representatives
+    ):
+        return []
+    observations: list[list[JSON]] = []
+    for i, frame in enumerate(frames):
+        observations.append(
+            observations[-1]
+            if i and np.array_equal(frame, frames[i - 1])
+            else _stage_regions(frame)
+        )
+    tracks: list[JSON] = []
+    poses: list[dict[int, JSON]] = []
+    panel_track: int | None = None
+    for i, regions in enumerate(observations):
+        for value in regions:
+            textured = value.get("fill") == "textured"
+            candidates = [
+                j
+                for j, tr in enumerate(tracks)
+                if (tr["value"].get("fill") == "textured") == textured
+                and (
+                    not textured
+                    or np.linalg.norm(np.array(tr["value"]["colour"]) - value["colour"])
+                    < 50
+                )
+                and (textured or tr["evidence"]["metric"]["panel"] == panel_track)
+            ]
+            if candidates:
+                j = candidates[-1]
+            else:
+                j = len(tracks)
+                tracks.append(
+                    _finding(
+                        "shape",
+                        times[i],
+                        end,
+                        dict(**value, keys=[], appear_time=times[i]),
+                        "textured-stage exterior boundary and horizontal rim",
+                        [],
+                        dict(panel=panel_track, substitutions=[]),
+                        0.85,
+                        [
+                            "Panel median and standard deviation describe the interior; rim base colour uses the lower RGB quartile below the specular bevel. No source pixels are exported. Dark four-corner surround and broad rectangular support required. Reveal and scale steps retain dense measured poses; flashes are missing observations."
+                        ],
+                    )
+                )
+                poses.append({})
+            poses[j][i] = value
+            if textured:
+                panel_track = j
+    result = []
+    for tr, observed in zip(tracks, poses):
+        ids = sorted(observed)
+        if len(ids) < 2:
+            continue
+        selected = {ids[0], ids[-1]}
+        for i in scheduled:
+            if ids[0] <= i <= ids[-1] or i == 0 and ids[0] < len(times) * 0.1:
+                nearest = min(ids, key=lambda j: (abs(times[j] - times[i]), j))
+                selected.add(nearest)
+                if nearest != i:
+                    tr["evidence"]["metric"]["substitutions"].append(
+                        [times[i], times[nearest]]
+                    )
+        for previous, current in zip(ids, ids[1:]):
+            a, b = (
+                np.array(observed[previous]["box"]),
+                np.array(observed[current]["box"]),
+            )
+            # Smooth zoom is represented by scheduled samples; sharp motion
+            # needs both sides of the step and each changing reveal pose.
+            if np.max(np.abs(b - a)) >= 3:
+                selected.update((previous, current))
+        tr["t0"] = times[ids[0]]
+        tr["t1"] = end if ids[-1] >= clean[-1] else times[ids[-1]]
+        tr["value"]["keys"] = [
+            dict(t=times[j], box=observed[j]["box"].copy()) for j in sorted(selected)
+        ]
+        tr["value"]["growth_keys"] = tr["value"]["keys"]
+        tr["evidence"]["frames"] = [times[j] for j in sorted(selected)]
+        result.append(tr)
+    return result
+
+
 def still_layout(
     frames: list[np.ndarray],
     times: list[float],
@@ -6166,6 +6419,7 @@ def measure(
             for item in layout:
                 item["limitations"] += layout_status["limitations"]
             shapes += layout
+            shapes += _stage_shape_tracks(shot_frames, shot_times, t1)
             needs_source = bool(shutil.which("tesseract")) and factor < 0.5
             confirmation_samples = (
                 sorted(
