@@ -1,0 +1,535 @@
+"""V1g-b: confirmed source text, content classification, line identity and OCR bounds."""
+
+import hashlib
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+import measure as M
+
+ROOT = Path(__file__).resolve().parents[2] / "generated/video-rea/v1g-b"
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
+
+def caption(text="criteria met", size=(600, 160), position=(20, 50), font_size=32):
+    image = Image.new("RGB", size, (235, 230, 220))
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype(FONT, font_size)
+    draw.text(position, text, font=font, fill=(20, 20, 20))
+    bounds = draw.textbbox(position, text, font=font)
+    return np.array(image), [
+        bounds[0],
+        bounds[1],
+        bounds[2] - bounds[0],
+        bounds[3] - bounds[1],
+    ]
+
+
+def tsv(words):
+    return (
+        "level\tblock_num\tpar_num\tline_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+        + "".join(
+            f"5\t1\t1\t1\t{x}\t{y}\t{w}\t{h}\t{conf}\t{text}\n"
+            for text, (x, y, w, h), conf in words
+        )
+    ).encode()
+
+
+class V1gTextTests(unittest.TestCase):
+    def setUp(self):
+        ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.tmp = tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = Path(self.tmp.name)
+
+    def line_track(self, readings, box=(20, 30, 240, 32), start=0):
+        keys = [
+            dict(
+                t=start + i * 0.5,
+                text=text,
+                box=list(box),
+                confidence=0.95,
+                colour=[255, 255, 255],
+                size_px=32,
+            )
+            for i, text in enumerate(readings)
+        ]
+        return M._finding(
+            "text",
+            keys[0]["t"],
+            keys[-1]["t"],
+            dict(type="text", box=list(box), keys=keys),
+            "test",
+            [k["t"] for k in keys],
+            dict(samples=len(keys)),
+            0.95,
+            [],
+        )
+
+    def test_concurrent_contained_line_readings_merge(self):
+        full = self.line_track(["THEN, IN"] * 3)
+        part = self.line_track(["IN"] * 2, box=(170, 30, 70, 32), start=0.25)
+        tracks = M._merge_concurrent_text([full, part])
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(
+            [k["t"] for k in tracks[0]["value"]["keys"]], [0, 0.25, 0.5, 0.75, 1]
+        )
+        self.assertEqual({k["text"] for k in tracks[0]["value"]["keys"]}, {"THEN, IN"})
+
+    def test_unchanged_box_dropout_keeps_fuller_reading(self):
+        track = self.line_track(["MILLIONS", "LLION"])
+        tracks = M._merge_concurrent_text([track])
+        self.assertEqual(
+            [k["text"] for k in tracks[0]["value"]["keys"]], ["MILLIONS", "MILLIONS"]
+        )
+
+    def test_lower_confidence_fragment_with_drifted_ocr_box_keeps_line(self):
+        track = self.line_track(["MILLIONS", "LLION"], box=(476, 396, 968, 248))
+        key = track["value"]["keys"][1]
+        key.update(box=[728, 420, 560, 380], confidence=0.76, colour=[253, 245, 224])
+        track["value"]["keys"][0]["colour"] = [243, 235, 219]
+        tracks = M._merge_concurrent_text([track])
+        self.assertEqual(
+            [k["text"] for k in tracks[0]["value"]["keys"]], ["MILLIONS", "MILLIONS"]
+        )
+
+    def test_slanted_graph_axis_is_content_but_caption_survives(self):
+        image = Image.new("RGB", (640, 1000), (65, 65, 60))
+        draw = ImageDraw.Draw(image)
+        for i in range(13):
+            y = 80 + i * 60
+            draw.line((0, y, 639, y + 75), fill=(20, 20, 20), width=2)
+            draw.text(
+                (10, y + 5),
+                str(900 - i * 50),
+                font=ImageFont.truetype(FONT, 22),
+                fill="white",
+            )
+        draw.rounded_rectangle((140, 600, 510, 685), radius=30, fill=(220, 20, 20))
+        draw.text(
+            (170, 620), "IN AND OUT.", font=ImageFont.truetype(FONT, 36), fill="white"
+        )
+        frame = np.array(image)
+        region = M._screen_content_region(frame)
+        self.assertIsNotNone(region)
+        tracks = M._source_texts([frame] * 2, [0, 0.125], [], 1, self.directory)
+        self.assertEqual(
+            [tr["value"]["keys"][0]["text"] for tr in tracks], ["IN AND OUT."]
+        )
+
+    def test_short_line_uses_an_extra_in_shot_read(self):
+        frame, _ = caption("BRIEF TITLE", (640, 360), (100, 140), 40)
+        blank = np.full_like(frame, (235, 230, 220))
+        tracks = M._source_texts(
+            [blank, frame, blank],
+            [0, 0.5, 1],
+            [],
+            1,
+            self.directory,
+            extra_samples={0.25: frame, 0.75: blank},
+        )
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual([k["t"] for k in tracks[0]["value"]["keys"]], [0.25, 0.5])
+        self.assertEqual(tracks[0]["value"]["keys"][0]["text"], "BRIEF TITLE")
+
+    def test_legacy_singleton_is_not_emitted(self):
+        frame, _ = caption("ONCE ONLY", (640, 360), (100, 140), 40)
+        blank = np.full_like(frame, (235, 230, 220))
+        coarse, _ = M._line_ocr_tracks([frame], [0], [], self.directory)
+        self.assertEqual(len(coarse), 1)
+        tracks = M._source_texts([frame, blank], [0, 0.5], coarse, 1, self.directory)
+        self.assertEqual(tracks, [])
+
+    def test_interrupted_illustration_rows_are_not_screen_rules(self):
+        image = Image.new("RGB", (640, 480), (65, 55, 40))
+        draw = ImageDraw.Draw(image)
+        for y in range(20, 460, 30):
+            for x in range(10, 630, 24):
+                draw.line((x, y, x + 10, y), fill=(180, 180, 180), width=2)
+        draw.rectangle((0, 175, 639, 290), fill=(65, 55, 40))
+        draw.text(
+            (60, 180), "MILLIONS", font=ImageFont.truetype(FONT, 90), fill="white"
+        )
+        frame = np.array(image)
+        self.assertIsNone(M._screen_content_region(frame))
+        tracks = M._source_texts([frame] * 3, [0, 0.5, 1], [], 1, self.directory)
+        self.assertEqual(
+            [tr["value"]["keys"][0]["text"] for tr in tracks], ["MILLIONS"]
+        )
+
+    def test_large_title_over_flat_tiled_illustration(self):
+        image = Image.new("RGB", (640, 480), "white")
+        draw = ImageDraw.Draw(image)
+        for y in range(0, 480, 60):
+            for x in range(0, 640, 80):
+                draw.rectangle(
+                    (x, y, x + 79, y + 59), fill=(80 + x % 170, 80 + y % 170, 120)
+                )
+                draw.ellipse((x + 35, y + 10, x + 42, y + 17), fill="black")
+                draw.line((x + 38, y + 17, x + 38, y + 40), fill="black", width=2)
+        draw.text(
+            (45, 190),
+            "MILLIONS",
+            font=ImageFont.truetype(FONT, 100),
+            fill="white",
+            stroke_width=1,
+        )
+        frame = np.array(image)
+        tracks = M._source_texts([frame] * 3, [0, 0.5, 1], [], 1, self.directory)
+        self.assertEqual(
+            [tr["value"]["keys"][0]["text"] for tr in tracks], ["MILLIONS"]
+        )
+
+    def test_recorded_ui_words_stay_inside_screen_content(self):
+        image = Image.new("RGB", (640, 1000), (35, 35, 40))
+        draw = ImageDraw.Draw(image)
+        for i in range(12):
+            y = 20 + 60 * i
+            draw.line((20, y, 620, y), fill=(160, 160, 160), width=2)
+            draw.text(
+                (40, y + 8),
+                "Rectangle Object Position",
+                font=ImageFont.truetype(FONT, 22),
+                fill="white",
+            )
+        draw.rounded_rectangle((40, 600, 600, 710), radius=30, fill=(220, 20, 20))
+        draw.text(
+            (100, 630), "OVERLAY TITLE", font=ImageFont.truetype(FONT, 36), fill="white"
+        )
+        frame = np.array(image)
+        tracks = M._source_texts(
+            [frame] * 4, [0, 0.5, 1, 1.5], [], 0.25, self.directory
+        )
+        self.assertEqual(
+            [tr["value"]["keys"][0]["text"] for tr in tracks], ["OVERLAY TITLE"]
+        )
+
+    def test_static_printed_photo_words_are_not_overlay_text(self):
+        rng = np.random.default_rng(92)
+        pixels = np.full((1080, 640, 3), (235, 230, 220), np.uint8)
+        pixels[300:700, 40:600] = rng.integers(30, 50, (400, 560, 3), dtype=np.uint8)
+        image = Image.fromarray(pixels)
+        draw = ImageDraw.Draw(image)
+        draw.text(
+            (80, 400),
+            "Printed invoice",
+            font=ImageFont.truetype(FONT, 28),
+            fill="white",
+        )
+        draw.text(
+            (40, 80), "OVERLAY TITLE", font=ImageFont.truetype(FONT, 38), fill="black"
+        )
+        frame = np.array(image)
+        tracks = M._source_texts(
+            [frame] * 4, [0, 0.5, 1, 1.5], [], 0.25, self.directory
+        )
+        self.assertEqual(
+            [tr["value"]["keys"][0]["text"] for tr in tracks], ["OVERLAY TITLE"]
+        )
+
+    def test_caption_gap_is_preserved_when_primary_ocr_already_found_it(self):
+        frame, _ = caption("CUTTING THE CURVE", (640, 180), (40, 70), 26)
+        blank = np.full_like(frame, (235, 230, 220))
+        frames = [frame, frame, blank, blank, frame, frame]
+        times = [0, 0.5, 1, 1.5, 2, 2.5]
+        coarse, _ = M._line_ocr_tracks(frames, times, [], self.directory)
+        tracks = M._source_texts(frames, times, coarse, 1, self.directory)
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual(
+            [[k["t"] for k in tr["value"]["keys"]] for tr in tracks],
+            [[0, 0.5], [2, 2.5]],
+        )
+
+    def test_unconfirmed_source_line_is_not_a_track(self):
+        blank = np.full((1080, 1920, 3), (235, 230, 220), np.uint8)
+        frame, _ = caption("ONCE ONLY", (1920, 1080), (450, 850), 26)
+        observed = []
+        original = M._line_ocr_tracks
+
+        def read(*args, **kwargs):
+            result = original(*args, **kwargs)
+            observed.extend(
+                key["text"] for track in result[0] for key in track["value"]["keys"]
+            )
+            return result
+
+        with patch("measure._line_ocr_tracks", side_effect=read):
+            tracks = M._source_texts(
+                [frame, blank, blank, blank],
+                [0, 0.5, 1, 1.5],
+                [],
+                0.25,
+                self.directory,
+                photographic=True,
+            )
+        self.assertEqual(observed, ["ONCE ONLY"])
+        self.assertEqual(tracks, [])
+
+    def test_repeated_source_caption_has_two_confirmed_appearances(self):
+        blank = np.full((1080, 1920, 3), (235, 230, 220), np.uint8)
+        frame, _ = caption("CUTTING THE CURVE", (1920, 1080), (450, 850), 26)
+        tracks = M._source_texts(
+            [frame, frame, blank, blank, frame, frame],
+            [0, 0.5, 1, 1.5, 2, 2.5],
+            [],
+            0.25,
+            self.directory,
+        )
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual(
+            [[k["t"] for k in tr["value"]["keys"]] for tr in tracks],
+            [[0, 0.5], [2, 2.5]],
+        )
+
+    def test_source_discovery_has_fixed_ocr_budget_under_changing_ink(self):
+        frames = [
+            caption(f"Changing label {i}", (640, 1080), (40, 180), 20)[0]
+            for i in range(40)
+        ]
+        with patch("measure._run", wraps=M._run) as calls:
+            M._source_texts(
+                frames, [i * 0.5 for i in range(40)], [], 0.25, self.directory
+            )
+        self.assertGreater(calls.call_count, 0)
+        self.assertLessEqual(calls.call_count, M.SOURCE_OCR_CALL_CAP)
+
+    def test_printed_photo_words_are_not_overlay_text(self):
+        rng = np.random.default_rng(78)
+        frames = []
+        for i in range(4):
+            image = Image.fromarray(
+                rng.integers(30, 50, (1080, 1920, 3), dtype=np.uint8)
+            )
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((300, 300, 1550, 800), fill=(200, 195, 180))
+            draw.text(
+                (500 + i * 4, 500),
+                "Printed invoice",
+                font=ImageFont.truetype(FONT, 28),
+                fill="black",
+            )
+            draw.rectangle((400, 60, 1500, 180), fill=(20, 20, 20))
+            draw.text(
+                (500, 90),
+                "OVERLAY TITLE",
+                font=ImageFont.truetype(FONT, 38),
+                fill="white",
+            )
+            frames.append(np.array(image))
+        tracks = M._source_texts(frames, [0, 0.5, 1, 1.5], [], 0.25, self.directory)
+        self.assertEqual(
+            [tr["value"]["keys"][0]["text"] for tr in tracks], ["OVERLAY TITLE"]
+        )
+
+    def test_four_revealing_lines_keep_their_own_width(self):
+        lines = ["14", "EXPLAINER", "VIDEO STYLES", "FOR 2023"]
+        frames, outputs = [], []
+        for i in range(12):
+            image = Image.new("RGB", (1000, 400), (17, 12, 34))
+            draw, words = ImageDraw.Draw(image), []
+            for j, line in enumerate(lines):
+                text = line[: max(1, i + 1)]
+                font = ImageFont.truetype(FONT, 48)
+                position = (60, 10 + 90 * j)
+                draw.text(position, text, font=font, fill="white")
+                x, y, r, b = draw.textbbox(position, text, font=font)
+                words.append((text, [x, y, r - x, b - y], 96))
+            frames.append(np.array(image))
+            outputs.append(tsv(words))
+        with patch("measure._run", side_effect=outputs):
+            tracks, _ = M._line_ocr_tracks(
+                frames, [i * 0.5 for i in range(12)], [], self.directory
+            )
+        self.assertEqual(len(tracks), 4)
+        self.assertCountEqual([tr["value"]["keys"][-1]["text"] for tr in tracks], lines)
+        self.assertTrue(all(tr["value"]["box"][2] < 500 for tr in tracks))
+        self.assertEqual([tr["t0"] for tr in tracks], [0, 0, 0, 0])
+
+    def test_stable_ink_over_a_slow_photo_is_not_printed_content(self):
+        pixels = np.random.default_rng(92).integers(
+            30, 50, (480, 640, 3), dtype=np.uint8
+        )
+        frames = []
+        for i in range(4):
+            image = Image.fromarray(pixels + i)
+            ImageDraw.Draw(image).text(
+                (80, 200),
+                "OVERLAY TITLE",
+                font=ImageFont.truetype(FONT, 38),
+                fill="white",
+            )
+            frames.append(np.array(image))
+        tracks = M._source_texts(
+            frames,
+            [0, 0.5, 1, 1.5],
+            [],
+            0.25,
+            self.directory,
+            photographic=True,
+        )
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(
+            [k["text"] for k in tracks[0]["value"]["keys"]],
+            ["OVERLAY TITLE"] * 4,
+        )
+
+    def test_native_ocr_limits_threads_without_changing_the_parent_environment(self):
+        import os
+
+        frame, box = caption("TITLE", font_size=28)
+        before = os.environ.get("OMP_THREAD_LIMIT")
+        with patch("measure._run", return_value=tsv([("TITLE", box, 96)])) as run:
+            M._line_ocr_tracks([frame], [0], [], self.directory)
+        self.assertEqual(run.call_args.kwargs["env"]["OMP_THREAD_LIMIT"], "1")
+        self.assertEqual(os.environ.get("OMP_THREAD_LIMIT"), before)
+
+    def test_native_requests_across_shots_share_a_byte_identical_decode(self):
+        video = self.directory / "shots.mkv"
+        M._run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=64x48:rate=8:duration=1.5",
+                "-c:v",
+                "ffv1",
+                str(video),
+            ]
+        )
+        _, stream = M._probe(video)
+        requests = [[0, 2, 3], [4, 6, 7], [8, 10, 11]]
+        expected = {
+            n: hashlib.sha256(frame.tobytes()).hexdigest()
+            for shot in requests
+            for n, frame in M.decode_selected(video, stream, shot)
+        }
+        decoded, pages = {}, []
+        original_decode, original_selected = M._decode, M.decode_selected
+
+        def coarse(*args):
+            frames, _ = original_decode(*args)
+            return frames, 0.25
+
+        def selected(*args):
+            for n, frame in original_selected(*args):
+                decoded[n] = hashlib.sha256(frame.tobytes()).hexdigest()
+                yield n, frame
+
+        def camera(frames, times, mask):
+            keys = [dict(t=t, tx=0.0, ty=0.0, scale=1.0, rotation=0.0) for t in times]
+            return (
+                keys,
+                dict(
+                    keyframes=[],
+                    fit_residual_px=0.0,
+                    identifiable=False,
+                    reason="synthetic",
+                ),
+                [],
+            )
+
+        def source(frames, times, *args, extra_samples, **kwargs):
+            pages.append(
+                [
+                    hashlib.sha256(frame.tobytes()).hexdigest()
+                    for frame in frames + list(extra_samples.values())
+                ]
+            )
+            return []
+
+        with ExitStack() as stack:
+            for name, value in {
+                "cut_breaks": {4: {}, 8: {}},
+                "gradual_spans": [],
+                "lighting_changes": [],
+                "events": ([], []),
+                "still_layout": ([], {"limitations": []}),
+                "ocr_tracks": ([], {}),
+                "overlays": (np.zeros((48, 64), np.uint8), []),
+            }.items():
+                stack.enter_context(patch("measure." + name, return_value=value))
+            stack.enter_context(patch("measure._decode", side_effect=coarse))
+            stack.enter_context(patch("measure.camera", side_effect=camera))
+            stack.enter_context(patch("measure._source_texts", side_effect=source))
+            calls = stack.enter_context(
+                patch("measure.decode_selected", side_effect=selected)
+            )
+            processes = stack.enter_context(
+                patch("measure.subprocess.Popen", wraps=M.subprocess.Popen)
+            )
+            result = M.measure(video, 0, 1.5, "own", self.directory / "evidence")
+        self.assertEqual(decoded, expected)
+        self.assertEqual(
+            pages,
+            [
+                [expected[shot[0]], expected[shot[2]], expected[shot[1]]]
+                for shot in requests
+            ],
+        )
+        self.assertEqual(sum(f["kind"] == "shot" for f in result["findings"]), 3)
+        self.assertEqual(calls.call_count, 1)
+        self.assertEqual(calls.call_args.args[2], sorted(expected))
+        native_passes = [
+            c
+            for c in processes.call_args_list
+            if any(
+                str(arg).startswith("select='") and str(arg).endswith("'")
+                for arg in c.args[0]
+            )
+        ]
+        self.assertEqual(len(native_passes), 1)
+
+    def test_sparse_native_requests_use_one_byte_identical_pass(self):
+        video = self.directory / "sparse.mkv"
+        M._run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=32x24:rate=128:duration=2.1",
+                "-c:v",
+                "ffv1",
+                str(video),
+            ]
+        )
+        _, stream = M._probe(video)
+        wanted = list(range(0, 260, 2))
+        expected = {
+            n: hashlib.sha256(frame.tobytes()).hexdigest()
+            for start in range(0, len(wanted), 30)
+            for n, frame in M.decode_selected(video, stream, wanted[start : start + 30])
+        }
+        with patch("measure.subprocess.Popen", wraps=M.subprocess.Popen) as processes:
+            observed = {
+                n: hashlib.sha256(frame.tobytes()).hexdigest()
+                for n, frame in M.decode_selected(video, stream, wanted)
+            }
+        self.assertEqual(observed, expected)
+        self.assertEqual(processes.call_count, 1)
+
+    def test_coarse_ocr_limits_threads_without_changing_the_parent_environment(self):
+        import os
+
+        frame, box = caption("TITLE", font_size=28)
+        before = os.environ.get("OMP_THREAD_LIMIT")
+        with patch(
+            "measure.subprocess.run",
+            return_value=M.subprocess.CompletedProcess(
+                [], 0, tsv([("TITLE", box, 96)]), b""
+            ),
+        ) as run:
+            tracks, _ = M.ocr_tracks([frame], [0], [], self.directory)
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(run.call_args.kwargs["env"]["OMP_THREAD_LIMIT"], "1")
+        self.assertEqual(os.environ.get("OMP_THREAD_LIMIT"), before)

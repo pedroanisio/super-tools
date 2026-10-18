@@ -16,8 +16,12 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from fractions import Fraction
+from itertools import islice
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterator
 
 import cv2
@@ -37,9 +41,13 @@ class MeasureError(Exception):
         super().__init__(message)
 
 
-def _run(args: list[str], data: bytes | None = None) -> bytes:
+def _run(
+    args: list[str], data: bytes | None = None, *, env: dict[str, str] | None = None
+) -> bytes:
+    if args[0] == "tesseract" and env is None:
+        env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
     try:
-        p = subprocess.run(args, input=data, capture_output=True, check=False)
+        p = subprocess.run(args, input=data, capture_output=True, check=False, env=env)
     except OSError as exc:
         raise MeasureError("dependency_missing", f"{args[0]}: {exc}") from exc
     if p.returncode:
@@ -597,8 +605,8 @@ def refine_panel(frame: np.ndarray, box: list[int], pad: int = 8) -> list[int]:
     return [origin_x + left, origin_y + top, max(1, right - left), max(1, bottom - top)]
 
 
-SELECT_TERMS_PER_PASS = 40
-"""ffmpeg's expression parser rejects sums of roughly a hundred terms."""
+SELECT_TERMS_PER_PASS = 1024
+"""Bound expression size; balanced sums keep ffmpeg parser depth small."""
 
 
 def _select_expression(frames: list[int]) -> str:
@@ -609,7 +617,17 @@ def _select_expression(frames: list[int]) -> str:
             terms[-1][1] = n
         else:
             terms.append([n, n])
-    return "+".join(f"eq(n,{a})" if a == b else f"between(n,{a},{b})" for a, b in terms)
+    expressions = [f"eq(n,{a})" if a == b else f"between(n,{a},{b})" for a, b in terms]
+
+    def balanced(items: list[str]) -> str:
+        # A long left-associative sum exhausts ffmpeg's recursive parser.
+        # Parenthesized halves have logarithmic depth and identical selection.
+        if len(items) <= 16:
+            return "+".join(items)
+        middle = len(items) // 2
+        return f"({balanced(items[:middle])})+({balanced(items[middle:])})"
+
+    return balanced(expressions)
 
 
 def decode_selected(
@@ -686,6 +704,26 @@ def decode_selected(
                 raise MeasureError("decode_failed", tail)
 
 
+def _source_frame_indices(
+    rows: list[JSON],
+    boxes: list[JSON],
+    shapes: list[JSON],
+    texts: list[JSON],
+    text_samples: list[int],
+) -> list[int]:
+    """Plan the shared geometry/OCR selection without retaining native pixels."""
+    times = np.array([r["t"] for r in rows])
+    return sorted(
+        set(range(len(rows)) if boxes else [])
+        | {
+            int(np.argmin(np.abs(times - key["t"])))
+            for item in shapes + texts
+            for key in item["value"]["keys"]
+        }
+        | set(text_samples)
+    )
+
+
 def source_geometry(
     path: Path,
     stream: JSON,
@@ -695,9 +733,12 @@ def source_geometry(
     shapes: list[JSON],
     keys: list[JSON],
     texts: list[JSON] | None = None,
+    text_samples: list[int] | None = None,
+    full_samples: dict[int, np.ndarray] | None = None,
+    source_frames: Iterator[tuple[int, np.ndarray]] | None = None,
 ) -> None:
     """Stream source-resolution edges, glyph colours and motion-exposed plates."""
-    if not boxes and not shapes and not texts:
+    if not boxes and not shapes and not texts and not text_samples:
         return
     times = np.array([r["t"] for r in rows])
     # Include the exposed reference plus late frames, when zoom reveals most plate.
@@ -719,9 +760,7 @@ def source_geometry(
             text_keys.setdefault(i, []).append(key)
     # Every source frame must support an overlay's fixed box and colour;
     # downscaled integer edges alone cannot certify a two-source-pixel bound.
-    wanted = sorted(
-        set(range(len(rows)) if boxes else []) | set(shape_keys) | set(text_keys)
-    )
+    wanted = _source_frame_indices(rows, boxes, shapes, texts or [], text_samples or [])
     still_poses: dict[tuple[int, tuple[int, ...]], list[int]] = {}
     background_shapes: set[int] = set()
     full_frames: list[np.ndarray] = []
@@ -730,10 +769,14 @@ def source_geometry(
     panel_colours: list[list[np.ndarray]] = [[] for _ in boxes]
     panel_valid = [True for _ in boxes]
     by_frame = {rows[i]["frame"]: i for i in wanted}
-    for number, frame in decode_selected(
-        path, stream, [rows[i]["frame"] for i in wanted]
-    ):
+    if source_frames is None:
+        source_frames = decode_selected(
+            path, stream, [rows[i]["frame"] for i in wanted]
+        )
+    for number, frame in source_frames:
         i = by_frame[number]
+        if full_samples is not None and i in (text_samples or []):
+            full_samples[i] = frame
         for key in text_keys.get(i, []):
             key["colour"] = _glyph_colour(
                 frame, [round(v / factor) for v in key["box"]]
@@ -1422,7 +1465,20 @@ def _glyph_colour(frame: np.ndarray, box: list[int]) -> list[float]:
     brightness = pixels.mean(axis=1)
     centres = pixels[[int(brightness.argmin()), int(brightness.argmax())]].copy()
     for _ in range(12):
-        labels = np.argmin(np.sum((pixels[:, None] - centres) ** 2, axis=2), axis=1)
+        # Compare squared distances algebraically. Integer/half-integer RGB
+        # centres make this exact, including argmin's preference for cluster 0
+        # on ties, without allocating an N x 2 x 3 distance tensor.
+        delta = centres[1] - centres[0]
+        boundary = np.sum(centres[1] ** 2 - centres[0] ** 2)
+        labels = (
+            2
+            * (
+                pixels[:, 0] * delta[0]
+                + pixels[:, 1] * delta[1]
+                + pixels[:, 2] * delta[2]
+            )
+            > boundary
+        ).astype(np.intp)
         updated = np.array(
             [
                 np.median(pixels[labels == i], axis=0)
@@ -1458,7 +1514,11 @@ def _ocr_word(text: str, confidence: float) -> bool:
 
 
 def ocr_tracks(
-    frames: list[np.ndarray], times: list[float], boxes: list[list[int]], scratch: Path
+    frames: list[np.ndarray],
+    times: list[float],
+    boxes: list[list[int]],
+    scratch: Path,
+    readings: dict[tuple, str] | None = None,
 ) -> tuple[list[JSON], JSON]:
     """Run system tesseract at 2 fps and group overlapping text into tracks."""
     if not shutil.which("tesseract"):
@@ -1484,6 +1544,8 @@ def ocr_tracks(
                 return tracks, dict(status="failed", reason=str(exc))
             finally:
                 image.unlink(missing_ok=True)
+            if readings is not None:
+                readings[(t, x, y, w, h)] = raw
             lines: dict[tuple, list[JSON]] = {}
             for row in csv.DictReader(
                 io.StringIO(raw), delimiter="\t", quoting=csv.QUOTE_NONE
@@ -1564,6 +1626,1887 @@ def ocr_tracks(
         dropped_tokens=dropped,
         limitations=[filter_limit],
     )
+
+
+def _glyph_line(frame: np.ndarray, box: list[int], text: str | None = None) -> bool:
+    """Reject empty and multi-row icon envelopes independently of OCR confidence.
+
+    Ink must include connected components >=55% of the claimed line height.
+    This cannot distinguish a single icon designed to look exactly like a letter.
+    """
+    x, y, w, h = box
+    crop = frame[max(0, y) : y + h, max(0, x) : x + w]
+    if not crop.size:
+        return False
+    # Repeated filled tiles are a layout behind icons, not glyph ink. A
+    # tightly cropped text line's connected surround reaches all four sides;
+    # individual tiles have their own interior boundaries and broad flat faces.
+    kernel: np.ndarray = np.ones((3, 3), np.uint8)
+    flat = (
+        np.max(
+            cv2.dilate(crop, kernel).astype(int) - cv2.erode(crop, kernel).astype(int),
+            axis=2,
+        )
+        <= 12
+    )
+    padded = frame[max(0, y - 2) : y + h + 2, max(0, x - 2) : x + w + 2]
+    border = np.concatenate((padded[0], padded[-1], padded[:, 0], padded[:, -1]))
+    surround = np.median(border, axis=0)
+    tiled_area = 0
+    for (tx, ty, tw, th), region in _component_pixels(
+        flat, max(4, round(w * h * 0.02))
+    ):
+        if tw < 0.6 * h or th < 0.65 * h or len(region) / (tw * th) <= 0.80:
+            continue
+        face_colour = np.median(crop.reshape(-1, 3)[region], axis=0)
+        if np.max(np.abs(face_colour - surround)) <= 20 or (
+            tx == 0 and ty == 0 and tw == crop.shape[1] and th == crop.shape[0]
+        ):
+            continue
+        patch = crop[ty : ty + th, tx : tx + tw]
+        different = (
+            np.max(np.abs(patch.astype(float) - face_colour), axis=2) > 20
+        ).astype(np.uint8)
+        interior = np.pad(different, 1, constant_values=1)
+        cv2.floodFill(interior, None, (0, 0), 0, flags=8)
+        # Empty word spaces on a gradient also form flat rectangles. Icon
+        # tiles additionally contain enclosed contrasting strokes.
+        if np.count_nonzero(interior) > max(2, tw * th * 0.01):
+            tiled_area += tw * th
+    if tiled_area > w * h * 0.45:
+        return False
+    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+    if int(gray.max()) - int(gray.min()) < 12:
+        return False
+    _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    if np.mean(binary > 0) > 0.5:
+        binary = 255 - binary
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(binary)
+    glyphs = [v for v in stats[1:] if v[4] >= 2 and v[3] >= 0.55 * h and v[2] <= 2 * h]
+    if glyphs:
+        if (
+            text is not None
+            and sum(c.isalnum() for c in text) >= 2
+            and w < 1.15 * h
+            and len(glyphs) < 2
+        ):
+            _, hierarchy = cv2.findContours(
+                binary, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+            )
+            return bool(hierarchy is not None and np.any(hierarchy[0, :, 3] >= 0))
+        return True
+    # Offset shadows and heavy type can join a whole word. Multiple enclosed
+    # counters support lettering even when no narrow component survives.
+    for label, (gx, gy, gw, gh, area) in enumerate(stats[1:], 1):
+        if area < 2 or gh < 0.55 * h or gw <= 2 * h:
+            continue
+        component = (labels[gy : gy + gh, gx : gx + gw] == label).astype(np.uint8)
+        _, hierarchy = cv2.findContours(
+            component, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+        )
+        if hierarchy is not None and np.count_nonzero(hierarchy[0, :, 3] >= 0) >= 2:
+            return True
+    return False
+
+
+def _reading_size(text: str) -> int:
+    """Whitespace inserted by OCR does not add recovered glyphs."""
+    return len("".join(text.split()))
+
+
+def _line_consensus(
+    tracks: list[JSON], frames: list[np.ndarray], times: list[float]
+) -> None:
+    """Use the longest observed reading only where its full pixel envelope agrees."""
+    lookup = {t: frame for t, frame in zip(times, frames)}
+    for track in tracks:
+        keys = track["value"]["keys"]
+        for key in keys:
+            if "number" in key:
+                continue
+            for best in sorted(
+                keys,
+                key=lambda k: (_reading_size(k["text"]), k["confidence"]),
+                reverse=True,
+            ):
+                if _reading_size(best["text"]) < _reading_size(key["text"]):
+                    continue
+                x = min(key["box"][0], best["box"][0])
+                y = min(key["box"][1], best["box"][1])
+                right = max(k["box"][0] + k["box"][2] for k in (key, best))
+                bottom = max(k["box"][1] + k["box"][3] for k in (key, best))
+                a = lookup[key["t"]][y:bottom, x:right]
+                b = lookup[best["t"]][y:bottom, x:right]
+                difference = cv2.absdiff(a, b) if a.size else None
+                if (
+                    difference is not None
+                    and np.mean(difference) <= 1.5
+                    and np.mean(np.max(difference, axis=2) > 8) < 0.01
+                ):
+                    key.update(
+                        text=best["text"],
+                        box=best["box"].copy(),
+                        size_px=best["size_px"],
+                    )
+                    break
+        x = min(k["box"][0] for k in keys)
+        y = min(k["box"][1] for k in keys)
+        track["value"]["box"] = [
+            x,
+            y,
+            max(k["box"][0] + k["box"][2] for k in keys) - x,
+            max(k["box"][1] + k["box"][3] for k in keys) - y,
+        ]
+
+
+def _spaced_glyph_words(words: list[JSON]) -> list[JSON]:
+    """Recover tracked-letter words before applying the single-token filter."""
+    result = []
+    cursor = 0
+    while cursor < len(words):
+        end = cursor
+        while (
+            end < len(words)
+            and len(words[end]["text"].strip()) == 1
+            and words[end]["text"].isalpha()
+        ):
+            end += 1
+        run = words[cursor:end]
+        if len(run) < 3 or all(word["text"] in ("A", "a", "I", "i") for word in run):
+            result.append(words[cursor])
+            cursor += 1
+            continue
+        gaps = [b["box"][0] - a["box"][0] - a["box"][2] for a, b in zip(run, run[1:])]
+        height = float(np.median([word["box"][3] for word in run]))
+        gap_limit = min(
+            1.5 * height, max(3.0, 1.5 * float(np.median(gaps)), 0.3 * height)
+        )
+        chunks: list[list[JSON]] = [[]]
+        for j, word in enumerate(run):
+            if j and gaps[j - 1] > gap_limit:
+                chunks.append([])
+            chunks[-1].append(word)
+        for chunk in chunks:
+            if len(chunk) < 2:
+                result.extend(chunk)
+                continue
+            left = min(v["box"][0] for v in chunk)
+            top = min(v["box"][1] for v in chunk)
+            result.append(
+                dict(
+                    text="".join(v["text"] for v in chunk),
+                    confidence=float(np.mean([v["confidence"] for v in chunk])),
+                    box=[
+                        left,
+                        top,
+                        max(v["box"][0] + v["box"][2] for v in chunk) - left,
+                        max(v["box"][1] + v["box"][3] for v in chunk) - top,
+                    ],
+                )
+            )
+        cursor = end
+    return result
+
+
+def _line_present_between(
+    frames: list[np.ndarray], times: list[float], first: JSON, second: JSON
+) -> bool:
+    """A known line cannot bridge a sample with neither foreground colour."""
+    a, b = first["box"], second["box"]
+    left, top = min(a[0], b[0]), min(a[1], b[1])
+    right, bottom = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+    for frame, t in zip(frames, times):
+        if not first["t"] < t < second["t"]:
+            continue
+        crop = frame[top:bottom, left:right]
+        if not crop.size or np.max(np.ptp(crop.reshape(-1, 3), axis=0)) <= 12:
+            return False
+        present = False
+        for colour in (first["colour"], second["colour"]):
+            rgb = np.array(colour)
+            mask = cv2.inRange(
+                crop,
+                np.clip(rgb - 32, 0, 255).astype(np.uint8),
+                np.clip(rgb + 32, 0, 255).astype(np.uint8),
+            )
+            if np.count_nonzero(mask) >= 2:
+                present = True
+                break
+        if not present:
+            return False
+    return True
+
+
+def _line_ocr_tracks(
+    frames: list[np.ndarray],
+    times: list[float],
+    boxes: list[list[int]],
+    scratch: Path,
+    psm: int = 11,
+    whole_frame: bool = True,
+    readings: dict[tuple, str] | None = None,
+) -> tuple[list[JSON], JSON]:
+    """Read full-frame lines at 2 fps, retaining confidence and pixel consensus.
+
+    Overlay boxes cannot restrict OCR: credits and detached captions often lie
+    outside them. Callers supply source pixels rather than 480px analysis frames.
+    """
+    if not shutil.which("tesseract"):
+        return [], dict(status="skipped", reason="tesseract system binary is absent")
+    deferred: list[JSON] = []
+    tracks: list[JSON] = []
+    dropped = 0
+    last = -math.inf
+    for frame, t in zip(frames, times):
+        if t - last < 0.5 - 1e-6:
+            continue
+        last = t
+        for x, y, w, h in (
+            boxes
+            if boxes and not whole_frame
+            else [[0, 0, frame.shape[1], frame.shape[0]]]
+        ):
+            # Crops are temporary analysis inputs, never exported as assets.
+            crop = frame[y : y + h, x : x + w]
+            image = scratch / "ocr-input.png"
+            try:
+                raw = (readings or {}).get((t, x, y, w, h))
+                if raw is None:
+                    Image.fromarray(crop).save(image, compress_level=1)
+                    image.chmod(0o600)
+                    raw = _run(
+                        ["tesseract", str(image), "-", "--psm", str(psm), "tsv"],
+                        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+                    ).decode()
+            except MeasureError as exc:
+                return tracks, dict(status="failed", reason=str(exc))
+            finally:
+                image.unlink(missing_ok=True)
+            lines: dict[tuple, list[JSON]] = {}
+            for row in csv.DictReader(
+                io.StringIO(raw), delimiter="\t", quoting=csv.QUOTE_NONE
+            ):
+                if row.get("level") != "5":
+                    continue
+                word = row.get("text") or ""
+                # TSV has no quoting. Extra fields and control bytes are protocol
+                # errors, counted as dropped words before stripping whitespace.
+                if None in row or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in word):
+                    dropped += 1
+                    continue
+                if not word.strip():
+                    continue
+                try:
+                    if (
+                        not _ocr_word(row["text"].strip(), max(75, float(row["conf"])))
+                        and row["text"].strip() not in ("/", "·", "-")
+                        and not (len(word.strip()) == 1 and word.strip().isalpha())
+                    ) or float(row["conf"]) < 45:
+                        dropped += 1
+                        continue
+                    item: JSON = dict(
+                        text=row["text"],
+                        confidence=float(row["conf"]) / 100,
+                        box=[
+                            x + int(row["left"]),
+                            y + int(row["top"]),
+                            int(row["width"]),
+                            int(row["height"]),
+                        ],
+                    )
+                    if word.strip() not in ("/", "·", "-") and not _glyph_line(
+                        frame, item["box"]
+                    ):
+                        dropped += 1
+                        continue
+                    lines.setdefault(
+                        (row["block_num"], row["par_num"], row["line_num"]), []
+                    ).append(item)
+                except (KeyError, ValueError) as exc:
+                    raise MeasureError(
+                        "ocr_protocol", f"Invalid tesseract TSV: {exc}"
+                    ) from exc
+            # Sparse PSM may place adjacent words in different blocks. Rejoin
+            # only disjoint horizontal neighbours sharing a baseline and height.
+            grouped: list[list[JSON]] = []
+            for words in lines.values():
+                # Keep genuine TSV lines intact. A bad multi-row line is split
+                # into baseline groups before any track envelope is constructed.
+                heights = [
+                    word["box"][3]
+                    for word in words
+                    if word["text"].strip() not in ("/", "·", "-")
+                ] or [1]
+                top = min(word["box"][1] for word in words)
+                bottom = max(word["box"][1] + word["box"][3] for word in words)
+                if bottom - top <= 1.6 * min(heights):
+                    grouped.append(words)
+                else:
+                    grouped.extend([[word] for word in words])
+            for i in range(len(grouped) - 1, -1, -1):
+                words = grouped[i]
+                if not words:
+                    continue
+                box = [
+                    min(v["box"][0] for v in words),
+                    min(v["box"][1] for v in words),
+                    max(v["box"][0] + v["box"][2] for v in words),
+                    max(v["box"][1] + v["box"][3] for v in words),
+                ]
+                box[2] -= box[0]
+                box[3] -= box[1]
+                for previous in grouped[:i]:
+                    if previous and any(
+                        _line_neighbour(v["box"], box) and _overlap(v["box"], box) == 0
+                        for v in previous
+                    ):
+                        previous.extend(words)
+                        grouped[i] = []
+                        break
+            for words in grouped:
+                if not words:
+                    continue
+                words.sort(key=lambda v: v["box"][0])
+                words = _spaced_glyph_words(words)
+                for word in words:
+                    if (
+                        len(word["text"]) == 1
+                        and word["text"].isalpha()
+                        and word["text"] not in ("A", "a", "I", "i")
+                    ):
+                        deferred.append(
+                            dict(
+                                word,
+                                t=t,
+                                size_px=word["box"][3],
+                                box=word["box"].copy(),
+                                colour=_glyph_colour(frame, word["box"]),
+                            )
+                        )
+                words = [
+                    word
+                    for word in words
+                    if _ocr_word(word["text"], max(75, word["confidence"] * 100))
+                    or word["text"] in ("/", "·", "-")
+                ]
+                if not words:
+                    continue
+                confidence = float(
+                    np.average(
+                        [v["confidence"] for v in words],
+                        weights=[max(1, len(v["text"])) for v in words],
+                    )
+                )
+                if confidence < 0.75:
+                    dropped += len(words)
+                    continue
+                bx = min(v["box"][0] for v in words)
+                by = min(v["box"][1] for v in words)
+                bw = max(v["box"][0] + v["box"][2] for v in words) - bx
+                bh = max(v["box"][1] + v["box"][3] for v in words) - by
+                box = [bx, by, bw, bh]
+                if not _glyph_line(frame, box, " ".join(v["text"] for v in words)):
+                    dropped += len(words)
+                    continue
+                text = " ".join(v["text"] for v in words)
+                number = re.fullmatch(r"\s*([-+]?\d+(?:[.,]\d+)?)\s*%?\s*", text)
+                colour = _glyph_colour(frame, box)
+                key = dict(
+                    t=t,
+                    text=text,
+                    box=box,
+                    size_px=bh,
+                    colour=colour,
+                    confidence=confidence,
+                )
+                if number:
+                    key["number"] = float(number[1].replace(",", "."))
+                track = max(
+                    (
+                        v
+                        for v in tracks
+                        if v["t1"] < t
+                        and _line_present_between(
+                            frames, times, v["value"]["keys"][-1], key
+                        )
+                        and (
+                            t - v["t1"] <= 1
+                            or SequenceMatcher(
+                                None,
+                                v["value"]["keys"][-1]["text"].casefold(),
+                                text.casefold(),
+                            ).ratio()
+                            >= 0.6
+                            or _same_ink(
+                                frames[times.index(v["t1"])],
+                                frame,
+                                v["value"]["keys"][-1]["box"],
+                            )
+                        )
+                        and (
+                            _overlap(v["value"]["box"], box) > 0.35
+                            or _line_neighbour(v["value"]["box"], box)
+                        )
+                    ),
+                    key=lambda v: (
+                        max(
+                            SequenceMatcher(
+                                None, k["text"].casefold(), text.casefold()
+                            ).ratio()
+                            for k in v["value"]["keys"]
+                        ),
+                        _overlap(v["value"]["box"], box),
+                    ),
+                    default=None,
+                )
+                if track is None:
+                    track = _finding(
+                        "text",
+                        t,
+                        t,
+                        dict(box=box, type="text", keys=[]),
+                        "tesseract TSV; overlap tracks",
+                        [],
+                        {},
+                        0.75,
+                        [
+                            "OCR sampled at 2 fps; font identity and exact glyph size are not recovered.",
+                            "Colour uses two RGB clusters and excludes the padded box border's surround cluster; multicolour glyphs or textured surrounds can be ambiguous.",
+                        ],
+                    )
+                    tracks.append(track)
+                track["t1"] = t
+                track["evidence"]["frames"].append(t)
+                track["value"]["keys"].append(key)
+    for letter in deferred:
+        if letter["confidence"] < 0.75:
+            continue
+        candidate = next(
+            (
+                track
+                for track in tracks
+                if all(k["t"] != letter["t"] for k in track["value"]["keys"])
+                and any(
+                    0 < key["t"] - letter["t"] <= 1
+                    and key["text"].casefold().startswith(letter["text"].casefold())
+                    and _overlap(key["box"], letter["box"]) > 0.5
+                    and 0.65 <= key["box"][3] / letter["box"][3] <= 1.6
+                    and _line_present_between(frames, times, letter, key)
+                    for key in track["value"]["keys"]
+                )
+            ),
+            None,
+        )
+        if candidate is not None:
+            candidate["value"]["keys"].append(letter)
+            candidate["value"]["keys"].sort(key=lambda k: k["t"])
+            candidate["t0"], candidate["t1"] = (
+                candidate["value"]["keys"][0]["t"],
+                candidate["value"]["keys"][-1]["t"],
+            )
+            candidate["evidence"]["frames"] = [
+                k["t"] for k in candidate["value"]["keys"]
+            ]
+    _line_consensus(tracks, frames, times)
+    filter_limit = f"Dropped {dropped} OCR tokens in this shot: protocol errors (control characters / extra TSV fields), line confidence <75%, token confidence <45%, lexical noise or missing single-line glyph support. Low-confidence words are retained when supported by a confident line; numeric tokens, A/I and percent signs are eligible. Glyph shape checks are heuristic, not semantic recognition."
+    for track in tracks:
+        track["limitations"].append(filter_limit)
+        if all("number" in k for k in track["value"]["keys"]):
+            track["value"]["type"] = "counter"
+        track["evidence"]["metric"]["samples"] = len(track["value"]["keys"])
+    return tracks, dict(
+        status="ok",
+        samples_per_second=2,
+        dropped_tokens=dropped,
+        limitations=[filter_limit],
+    )
+
+
+def _same_ink(a: np.ndarray, b: np.ndarray, box: list[int]) -> bool:
+    """Screen-space core ink can persist over a changing photographic surround."""
+    x, y, w, h = box
+    first = a[y : y + h, x : x + w]
+    second = b[y : y + h, x : x + w]
+    if not first.size or first.shape != second.shape:
+        return False
+    masks = []
+    for crop in (first, second):
+        gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+        _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        if np.mean(ink > 0) > 0.5:
+            ink = 255 - ink
+        masks.append(ink > 0)
+    ink, other = masks
+    return (
+        int(np.count_nonzero(ink & other)) / max(1, int(np.count_nonzero(ink | other)))
+        >= 0.90
+    )
+
+
+def _line_crop(
+    frame: np.ndarray, box: list[int], expand_only: bool = False
+) -> list[int]:
+    """Expand a word envelope to its ink line, stopping at a two-height gap."""
+    x, y, w, h = box
+    colour = np.array(_glyph_colour(frame, box))
+    band = frame[y : y + h]
+    # Integer channel bounds are equivalent to abs(pixel - colour) < 20,
+    # including half-integer median colours, without a float RGB temporary.
+    lower = tuple(np.maximum(0, np.floor(colour - 20) + 1))
+    upper = tuple(np.minimum(255, np.ceil(colour + 20) - 1))
+    ink = cv2.inRange(band, lower, upper)
+    columns = (np.count_nonzero(ink, axis=0) >= max(2, h * 0.1)).astype(np.uint8)[
+        None, :
+    ]
+    joined = cv2.morphologyEx(
+        columns, cv2.MORPH_CLOSE, np.ones((1, max(3, 2 * h)), np.uint8)
+    )
+    spans = [b for b, _ in _components(joined, 1)]
+    neighbours = [v for v in spans if v[0] <= x + w and v[0] + v[2] >= x]
+    if neighbours:
+        left = min(v[0] for v in neighbours)
+        right = max(v[0] + v[2] for v in neighbours)
+    else:
+        left, right = x, x + w
+    if expand_only:
+        left, right = min(left, x), max(right, x + w)
+    left = max(0, left - 8)
+    top = max(0, y - 3)
+    return [
+        left,
+        top,
+        min(frame.shape[1], right + 8) - left,
+        min(frame.shape[0], y + h + 3) - top,
+    ]
+
+
+SOURCE_OCR_CALL_CAP = 8
+_SOURCE_PAGE_PIXELS = 2_000_000
+
+
+def _screen_content_region(
+    frame: np.ndarray, max_slope: float = 0.20
+) -> list[int] | None:
+    """Locate dense parallel panel rules typical of a captured application.
+
+    Eight distinct horizontal rules spanning >=30% of the image height and
+    >=35% of its width identify a screen-content envelope. This geometric
+    classifier cannot identify a borderless screen without panel rules.
+    """
+    factor = min(1.0, 480 / frame.shape[1])
+    small = cv2.resize(frame, None, fx=factor, fy=factor)
+    gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY)
+    edges = cv2.Canny(gray, 40, 100)
+    lines = cv2.HoughLinesP(
+        edges,
+        1,
+        np.pi / 180,
+        30,
+        minLineLength=small.shape[1] * 0.35,
+        maxLineGap=12,
+    )
+    if lines is None:
+        return None
+    rules = [
+        v
+        for v in lines.reshape(-1, 4)
+        if abs(v[3] - v[1]) <= max_slope * abs(v[2] - v[0])
+    ]
+    # Repeated feet or tile edges can be bridged by Hough's gap allowance.
+    # A UI rule has actual edge support across its span, not just aligned marks.
+    continuous = []
+    supported = cv2.dilate(edges, np.ones((3, 1), np.uint8))
+    for x1, y1, x2, y2 in rules:
+        xx = np.linspace(x1, x2, abs(int(x2 - x1)) + 1).astype(int)
+        yy = np.rint(np.linspace(y1, y2, len(xx))).astype(int)
+        if np.mean(supported[yy, xx] > 0) >= 0.72:
+            continuous.append([x1, y1, x2, y2])
+    if np.mean(np.ptp(small.astype(np.int16), axis=2) > 12) > 0.55:
+        rules = continuous
+    rows = sorted({round(float(v[1] + v[3]) / 8) * 4 for v in rules})
+    if len(rows) < 8 or rows[-1] - rows[0] < small.shape[0] * 0.3:
+        return None
+    pad = max(12.0, float(np.median(np.diff(rows))))
+    left = max(0.0, min(min(v[0], v[2]) for v in rules) - pad)
+    right = min(float(small.shape[1]), max(max(v[0], v[2]) for v in rules) + pad)
+    top, bottom = max(0.0, rows[0] - pad), min(float(small.shape[0]), rows[-1] + pad)
+    if (
+        left <= small.shape[1] * 0.1
+        and right >= small.shape[1] * 0.9
+        and top <= small.shape[0] * 0.15
+        and bottom >= small.shape[0] * 0.7
+    ):
+        # A nearly full-frame recorded application includes its peripheral
+        # controls/keyboard; caption furniture is still checked independently.
+        return [0, 0, frame.shape[1], frame.shape[0]]
+    return [round(v / factor) for v in (left, top, right - left, bottom - top)]
+
+
+def _caption_furniture(frame: np.ndarray, box: list[int]) -> bool:
+    """Large caption glyphs sit inside a broad saturated fill, unlike UI ink."""
+    x, y, w, h = box
+    if h < frame.shape[0] * 0.02:
+        return False
+    crop = frame[
+        max(0, y - h // 2) : y + h + h // 2, max(0, x - h // 2) : x + w + h // 2
+    ]
+    return bool(
+        crop.size
+        and np.mean(
+            (
+                np.maximum(np.maximum(crop[:, :, 0], crop[:, :, 1]), crop[:, :, 2])
+                - np.minimum(np.minimum(crop[:, :, 0], crop[:, :, 1]), crop[:, :, 2])
+            )
+            > 60
+        )
+        > 0.25
+    )
+
+
+def _inside_screen(frame: np.ndarray, box: list[int], region: list[int] | None) -> bool:
+    """Keep opaque caption furniture above a captured screen."""
+    return bool(
+        region is not None
+        and _overlap(box, region) >= 0.8
+        and not _caption_furniture(frame, box)
+    )
+
+
+def _small_word_labels(tracks: list[JSON], height: int) -> list[JSON]:
+    """Join three or more adjacent, left-aligned small word rows as one label.
+
+    Two-row headings remain independent: a caption and its credit are often
+    adjacent. Large title lines and multi-word lines never enter this grouping.
+    """
+    result = []
+    used: set[int] = set()
+    eligible = [
+        tr
+        for tr in tracks
+        if tr["value"]["box"][3] <= height * 0.04
+        and all(
+            len(k["text"].split()) == 1 and "number" not in k
+            for k in tr["value"]["keys"]
+        )
+    ]
+    for root in sorted(tracks, key=lambda tr: tr["value"]["box"][1]):
+        if id(root) in used:
+            continue
+        chain = [root]
+        if root in eligible:
+            while True:
+                x, y, w, h = chain[-1]["value"]["box"]
+                candidates = [
+                    tr
+                    for tr in eligible
+                    if id(tr) not in used
+                    and tr not in chain
+                    and abs(tr["value"]["box"][0] - x) <= h
+                    and 0 <= tr["value"]["box"][1] - y - h <= h * 0.9
+                    and 0.6 <= tr["value"]["box"][3] / h <= 1.7
+                    and max(root["t0"], tr["t0"]) <= min(root["t1"], tr["t1"])
+                ]
+                if not candidates:
+                    break
+                chain.append(min(candidates, key=lambda tr: tr["value"]["box"][1]))
+        if len(chain) < 3:
+            result.append(root)
+            continue
+        samples: dict[float, list[JSON]] = {}
+        for tr in chain:
+            used.add(id(tr))
+            for key in tr["value"]["keys"]:
+                samples.setdefault(key["t"], []).append(key)
+        keys = []
+        for t, rows in sorted(samples.items()):
+            rows.sort(key=lambda k: k["box"][1])
+            left = min(k["box"][0] for k in rows)
+            top = min(k["box"][1] for k in rows)
+            box = [
+                left,
+                top,
+                max(k["box"][0] + k["box"][2] for k in rows) - left,
+                max(k["box"][1] + k["box"][3] for k in rows) - top,
+            ]
+            keys.append(
+                dict(
+                    rows[0],
+                    t=t,
+                    text=" ".join(k["text"] for k in rows),
+                    box=box,
+                    confidence=min(k["confidence"] for k in rows),
+                )
+            )
+        root["value"]["keys"] = keys
+        root["value"]["box"] = max(
+            (k["box"] for k in keys), key=lambda b: b[2] * b[3]
+        ).copy()
+        root["t0"], root["t1"] = keys[0]["t"], keys[-1]["t"]
+        root["evidence"]["frames"] = [k["t"] for k in keys]
+        root["evidence"]["metric"]["samples"] = len(keys)
+        root["limitations"].append(
+            "Three or more adjacent small single-word rows are grouped geometrically; independent stacked single-word labels can be ambiguous."
+        )
+        result.append(root)
+    return result
+
+
+def _graphic_ink_pose(
+    a: np.ndarray, b: np.ndarray, box: list[int], minimum_iou: float = 0.9
+) -> list[int] | None:
+    """Register graphic glyph ink within 24px and 2% scale; require IoU >=.90.
+
+    This registration is never used for photographic content: moving printed
+    words must not gain overlay identity by following the background camera.
+    """
+    x, y, w, h = box
+    pad = min(24, max(6, round(h * 0.8)))
+    left, top = max(0, x - pad), max(0, y - pad)
+    first = a[y : y + h, x : x + w]
+    second = b[top : min(b.shape[0], y + h + pad), left : min(b.shape[1], x + w + pad)]
+    if not first.size or not second.size:
+        return None
+    masks = []
+    for crop in (first, second):
+        gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
+        _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        if np.mean(ink > 0) > 0.5:
+            ink = 255 - ink
+        masks.append((ink > 0).astype(np.float32))
+    reference, search = masks
+    best_score, best_box = minimum_iou, None
+    for scale in (1.0, 0.98, 1.02):
+        tw, th = round(w * scale), round(h * scale)
+        if min(tw, th) < 1 or tw > search.shape[1] or th > search.shape[0]:
+            continue
+        template = cv2.resize(reference, (tw, th), interpolation=cv2.INTER_NEAREST)
+        overlap = cv2.matchTemplate(search, template, cv2.TM_CCORR)
+        integral = cv2.integral(search)
+        areas = (
+            integral[th:, tw:]
+            - integral[:-th, tw:]
+            - integral[th:, :-tw]
+            + integral[:-th, :-tw]
+        )
+        scores = overlap / np.maximum(1.0, float(template.sum()) + areas - overlap)
+        row, column = np.unravel_index(np.argmax(scores), scores.shape)
+        score = float(scores[row, column])
+        if score >= best_score:
+            best_score, best_box = score, [left + int(column), top + int(row), tw, th]
+    return best_box
+
+
+def _join_line_observations(tracks: list[JSON]) -> list[JSON]:
+    """Merge equal readings only when their observed sample ranges overlap."""
+    consolidated: list[JSON] = []
+    for tr in tracks:
+        own = {k["t"]: k for k in tr["value"]["keys"]}
+        existing = next(
+            (
+                other
+                for other in consolidated
+                if max(
+                    (
+                        re.sub(r"\W", "", k["text"].casefold())
+                        for k in other["value"]["keys"]
+                    ),
+                    key=len,
+                )
+                == max(
+                    (
+                        re.sub(r"\W", "", k["text"].casefold())
+                        for k in tr["value"]["keys"]
+                    ),
+                    key=len,
+                )
+                and (
+                    any(
+                        k["t"] in own
+                        and _overlap(k["box"], own[k["t"]]["box"]) > 0.7
+                        and _area_ratio(k["box"], own[k["t"]]["box"]) > 0.6
+                        for k in other["value"]["keys"]
+                    )
+                    or (
+                        0 < max(tr["t0"] - other["t1"], other["t0"] - tr["t1"]) <= 0.55
+                        and _overlap(tr["value"]["box"], other["value"]["box"]) > 0.7
+                        and _area_ratio(tr["value"]["box"], other["value"]["box"]) > 0.6
+                    )
+                )
+            ),
+            None,
+        )
+        if existing is None:
+            consolidated.append(tr)
+            continue
+        merged = {k["t"]: k for k in existing["value"]["keys"]}
+        for t, key in own.items():
+            if t not in merged or key["confidence"] > merged[t]["confidence"]:
+                merged[t] = key
+        existing["value"]["keys"] = [merged[t] for t in sorted(merged)]
+        existing["t0"], existing["t1"] = min(merged), max(merged)
+        existing["evidence"]["frames"] = sorted(merged)
+        existing["evidence"]["metric"]["samples"] = len(merged)
+    return consolidated
+
+
+def _merge_concurrent_text(tracks: list[JSON]) -> list[JSON]:
+    """Unify overlapping observations of one line and retain dropout readings."""
+
+    def norm(text: str) -> str:
+        return "".join(text.casefold().split())
+
+    def iou(a: list[int], b: list[int]) -> float:
+        intersection = _overlap(a, b) * min(a[2] * a[3], b[2] * b[3])
+        return intersection / max(1, a[2] * a[3] + b[2] * b[3] - intersection)
+
+    def same_line(a: JSON, b: JSON) -> bool:
+        if max(a["t0"], b["t0"]) > min(a["t1"], b["t1"]):
+            return False
+        return any(
+            (iou(x["box"], y["box"]) >= 0.3 or _overlap(x["box"], y["box"]) >= 0.99)
+            and (
+                norm(x["text"]) in norm(y["text"]) or norm(y["text"]) in norm(x["text"])
+            )
+            for x in a["value"]["keys"]
+            for y in b["value"]["keys"]
+        )
+
+    pending = list(tracks)
+    result = []
+    while pending:
+        group = [pending.pop(0)]
+        changed = True
+        while changed:
+            changed = False
+            for tr in list(pending):
+                if any(same_line(tr, other) for other in group):
+                    group.append(tr)
+                    pending.remove(tr)
+                    changed = True
+        root = group[0]
+        observations = [k for tr in group for k in tr["value"]["keys"]]
+        merged: dict[float, JSON] = {}
+        for key in observations:
+            # A contained reading from another concurrent observation does not
+            # become a new glyph pose. Keep the complete line at this instant.
+            fuller = (
+                [
+                    other
+                    for tr in group
+                    if tr["t0"] <= key["t"] <= tr["t1"]
+                    for other in tr["value"]["keys"]
+                    if norm(key["text"]) in norm(other["text"])
+                    and len(norm(key["text"])) < len(norm(other["text"]))
+                    and _overlap(key["box"], other["box"]) >= 0.99
+                ]
+                if len(group) > 1
+                else []
+            )
+            reading = max(
+                fuller,
+                key=lambda k: (len(norm(k["text"])), -abs(k["t"] - key["t"])),
+                default=key,
+            )
+            chosen = dict(reading, t=key["t"], box=reading["box"].copy())
+            old = merged.get(key["t"])
+            if old is None or (len(norm(chosen["text"])), chosen["confidence"]) > (
+                len(norm(old["text"])),
+                old["confidence"],
+            ):
+                merged[key["t"]] = chosen
+        keys = [merged[t] for t in sorted(merged)]
+        for previous, key in zip(keys, keys[1:]):
+            if (
+                (
+                    iou(previous["box"], key["box"]) >= 0.8
+                    or (
+                        # OCR can also return the fragment's crop rather than
+                        # the line envelope. Require overlapping ink colour
+                        # and falling confidence before accepting that drift.
+                        _overlap(previous["box"], key["box"]) >= 0.5
+                        and key["confidence"] < previous["confidence"]
+                        and np.linalg.norm(np.array(key["colour"]) - previous["colour"])
+                        < 32
+                        and len(norm(key["text"])) >= 4
+                    )
+                )
+                and norm(key["text"]) != norm(previous["text"])
+                and norm(key["text"]) in norm(previous["text"])
+            ):
+                key["text"] = previous["text"]
+        root["value"]["keys"] = keys
+        root["t0"], root["t1"] = keys[0]["t"], keys[-1]["t"]
+        left = min(k["box"][0] for k in keys)
+        top = min(k["box"][1] for k in keys)
+        root["value"]["box"] = [
+            left,
+            top,
+            max(k["box"][0] + k["box"][2] for k in keys) - left,
+            max(k["box"][1] + k["box"][3] for k in keys) - top,
+        ]
+        root["evidence"]["frames"] = [k["t"] for k in keys]
+        root["evidence"]["metric"]["samples"] = len(keys)
+        result.append(root)
+    return result
+
+
+def _source_texts(
+    frames: list[np.ndarray],
+    times: list[float],
+    coarse: list[JSON],
+    factor: float,
+    scratch: Path,
+    photographic: bool | None = None,
+    overlay_regions: list[list[int]] | None = None,
+    extra_samples: dict[float, np.ndarray] | None = None,
+) -> list[JSON]:
+    """Discover bounded native pages; independently reread before emitting a line.
+
+    A matching ink mask is evidence of lifetime, not a second OCR observation.
+    Confirmation uses another sample and a consistent reading and envelope.
+    Separate connected runs of ink produce separate appearances.
+    """
+    glyph_cache: dict[tuple[int, tuple[int, ...], str | None], bool] = {}
+
+    def glyph_line(frame: np.ndarray, box: list[int], text: str | None = None) -> bool:
+        token = (id(frame), tuple(box), text)
+        if token not in glyph_cache:
+            glyph_cache[token] = _glyph_line(frame, box, text)
+        return glyph_cache[token]
+
+    crop_cache: dict[tuple[int, tuple[int, ...], bool], list[int]] = {}
+
+    def line_crop(
+        frame: np.ndarray, box: list[int], expand_only: bool = False
+    ) -> list[int]:
+        token = (id(frame), tuple(box), expand_only)
+        if token not in crop_cache:
+            crop_cache[token] = _line_crop(frame, box, expand_only)
+        return crop_cache[token]
+
+    scheduled_times = set(times)
+    if extra_samples:
+        samples = dict(zip(times, frames))
+        samples.update(extra_samples)
+        times = sorted(samples)
+        frames = [samples[t] for t in times]
+    contexts: dict[int, tuple[bool, np.ndarray, bool]] = {}
+
+    def context(i: int) -> tuple[bool, np.ndarray, bool]:
+        if i in contexts:
+            return contexts[i]
+        frame = frames[i]
+        sample = cv2.resize(
+            frame,
+            (
+                min(480, frame.shape[1]),
+                max(1, round(frame.shape[0] * min(1.0, 480 / frame.shape[1]))),
+            ),
+            interpolation=cv2.INTER_NEAREST,
+        )
+        # Flat tiled artwork can have many edges, but most source pixels sit
+        # on uniform paint. Noise in photographed/recorded material does not.
+        centre: np.ndarray = frame[1:-1:4, 1:-1:4].astype(np.int16)
+        local_range = np.maximum.reduce(
+            [
+                np.abs(
+                    centre
+                    - frame[
+                        dy : frame.shape[0] - 2 + dy : 4,
+                        dx : frame.shape[1] - 2 + dx : 4,
+                    ].astype(np.int16)
+                ).max(axis=2)
+                for dy, dx in ((0, 1), (2, 1), (1, 0), (1, 2))
+            ]
+        )
+        illustrated = float(np.mean(local_range <= 6)) > 0.72
+        field = _registration_texture(sample)
+        contexts[i] = (
+            illustrated,
+            field,
+            bool(
+                photographic is True
+                or (photographic is None and not illustrated and np.mean(field) > 0.12)
+            ),
+        )
+        return contexts[i]
+
+    furniture_cache: dict[tuple[int, tuple[int, ...]], bool] = {}
+
+    def furniture(i: int, box: list[int]) -> bool:
+        token = (i, tuple(box))
+        if token not in furniture_cache:
+            furniture_cache[token] = _caption_furniture(frames[i], box)
+        return furniture_cache[token]
+
+    def inside_screen(i: int, box: list[int]) -> bool:
+        region = screen_region(i)
+        return bool(
+            region is not None
+            and _overlap(box, region) >= 0.8
+            and not furniture(i, box)
+        )
+
+    photo_cache: dict[tuple[int, tuple[int, ...]], bool] = {}
+
+    def in_photo(i: int, box: list[int]) -> bool:
+        token = (i, tuple(box))
+        if token not in photo_cache:
+            photo_cache[token] = classify_photo(i, box)
+        return photo_cache[token]
+
+    def classify_photo(i: int, box: list[int]) -> bool:
+        if context(i)[0] and photographic is not True:
+            return False
+        if any(_overlap(box, region) > 0.8 for region in overlay_regions or []):
+            return False
+        if furniture(i, box):
+            return False
+        x, y, w, h = box
+        field = context(i)[1]
+        f = field.shape[1] / frames[i].shape[1]
+        left, top = max(0, x - 2 * h), max(0, y - 2 * h)
+        right, bottom = (
+            min(frames[i].shape[1], x + w + 2 * h),
+            min(frames[i].shape[0], y + h + 2 * h),
+        )
+        # Distributed texture on at least three sides identifies an embedded
+        # photo patch. Isolated glyphs or stacked text rows can texture one or
+        # two sides of a line but do not make its flat surround photographic.
+        rings = [
+            (left, top, right, y - h // 2),
+            (left, y + h + h // 2, right, bottom),
+            (
+                left,
+                max(0, y - h // 2),
+                x - h // 2,
+                min(frames[i].shape[0], y + h + h // 2),
+            ),
+            (
+                x + w + h // 2,
+                max(0, y - h // 2),
+                right,
+                min(frames[i].shape[0], y + h + h // 2),
+            ),
+        ]
+        dense = 0
+        for rx, ry, rr, rb in rings:
+            region = field[
+                max(0, round(ry * f)) : max(0, round(rb * f)),
+                max(0, round(rx * f)) : max(0, round(rr * f)),
+            ]
+            dense += bool(region.size and np.mean(region) > 0.12)
+        if dense < 3:
+            return False
+        # An overlay's stable core can be independent of a moving photo. Static
+        # ink embedded in an otherwise static photographic patch remains content.
+        # A slow pan can change less than two levels between adjacent samples.
+        # Also inspect the next sample before declaring stable overlay ink to
+        # be printed content. Static photographed lettering still has no
+        # independent changing surround at either distance.
+        for j in (i - 1, i + 1, i - 2, i + 2):
+            if 0 <= j < len(frames) and _same_ink(frames[i], frames[j], box):
+                a: np.ndarray = frames[i][top:bottom, left:right].astype(np.int16)
+                b: np.ndarray = frames[j][top:bottom, left:right].astype(np.int16)
+                # Sub-level mean changes still reveal a moving surround:
+                # unchanged core ink must not inherit its photo classification.
+                if np.mean(np.abs(a - b)) > 0.5:
+                    return False
+        return True
+
+    pose_cache: dict[tuple[int, int, tuple[int, ...]], list[int] | None] = {}
+
+    def pose(i: int, j: int, box: list[int]) -> list[int] | None:
+        token = (i, j, tuple(box))
+        if token not in pose_cache:
+            if _same_ink(frames[i], frames[j], box):
+                pose_cache[token] = box.copy()
+            elif (
+                photographic is True
+                or (photographic is None and (context(i)[2] or context(j)[2]))
+                or in_photo(i, box)
+                or in_photo(j, box)
+                or (
+                    box[3] > frames[i].shape[0] * 0.07
+                    and abs(times[i] - times[j]) > 0.3
+                )
+            ):
+                pose_cache[token] = None
+            else:
+                pose_cache[token] = _graphic_ink_pose(frames[i], frames[j], box)
+        return pose_cache[token]
+
+    weak_cache: dict[tuple[int, int, tuple[int, ...]], list[int] | None] = {}
+
+    def proposal(i: int, j: int, box: list[int]) -> list[int] | None:
+        if (
+            photographic is True
+            or (photographic is None and (context(i)[2] or context(j)[2]))
+            or in_photo(i, box)
+            or in_photo(j, box)
+            or (box[3] > frames[i].shape[0] * 0.07 and abs(times[i] - times[j]) > 0.3)
+        ):
+            return None
+        token = (i, j, tuple(box))
+        if token not in weak_cache and len(weak_cache) < 96:
+            weak_cache[token] = _graphic_ink_pose(frames[i], frames[j], box, 0.5)
+        return weak_cache.get(token)
+
+    content_regions: dict[int, list[int] | None] = {}
+
+    def screen_region(i: int) -> list[int] | None:
+        if i not in content_regions:
+            content_regions[i] = _screen_content_region(frames[i], 0.08)
+        return content_regions[i]
+
+    found: list[JSON] = []
+    calls = 0
+    call_lock = Lock()
+    for i in (
+        [0]
+        if photographic is True
+        or (photographic is None and all(context(i)[2] for i in range(len(frames))))
+        else []
+    ):
+        tracks, _ = _line_ocr_tracks([frames[i]], [times[i]], [], scratch)
+        calls += 1
+        found.extend(
+            k
+            for tr in tracks
+            for k in tr["value"]["keys"]
+            if not inside_screen(i, k["box"]) and not in_photo(i, k["box"])
+        )
+
+    def pages(
+        tiles: list[tuple[int, int, int, np.ndarray]], budget: int, psm: int = 11
+    ) -> list[JSON]:
+        nonlocal calls
+        prepared = [
+            (
+                i,
+                x,
+                y,
+                cv2.resize(tile, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC),
+                2,
+            )
+            if tile.shape[0] < 32
+            else (i, x, y, tile, 1)
+            for i, x, y, tile in tiles
+        ]
+        result: list[JSON] = []
+        jobs = []
+        cursor = 0
+        for _ in range(budget):
+            batch: list[tuple[int, int, int, np.ndarray, int]] = []
+            height, width = 0, 0
+            while cursor < len(prepared):
+                item = prepared[cursor]
+                tile = item[3]
+                nh, nw = (
+                    height
+                    + tile.shape[0]
+                    + (
+                        max(40, tile.shape[0])
+                        if tile.shape[0] > frames[0].shape[0] * 0.065
+                        else 40
+                    ),
+                    max(width, tile.shape[1] + 24),
+                )
+                if nh * nw > _SOURCE_PAGE_PIXELS:
+                    if batch:
+                        break
+                    cursor += 1
+                    continue
+                batch.append(item)
+                cursor += 1
+                height, width = nh, nw
+            if not batch:
+                break
+            atlas: np.ndarray = np.full((height, width, 3), 255, np.uint8)
+            offsets = []
+            row = 12
+            for i, left, top, tile, scale in batch:
+                h, w = tile.shape[:2]
+                gray = cv2.cvtColor(tile, cv2.COLOR_RGB2GRAY)
+                _, binary = cv2.threshold(
+                    gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+                )
+                # Pure white surrounds avoid Tesseract classifying rectangular
+                # photo/grey crop backgrounds as figures instead of text.
+                light_text = np.mean(binary > 0) < 0.5
+                if light_text:
+                    binary = 255 - binary
+                border_gray = np.concatenate(
+                    (gray[0], gray[-1], gray[:, 0], gray[:, -1])
+                )
+                if (
+                    photographic is False
+                    and light_text
+                    and h < frames[0].shape[0] * 0.09
+                    and np.std(border_gray) > 10
+                ):
+                    # Local contrast preserves cream serif strokes over a
+                    # shaded poster; one global threshold clips its light end.
+                    binary = 255 - cv2.adaptiveThreshold(
+                        gray,
+                        255,
+                        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                        cv2.THRESH_BINARY,
+                        max(3, min(255, 2 * h + 1)),
+                        -5,
+                    )
+                atlas[row : row + h, 12 : 12 + w] = binary[:, :, None]
+                offsets.append((row, row + h, i, left, top, scale))
+                row += h + (max(40, h) if h > frames[0].shape[0] * 0.065 else 40)
+            jobs.append((atlas, offsets))
+
+        def read_page(job: tuple) -> list[JSON]:
+            # Each worker owns its OCR input; results are consumed in page order.
+            with tempfile.TemporaryDirectory(dir=scratch) as directory:
+                return _line_ocr_tracks([job[0]], [0], [], Path(directory), psm=psm)[0]
+
+        with ThreadPoolExecutor(max_workers=min(4, max(1, len(jobs)))) as pool:
+            readings = list(pool.map(read_page, jobs))
+        with call_lock:
+            calls += len(jobs)
+        for (_, offsets), tracks in zip(jobs, readings):
+            for tr in tracks:
+                for key in tr["value"]["keys"]:
+                    x, y, w, h = key["box"]
+                    offset = next(
+                        (v for v in offsets if v[0] <= y and y + h <= v[1]), None
+                    )
+                    if offset is not None:
+                        row, _, i, left, top, scale = offset
+                        box = [
+                            round((x - 12) / scale) + left,
+                            round((y - row) / scale) + top,
+                            round(w / scale),
+                            round(h / scale),
+                        ]
+                        if (
+                            not glyph_line(frames[i], box, key["text"])
+                            or inside_screen(i, box)
+                            or in_photo(i, box)
+                        ):
+                            continue
+                        result.append(
+                            dict(
+                                key,
+                                t=times[i],
+                                box=box,
+                                colour=_glyph_colour(frames[i], box),
+                                size_px=h / scale,
+                            )
+                        )
+        return result
+
+    seen = [(times.index(k["t"]), k["box"]) for k in found]
+    tiles = []
+    large_tiles = []
+    # Native crops can join an existing analysis track without creating a new
+    # unconfirmed track. Read its first and last large-line poses, not every key.
+    for tr in coarse:
+        dynamic = (
+            tr["value"]["type"] == "counter"
+            and len({k.get("number") for k in tr["value"]["keys"]}) > 2
+        )
+        if dynamic or any("%" in key["text"] for key in tr["value"]["keys"]):
+            continue
+        keys = tr["value"]["keys"]
+        first = min(range(len(times)), key=lambda j: abs(times[j] - keys[0]["t"]))
+        indices = sorted(
+            set(
+                [
+                    max(
+                        (
+                            j
+                            for j in range(first)
+                            if times[j] in scheduled_times
+                            and times[j] <= times[first] - 0.9
+                        ),
+                        default=0,
+                    ),
+                    max(
+                        (
+                            j
+                            for j in range(first)
+                            if times[j] in scheduled_times
+                            and times[j] <= times[first] - 0.4
+                        ),
+                        default=0,
+                    ),
+                    first,
+                    min(range(len(times)), key=lambda j: abs(times[j] - keys[-1]["t"])),
+                ]
+            )
+        )
+        indices = sorted(
+            set(
+                indices
+                + [len(frames) - 1]
+                + [
+                    min(range(len(times)), key=lambda j: abs(times[j] - key["t"]))
+                    for key in keys
+                    if len(key["text"]) < max(len(k["text"]) for k in keys)
+                ]
+            )
+        )
+        for i in indices:
+            key = min(keys, key=lambda k: abs(k["t"] - times[i]))
+            box = [round(v / factor) for v in key["box"]]
+            x, y, w, h = line_crop(frames[i], box, expand_only=photographic is False)
+            large_tiles.append((i, x, y, frames[i][y : y + h, x : x + w]))
+    for i, frame in enumerate(frames):
+        if times[i] not in scheduled_times:
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+        detail = cv2.absdiff(gray, cv2.GaussianBlur(gray, (0, 0), 3)) > 20
+        bands = cv2.morphologyEx(
+            detail.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 21), np.uint8)
+        )
+        bright = cv2.morphologyEx(
+            cv2.inRange(frame, (200, 200, 200), (255, 255, 255)),
+            cv2.MORPH_CLOSE,
+            np.ones((1, 41), np.uint8),
+        )
+        band_boxes = []
+        for band_mask in (bands, bright):
+            _, _, stats, _ = cv2.connectedComponentsWithStats(band_mask)
+            band_boxes.extend(
+                [list(map(int, row[:4])) for row in stats[1:] if row[4] >= 40]
+            )
+        # Only boxes are needed here. Building labels==i for every component
+        # allocates and scans an entire source frame once for every small band.
+        for box in band_boxes:
+            x, y, w, h = box
+            if not (
+                9 <= h <= frame.shape[0] * (0.065 if photographic is True else 0.35)
+                and w >= 0.4 * h
+            ):
+                continue
+            if h > frame.shape[0] * 0.065 and (w < 2 * h or not glyph_line(frame, box)):
+                continue
+            if (
+                photographic is not True
+                and w < 1.15 * h
+                and not glyph_line(frame, box, "88")
+            ):
+                continue
+            if inside_screen(i, box) or in_photo(i, box):
+                continue
+            # A moving photo or filmed UI can contain perfectly legible words.
+            # Discovery is for screen-space ink: demand a stable neighbouring
+            # sample before spending OCR budget on the band.
+            if not (extra_samples and photographic is False) and not any(
+                0 <= j < len(frames)
+                and (pose(i, j, box) is not None or proposal(i, j, box) is not None)
+                for j in (
+                    max(
+                        (j for j in range(i) if times[j] in scheduled_times), default=-1
+                    ),
+                    min(
+                        (
+                            j
+                            for j in range(i + 1, len(frames))
+                            if times[j] in scheduled_times
+                        ),
+                        default=len(frames),
+                    ),
+                    i - 1,
+                    i + 1,
+                )
+            ):
+                continue
+            if any(
+                box[0] < old[0] + old[2]
+                and old[0] < box[0] + box[2]
+                and box[1] < old[1] + old[3]
+                and old[1] < box[1] + box[3]
+                and _overlap(box, old) > 0.8
+                and _area_ratio(box, old) > 0.8
+                and pose(j, i, old) is not None
+                for j, old in seen
+            ):
+                continue
+            crop_box = (
+                [
+                    max(0, x - 12),
+                    max(0, y - 3),
+                    min(frame.shape[1], x + w + 12) - max(0, x - 12),
+                    min(frame.shape[0], y + h + 3) - max(0, y - 3),
+                ]
+                if photographic is True or h <= frame.shape[0] * 0.065
+                else line_crop(frame, box, expand_only=True)
+            )
+            left, top, cw, ch = crop_box
+            seen.append((i, box if photographic is True else crop_box))
+            tiles.append((i, left, top, frame[top : top + ch, left : left + cw]))
+    singleton_times = {
+        tr["value"]["keys"][0]["t"] for tr in coarse if len(tr["value"]["keys"]) == 1
+    }
+    large_tiles.sort(
+        key=lambda tile: (
+            not (photographic is False and times[tile[0]] in singleton_times),
+            tile[3].shape[0] * tile[3].shape[1],
+        )
+    )
+    tall = [tile for tile in tiles if tile[3].shape[0] > frames[0].shape[0] * 0.065]
+    small = [tile for tile in tiles if tile[3].shape[0] <= frames[0].shape[0] * 0.065]
+    tall.sort(key=lambda tile: tile[3].shape[0] * tile[3].shape[1])
+    if tall:
+        small.sort(key=lambda tile: tile[3].shape[0] * tile[3].shape[1])
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        batches = [
+            pool.submit(pages, large_tiles, 2),
+            pool.submit(pages, tall, 1),
+            pool.submit(pages, small, 2 if tall else 3),
+        ]
+        discovered = [key for batch in batches for key in batch.result()]
+    # Source readings correct the matching existing key before consensus. Their
+    # observed envelopes remain bounded by the actual line crop.
+    _rescale(coarse, factor)
+    retained = []
+    for tr in coarse:
+        keys = []
+        for key in tr["value"]["keys"]:
+            i = min(range(len(times)), key=lambda j: abs(times[j] - key["t"]))
+            if not inside_screen(i, key["box"]) and not in_photo(i, key["box"]):
+                keys.append(key)
+        if keys:
+            tr["value"]["keys"] = keys
+            tr["t0"], tr["t1"] = keys[0]["t"], keys[-1]["t"]
+            tr["evidence"]["frames"] = [k["t"] for k in keys]
+            tr["evidence"]["metric"]["samples"] = len(keys)
+            retained.append(tr)
+    coarse = retained
+    found.extend(discovered)
+    # Legacy singletons need the same independent confirmation as discoveries.
+    found.extend(
+        dict(k)
+        for tr in coarse
+        if len(tr["value"]["keys"]) == 1
+        for k in tr["value"]["keys"]
+    )
+    for key in found:
+        norm = re.sub(r"\W", "", key["text"].casefold())
+        track_candidates = []
+        for tr in coarse:
+            if tr["value"]["type"] == "counter" and (
+                len({k.get("number") for k in tr["value"]["keys"]}) > 2
+                or any("%" in k["text"] for k in tr["value"]["keys"])
+            ):
+                continue
+            previous = min(tr["value"]["keys"], key=lambda k: abs(k["t"] - key["t"]))
+            old = re.sub(r"\W", "", previous["text"].casefold())
+            if (
+                abs(previous["t"] - key["t"]) <= 0.55
+                and _overlap(previous["box"], key["box"]) > 0.5
+                and 0.6 <= previous["box"][3] / max(1, key["box"][3]) <= 1.7
+                and (
+                    max(
+                        SequenceMatcher(
+                            None, re.sub(r"\W", "", k["text"].casefold()), norm
+                        ).ratio()
+                        for k in tr["value"]["keys"]
+                    )
+                    >= 0.6
+                    or (len(old) >= 4 and old in norm)
+                )
+            ):
+                track_candidates.append((tr, previous))
+        if not track_candidates:
+            continue
+        tr, previous = max(
+            track_candidates, key=lambda v: _overlap(v[1]["box"], key["box"])
+        )
+        if previous["t"] == key["t"]:
+            if _reading_size(key["text"]) >= _reading_size(previous["text"]):
+                previous.update(key)
+        else:
+            tr["value"]["keys"].append(dict(key, box=key["box"].copy()))
+            tr["value"]["keys"].sort(key=lambda k: k["t"])
+            tr["t0"], tr["t1"] = (
+                tr["value"]["keys"][0]["t"],
+                tr["value"]["keys"][-1]["t"],
+            )
+            tr["evidence"]["frames"] = [k["t"] for k in tr["value"]["keys"]]
+            tr["evidence"]["metric"]["samples"] = len(tr["value"]["keys"])
+    _line_consensus(coarse, frames, times)
+
+    # Refine each distinct line once, at a DIFFERENT sample. This both restores
+    # sparse-page omissions and independently verifies the reading. Repeated
+    # discoveries share that work rather than starting another OCR process.
+    seeds: list[tuple[JSON, list[int]]] = []
+    confirmation_tiles = []
+    for key in sorted(found, key=lambda k: len(k["text"]), reverse=True):
+        box = key["box"]
+        i = times.index(key["t"])
+        if box[2] > frames[i].shape[1] * 0.9 or (
+            "number" in key
+            and any(
+                tr["value"]["type"] == "counter"
+                and _overlap(box, tr["value"]["box"]) > 0.5
+                for tr in coarse
+            )
+        ):
+            continue
+        if any(
+            _overlap(box, old["box"]) > 0.7
+            and _area_ratio(box, old["box"]) > 0.7
+            and pose(times.index(old["t"]), i, old["box"]) is not None
+            for old, j in seeds
+        ):
+            continue
+        matched = [
+            j
+            for j in range(len(frames))
+            if times[j] in scheduled_times and pose(i, j, box) is not None
+        ]
+        if len(matched) < 2:
+            matched += [
+                j
+                for j in range(len(frames))
+                if times[j] not in scheduled_times
+                and abs(times[j] - times[i]) <= 0.3
+                and pose(i, j, box) is not None
+            ]
+            matched.sort()
+        scheduled = [j for j in matched if times[j] in scheduled_times]
+        if len(scheduled) >= 2:
+            matched = scheduled
+        observed = None
+        j = next((j for j in matched if j != i), -1)
+        if j >= 0:
+            observed = pose(i, j, box)
+        else:
+            for neighbour in (i + 1, i - 1):
+                if 0 <= neighbour < len(frames):
+                    observed = proposal(i, neighbour, box)
+                    if observed is not None and not in_photo(neighbour, observed):
+                        j = neighbour
+                        matched = sorted(set(matched + [j]))
+                        break
+        if observed is None and extra_samples:
+            # A short or kinetic line need not retain an identical ink mask.
+            # Reread its envelope at a distinct in-shot instant; only matching
+            # text and measured boxes below can turn this proposal into keys.
+            j = min(
+                (
+                    j
+                    for j in range(len(times))
+                    if times[j] in extra_samples
+                    and 0 < abs(times[j] - key["t"]) <= 0.3
+                    and not inside_screen(j, box)
+                    and not in_photo(j, box)
+                ),
+                key=lambda j: abs(times[j] - key["t"]),
+                default=-1,
+            )
+            if j >= 0:
+                observed = box.copy()
+                matched = sorted(set(matched + [j]))
+        if observed is None:
+            continue
+        crop = (
+            line_crop(frames[j], observed, expand_only=photographic is False)
+            if box[3] < frames[j].shape[0] * 0.07
+            else [max(0, box[0] - 8), max(0, box[1] - 6), box[2] + 16, box[3] + 12]
+        )
+        x, y, w, h = crop
+        confirmation_tiles.append((j, x, y, frames[j][y : y + h, x : x + w]))
+        seeds.append((key, matched))
+    confirmations = pages(confirmation_tiles, SOURCE_OCR_CALL_CAP - calls, psm=6)
+    full = []
+    for key, matched in seeds:
+        candidates = [
+            k
+            for k in confirmations
+            if k["t"] != key["t"]
+            and _overlap(
+                pose(times.index(key["t"]), times.index(k["t"]), key["box"])
+                or key["box"],
+                k["box"],
+            )
+            > 0.5
+            and (
+                SequenceMatcher(
+                    None, key["text"].casefold(), k["text"].casefold()
+                ).ratio()
+                >= 0.7
+                or (
+                    len(re.sub(r"\W", "", key["text"])) >= 4
+                    and re.sub(r"\W", "", key["text"].casefold())
+                    in re.sub(r"\W", "", k["text"].casefold())
+                )
+            )
+        ]
+        if not candidates:
+            continue
+        best = max(
+            [key] + candidates,
+            key=lambda k: (_reading_size(k["text"]), k["confidence"]),
+        )
+        if photographic is False and key["box"][3] > frames[0].shape[0] * 0.07:
+            # A revealing title can settle into a different pose. Prefer the
+            # independently read pose whose ink persists at scheduled samples.
+            best = max(
+                [key] + candidates,
+                key=lambda k: (
+                    _reading_size(k["text"]),
+                    sum(
+                        _same_ink(frames[times.index(k["t"])], frames[j], k["box"])
+                        for j in range(len(times))
+                        if times[j] in scheduled_times
+                    ),
+                    k["confidence"],
+                ),
+            )
+            stable = [
+                j
+                for j in range(len(times))
+                if times[j] in scheduled_times
+                and pose(times.index(best["t"]), j, best["box"]) is not None
+            ]
+            matched = sorted(set(matched + stable))
+        observations = {times.index(k["t"]): k for k in [key] + candidates}
+        # A longer crop reading must also have persistent ink at both readings.
+        complete = {j: pose(times.index(best["t"]), j, best["box"]) for j in matched}
+        runs: list[list[int]] = []
+        for j in matched:
+            if not runs or times[j] - times[runs[-1][-1]] > 0.55:
+                runs.append([])
+            runs[-1].append(j)
+        for run in runs:
+            if len(run) < 2:
+                continue
+            keys = []
+            for j in run:
+                observed = complete[j]
+                reading = best if observed is not None else observations.get(j, key)
+                if observed is None:
+                    observed = (
+                        reading["box"].copy()
+                        if reading["t"] == times[j]
+                        else pose(times.index(reading["t"]), j, reading["box"])
+                    )
+                if observed is None:
+                    continue
+                keys.append(dict(reading, t=times[j], box=observed))
+            if len(keys) < 2:
+                continue
+            full.append(
+                _finding(
+                    "text",
+                    keys[0]["t"],
+                    keys[-1]["t"],
+                    dict(type="text", box=best["box"].copy(), keys=keys),
+                    "source-resolution confirmed line discovery; independent second-sample OCR; contiguous core ink",
+                    [k["t"] for k in keys],
+                    dict(samples=len(keys)),
+                    best["confidence"],
+                    [
+                        "Native OCR is bounded to eight page calls per shot, each changed-band page at most two million pixels; excess candidate bands can be missed.",
+                        "Independent readings require similarity >=0.70 and box containment >=0.50; ink IoU >=0.90 measures contiguous lifetime at 2fps.",
+                    ],
+                )
+            )
+    full = _join_line_observations(full)
+    for tr in coarse:
+        replacements = [
+            v
+            for v in full
+            if _overlap(tr["value"]["box"], v["value"]["box"]) > 0.5
+            and tr["t0"] <= v["t1"]
+            and v["t0"] <= tr["t1"]
+            and 0.6 <= tr["value"]["box"][3] / max(1, v["value"]["box"][3]) <= 1.7
+        ]
+        if tr["value"]["type"] == "counter" or not replacements:
+            continue
+        target = replacements[0]
+        merged: dict[float, JSON] = {}
+        for key in tr["value"]["keys"] + target["value"]["keys"]:
+            if key["t"] not in merged or (len(key["text"]), key["confidence"]) > (
+                len(merged[key["t"]]["text"]),
+                merged[key["t"]]["confidence"],
+            ):
+                merged[key["t"]] = key
+        target["value"]["keys"] = [merged[t] for t in sorted(merged)]
+        target["t0"], target["t1"] = min(merged), max(merged)
+        target["evidence"]["frames"] = sorted(merged)
+        target["evidence"]["metric"]["samples"] = len(merged)
+        tr["value"]["keys"] = []
+    coarse = [tr for tr in coarse if tr["value"]["keys"]]
+    full = _join_line_observations(full)
+    _line_consensus(full, frames, times)
+    result = _join_line_observations(
+        coarse + _small_word_labels(full, frames[0].shape[0])
+    )
+    for fragment in list(result):
+        if (
+            fragment["value"]["type"] == "counter"
+            or len(fragment["value"]["keys"]) != 1
+        ):
+            continue
+        key = fragment["value"]["keys"][0]
+        candidate = next(
+            (
+                tr
+                for tr in result
+                if tr is not fragment
+                and tr["value"]["type"] != "counter"
+                and len(tr["value"]["keys"]) > 1
+                and tr["t0"] < key["t"] < tr["t1"]
+                and all(k["t"] != key["t"] for k in tr["value"]["keys"])
+                and any(
+                    _overlap(k["box"], key["box"]) > 0.7
+                    and 0.65 <= k["box"][3] / key["box"][3] <= 1.6
+                    and np.linalg.norm(np.array(k["colour"]) - key["colour"]) < 40
+                    for k in tr["value"]["keys"]
+                )
+            ),
+            None,
+        )
+        if candidate is not None:
+            candidate["value"]["keys"].append(key)
+            candidate["value"]["keys"].sort(key=lambda k: k["t"])
+            fragment["value"]["keys"] = []
+    bounded = []
+    width = frames[0].shape[1]
+    for tr in result:
+        keys = [
+            k
+            for k in tr["value"]["keys"]
+            if not (
+                k["box"][2] > 0.75 * width
+                and (k["box"][0] <= 1 or k["box"][0] + k["box"][2] >= width - 1)
+            )
+        ]
+        if len(keys) < 2:
+            continue
+        tr["value"]["keys"] = keys
+        tr["t0"], tr["t1"] = keys[0]["t"], keys[-1]["t"]
+        tr["evidence"]["frames"] = [k["t"] for k in keys]
+        tr["evidence"]["metric"]["samples"] = len(keys)
+        left = min(k["box"][0] for k in keys)
+        top = min(k["box"][1] for k in keys)
+        tr["value"]["box"] = [
+            left,
+            top,
+            max(k["box"][0] + k["box"][2] for k in keys) - left,
+            max(k["box"][1] + k["box"][3] for k in keys) - top,
+        ]
+        bounded.append(tr)
+    result = []
+    for tr in bounded:
+        box = tr["value"]["box"]
+        norm = max(
+            (re.sub(r"\W", "", k["text"].casefold()) for k in tr["value"]["keys"]),
+            key=len,
+        )
+        cropped_copy = any(
+            other is not tr
+            and other["t0"] <= tr["t0"]
+            and tr["t1"] <= other["t1"]
+            and 0.65 < box[3] / max(1, other["value"]["box"][3]) < 0.9
+            and abs(box[0] - other["value"]["box"][0]) < box[3] * 0.3
+            and abs(box[2] - other["value"]["box"][2]) < box[2] * 0.12
+            and box[3] < abs(box[1] - other["value"]["box"][1]) < box[3] * 2
+            and max(
+                SequenceMatcher(
+                    None, norm, re.sub(r"\W", "", k["text"].casefold())
+                ).ratio()
+                for k in other["value"]["keys"]
+            )
+            >= 0.5
+            for other in bounded
+        )
+        covered_fragment = any(
+            other is not tr
+            and other["t0"] <= tr["t0"]
+            and tr["t1"] <= other["t1"]
+            and _overlap(box, other["value"]["box"]) > 0.8
+            and _area_ratio(box, other["value"]["box"]) < 0.75
+            and 0.6 < box[3] / max(1, other["value"]["box"][3]) < 1.7
+            and len(norm) >= 3
+            and any(
+                norm in re.sub(r"\W", "", k["text"].casefold())
+                for k in other["value"]["keys"]
+            )
+            for other in bounded
+        )
+        if not cropped_copy and not covered_fragment:
+            result.append(tr)
+    # Reclassify perspective graph captures without changing the discovery
+    # atlas or displacing existing lines from its bounded page budget.
+    graph_regions: dict[int, list[int] | None] = {}
+
+    def graph_region(i: int) -> list[int] | None:
+        if i not in graph_regions:
+            graph_regions[i] = screen_region(i) or _screen_content_region(frames[i])
+        return graph_regions[i]
+
+    retained = []
+    obscured = set()
+    for tr in result:
+        rejected = [
+            times.index(k["t"])
+            for k in tr["value"]["keys"]
+            if _inside_screen(
+                frames[times.index(k["t"])], k["box"], graph_region(times.index(k["t"]))
+            )
+        ]
+        if rejected:
+            obscured.update(rejected)
+        else:
+            retained.append(tr)
+    if obscured and calls < SOURCE_OCR_CALL_CAP:
+        caption_tiles = []
+        for i in sorted(obscured):
+            frame = frames[i]
+            high = frame.max(axis=2)
+            low = frame.min(axis=2)
+            saturated = ((high - low) > 60).astype(np.uint8)
+            # Thin graph curves can touch a pill and give their connected
+            # component a full-height box. Remove those strokes first.
+            edge = max(3, round(frame.shape[0] * 0.01))
+            saturated = cv2.morphologyEx(
+                saturated, cv2.MORPH_OPEN, np.ones((edge, edge), np.uint8)
+            )
+            _, _, components, _ = cv2.connectedComponentsWithStats(saturated)
+            for component in components[1:]:
+                x, y, w, h, area = map(int, component)
+                box = [x, y, w, h]
+                if h >= frame.shape[0] * 0.02 and w >= h * 1.5 and area >= w * h * 0.5:
+                    # Stay inside the opaque fill: its rounded edge and the
+                    # graph behind it must not enter the text threshold.
+                    inset = max(2, h // 4)
+                    x, y, w, h = x + inset, y + inset, w - 2 * inset, h - 2 * inset
+                    caption_tiles.append((i, x, y, frame[y : y + h, x : x + w]))
+        readings = pages(caption_tiles, SOURCE_OCR_CALL_CAP - calls, psm=6)
+        captions = []
+        for key in readings:
+            captions.append(
+                _finding(
+                    "text",
+                    key["t"],
+                    key["t"],
+                    dict(type="text", box=key["box"].copy(), keys=[key]),
+                    "independent caption reads above classified screen content",
+                    [key["t"]],
+                    dict(samples=1),
+                    key["confidence"],
+                    [],
+                )
+            )
+        retained.extend(
+            tr
+            for tr in _join_line_observations(captions)
+            if len(tr["value"]["keys"]) > 1
+        )
+    result = _merge_concurrent_text(retained)
+    _rescale(result, 1 / factor)
+    return result
 
 
 def _size_segments(keys: list[JSON]) -> list[JSON]:
@@ -3297,6 +5240,8 @@ def measure(
     scratch_root = Path(__file__).resolve().parents[2] / "_tmp"
     scratch_root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch_root) as tmp:
+        prepared: list[JSON] = []
+        native_numbers: list[int] = []
         for a, b in zip(boundaries, boundaries[1:]):
             shot_frames = frames[a:b]
             shot_times = times[a:b]
@@ -3321,49 +5266,47 @@ def measure(
                             type="possible fade / sustained luminance ramp",
                         )
                     )
-            findings.append(
-                _finding(
-                    "shot",
-                    t0,
-                    t1,
-                    dict(
-                        start_frame=rows[a]["frame"],
-                        gradual_transitions=gradual,
-                        element_changes=[
-                            change for change in lighting if t0 < change["t"] < t1
-                        ],
-                    ),
-                    "ffmpeg scene score >=0.30 or difference impulse with similarity break; normalised edge veto; <3-frame separate-view test; sustained luminance ramps",
-                    shot_times,
-                    dict(
-                        scores=rows[a:b],
-                        cut_threshold=0.3,
-                        cut_evidence=breaks.get(a, {}),
-                    ),
-                    0.95,
-                    [
-                        "Normalised edge cosine >=0.82 and bidirectional support >=0.75 identify lighting changes; rapid motion and gradual flags remain heuristic.",
-                        *(
-                            [
-                                f"Boundary at frame {rows[a]['frame']} ({t0:.6f}s) is ambiguous: low-texture graphics can represent an element change or a different view; retained as a cut from the available evidence."
-                            ]
-                            if a in breaks
-                            and min(
-                                float(_texture(frames[a - 1]).mean()),
-                                float(_texture(frames[a]).mean()),
-                            )
-                            < 0.15
-                            else []
-                        ),
-                        *[
-                            f"Ambiguous scene-score flag at frame {rows[i]['frame']} ({times[i]:.6f}s): persistent background supports a foreground element change rather than a cut."
-                            for i in range(max(1, a), b)
-                            if rows[i]["score"] >= 0.3
-                            and i not in breaks
-                            and not any(first <= i <= last for first, last in spans)
-                        ],
+            shot_finding = _finding(
+                "shot",
+                t0,
+                t1,
+                dict(
+                    start_frame=rows[a]["frame"],
+                    gradual_transitions=gradual,
+                    element_changes=[
+                        change for change in lighting if t0 < change["t"] < t1
                     ],
-                )
+                ),
+                "ffmpeg scene score >=0.30 or difference impulse with similarity break; normalised edge veto; <3-frame separate-view test; sustained luminance ramps",
+                shot_times,
+                dict(
+                    scores=rows[a:b],
+                    cut_threshold=0.3,
+                    cut_evidence=breaks.get(a, {}),
+                ),
+                0.95,
+                [
+                    "Normalised edge cosine >=0.82 and bidirectional support >=0.75 identify lighting changes; rapid motion and gradual flags remain heuristic.",
+                    *(
+                        [
+                            f"Boundary at frame {rows[a]['frame']} ({t0:.6f}s) is ambiguous: low-texture graphics can represent an element change or a different view; retained as a cut from the available evidence."
+                        ]
+                        if a in breaks
+                        and min(
+                            float(_texture(frames[a - 1]).mean()),
+                            float(_texture(frames[a]).mean()),
+                        )
+                        < 0.15
+                        else []
+                    ),
+                    *[
+                        f"Ambiguous scene-score flag at frame {rows[i]['frame']} ({times[i]:.6f}s): persistent background supports a foreground element change rather than a cut."
+                        for i in range(max(1, a), b)
+                        if rows[i]["score"] >= 0.3
+                        and i not in breaks
+                        and not any(first <= i <= last for first, last in spans)
+                    ],
+                ],
             )
             # Dense frames retain onset precision; camera/overlay analysis is sampled at 2 fps plus shot end.
             sample = [0] + [
@@ -3390,7 +5333,9 @@ def measure(
             camera_mask = camera_exclusions(sf, mask)
             keys, metric, limits = camera(sf, st, camera_mask)
             _refine_alpha(sf, keys, boxes)
-            texts, status = ocr_tracks(sf, st, [v["box"] for v in boxes], Path(tmp))
+            readings: dict[tuple, str] = {}
+            ocr_boxes = [v["box"].copy() for v in boxes]
+            texts, status = ocr_tracks(sf, st, ocr_boxes, Path(tmp), readings)
             shapes, sprites = events(
                 shot_frames,
                 shot_times,
@@ -3419,8 +5364,81 @@ def measure(
             for item in layout:
                 item["limitations"] += layout_status["limitations"]
             shapes += layout
+            needs_source = bool(shutil.which("tesseract")) and factor < 0.5
+            confirmation_samples = (
+                sorted(
+                    {
+                        min(
+                            range(len(shot_times)),
+                            key=lambda j: abs(shot_times[j] - (stt + 0.25)),
+                        )
+                        for stt in st
+                        if stt + 0.25 < t1
+                    }
+                    - set(sample)
+                )
+                if needs_source
+                else []
+            )
+            text_samples = (
+                sorted(set(sample + confirmation_samples)) if needs_source else []
+            )
+            wanted = _source_frame_indices(
+                rows[a:b], boxes, shapes, texts, text_samples
+            )
+            native_numbers.extend(rows[a + i]["frame"] for i in wanted)
+            prepared.append(
+                dict(
+                    a=a,
+                    b=b,
+                    shot=shot_finding,
+                    sample=sample,
+                    confirmation_samples=confirmation_samples,
+                    wanted=wanted,
+                    text_samples=text_samples,
+                    boxes=boxes,
+                    shapes=shapes,
+                    sprites=sprites,
+                    keys=keys,
+                    metric=metric,
+                    limits=limits,
+                    texts=texts,
+                    status=status,
+                    readings=readings,
+                    ocr_boxes=ocr_boxes,
+                )
+            )
+        # A single ordered stream serves every shot. Only the current shot's OCR
+        # pages are retained; parser-limited selections still split in decode_selected.
+        native_frames = (
+            decode_selected(Path(path), stream, native_numbers)
+            if native_numbers
+            else iter(())
+        )
+        for shot in prepared:
+            a, b = shot["a"], shot["b"]
+            shot_times = times[a:b]
+            t0, t1 = shot["shot"]["t0"], shot["shot"]["t1"]
+            findings.append(shot["shot"])
+            sample, confirmation_samples = shot["sample"], shot["confirmation_samples"]
+            sf, st = [frames[a + i] for i in sample], [times[a + i] for i in sample]
+            boxes, shapes, sprites = shot["boxes"], shot["shapes"], shot["sprites"]
+            keys, metric, limits = shot["keys"], shot["metric"], shot["limits"]
+            texts, status = shot["texts"], shot["status"]
+            readings, ocr_boxes = shot["readings"], shot["ocr_boxes"]
+            full_samples: dict[int, np.ndarray] = {}
             source_geometry(
-                Path(path), stream, rows[a:b], factor, boxes, shapes, keys, texts
+                Path(path),
+                stream,
+                rows[a:b],
+                factor,
+                boxes,
+                shapes,
+                keys,
+                texts,
+                shot["text_samples"],
+                full_samples,
+                islice(native_frames, len(shot["wanted"])),
             )
             shapes = [
                 shape
@@ -3486,10 +5504,34 @@ def measure(
                         ],
                     )
                 )
+            if full_samples:
+                refined, _ = _line_ocr_tracks(
+                    sf, st, ocr_boxes, Path(tmp), whole_frame=False, readings=readings
+                )
+                texts = _source_texts(
+                    [full_samples[i] for i in sample],
+                    st,
+                    refined,
+                    factor,
+                    Path(tmp),
+                    photographic=bool(metric["identifiable"]),
+                    overlay_regions=[
+                        [round(v / factor) for v in box["box"]] for box in boxes
+                    ],
+                    extra_samples={
+                        shot_times[i]: full_samples[i] for i in confirmation_samples
+                    },
+                )
+                status["source_ocr_call_cap"] = SOURCE_OCR_CALL_CAP
             statuses.append(dict(t0=t0, t1=t1, **status))
+            texts = [tr for tr in texts if len(tr["value"]["keys"]) > 1]
             regions += texts + shapes + sprites
             _rescale(regions, factor)
             findings += regions
+            # Do not carry native OCR frames into the next shot's segmentation.
+            full_samples.clear()
+        # Exhaust the stream so ffmpeg exit status is checked after its last yield.
+        next(native_frames, None)
     # Audio decoding uses source time; all evidence times use the interval clock.
     sound = audio(Path(path), start, end - start, audio_streams, asr_model)
     sound["t0"], sound["t1"] = 0, end - start
