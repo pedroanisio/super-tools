@@ -1047,9 +1047,12 @@ def _structure(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
     masks = []
     for frame in (a, b):
         gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY).astype(np.float32)
-        magnitude = cv2.magnitude(
-            cv2.Sobel(gray, cv2.CV_32F, 1, 0), cv2.Sobel(gray, cv2.CV_32F, 0, 1)
-        )
+        dx = cv2.Sobel(gray, cv2.CV_32F, 1, 0)
+        dy = cv2.Sobel(gray, cv2.CV_32F, 0, 1)
+        # OpenCV magnitude's sqrt approximation can depend on destination
+        # buffer alignment, changing the edge maps for identical pixels.
+        # Elementwise arithmetic and sqrt give each pixel the same operations.
+        magnitude = np.sqrt(dx * dx + dy * dy)
         maps.append(magnitude)
         masks.append(
             (magnitude > max(5, np.percentile(magnitude, 99.5) * 0.12)).astype(np.uint8)
