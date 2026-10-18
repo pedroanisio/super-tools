@@ -536,6 +536,40 @@ class EvidenceTests(Base):
                 load_evidence(self.write_evidence(document))
             self.assertEqual(ctx.exception.code, "invalid_evidence")
 
+    def test_inversions_are_typed_and_validated(self):
+        # V1g-e: measure reports a frame whose colours are the negative of its
+        # neighbours (a lighting flash) as an inversion of the shot, one entry
+        # per frame with the mean absolute error of the negative match.
+        document = evidence_document()
+        shot = [f for f in document["findings"] if f["kind"] == "shot"][1]
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(ev.shots[1].inversions, ())
+        shot["value"]["inversions"] = [
+            dict(t0=1.25, t1=1.3333, mae=0.8),
+            dict(t0=1.3333, t1=1.4167, mae=1.5),
+        ]
+        ev = load_evidence(self.write_evidence(document))
+        self.assertEqual(
+            ev.shots[1].inversions,
+            (R.Inversion(1.25, 1.3333, 0.8), R.Inversion(1.3333, 1.4167, 1.5)),
+        )
+        bad_lists = (
+            [dict(t0=1.3, t1=1.25, mae=0.8)],
+            [dict(t0=0.5, t1=1.25, mae=0.8)],
+            [dict(t0=1.9, t1=2.5, mae=0.8)],
+            [dict(t0="late", t1=1.3, mae=0.8)],
+            [dict(t0=1.25, t1=1.3, mae=-0.1)],
+            [dict(t0=1.25, t1=1.3, mae=float("nan"))],
+            [dict(t0=1.25, t1=1.3)],
+            [dict(t0=1.25, t1=1.4, mae=0.8), dict(t0=1.3, t1=1.5, mae=0.8)],
+            "flash",
+        )
+        for bad in bad_lists:
+            shot["value"]["inversions"] = bad
+            with self.assertRaises(RecreateError, msg=repr(bad)) as ctx:
+                load_evidence(self.write_evidence(document))
+            self.assertEqual(ctx.exception.code, "invalid_evidence")
+
     def test_unidentifiable_camera_keeps_the_shot_still(self):
         document = evidence_document()
         camera = document["findings"][3]["value"]
@@ -1043,9 +1077,13 @@ class AuthorTests(Base):
         shape_value: dict | None = None,
         source: Path | None = None,
         sprite: dict | None = None,
+        shot_value: dict | None = None,
     ) -> tuple[str, R.Author, Plan]:
         source = source or self.source()
         document = evidence_document(rights=rights, source=str(source))
+        if shot_value is not None:
+            shot = [f for f in document["findings"] if f["kind"] == "shot"][1]
+            shot["value"].update(shot_value)
         if shape_value is not None:
             shape = next(f for f in document["findings"] if f["kind"] == "shape")
             shape["value"].update(shape_value)
@@ -1732,6 +1770,50 @@ class AuthorTests(Base):
         # Own footage traces the sprite and feathers nothing.
         xml, _, _ = self.build("own", ["native", "native"])
         self.assertNotIn("-feather", xml)
+
+    def test_an_inverted_frame_is_a_white_difference_rect_over_the_shot(self):
+        # The negative frame is the shot's own picture with every colour
+        # inverted, so it is not a second background: a full-frame white
+        # rectangle in difference blend over the inverted frames, last in
+        # the shot so it inverts everything the shot draws, in both modes.
+        for rights in ("own", "third-party"):
+            xml, _, _ = self.build(
+                rights,
+                ["native", "native"],
+                shot_value=dict(
+                    inversions=[
+                        dict(t0=1.25, t1=1.3333, mae=0.8),
+                        dict(t0=1.5, t1=1.5833, mae=1.1),
+                    ]
+                ),
+            )
+            root = ET.fromstring(xml)
+            comp = root.find("composition")
+            children = list(comp)
+            ids = [c.get("id") for c in children]
+            first = next(c for c in children if c.get("id") == "s2-invert1")
+            self.assertEqual(first.get("shape"), "rect", rights)
+            self.assertEqual(
+                (
+                    first.get("x"),
+                    first.get("y"),
+                    first.get("width"),
+                    first.get("height"),
+                ),
+                ("0", "0", "64", "36"),
+            )
+            self.assertEqual(first.get("fill"), "#ffffff")
+            self.assertEqual(first.get("blend"), "difference")
+            self.assertEqual((first.get("start"), first.get("end")), ("1.25", "1.3333"))
+            second = next(c for c in children if c.get("id") == "s2-invert2")
+            self.assertEqual(
+                (second.get("start"), second.get("end")), ("1.5", "1.5833")
+            )
+            # Last in the shot: after every other node of shot 2.
+            shot_nodes = [i for i, n in enumerate(ids) if n and n.startswith("s2-")]
+            self.assertEqual(ids[shot_nodes[-2]], "s2-invert1", ids)
+            self.assertEqual(ids[shot_nodes[-1]], "s2-invert2", ids)
+            self.assertNotIn("s1-invert1", ids)
 
     def test_textured_background_is_a_gradient_paint_with_vector_layers(self):
         frame = np.zeros((36, 64, 3), np.uint8)

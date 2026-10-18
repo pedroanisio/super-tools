@@ -86,7 +86,10 @@ position and scale keys), a measured dissolve or wipe inside a shot becomes a
 second background sampled after the transition and faded in over it (every
 background segment is measured from its representative frame: the sampled
 instant inside it that agrees best with the other sampled instants, since a
-cut can land on a one-frame remnant of the previous shot), camera
+cut can land on a one-frame remnant of the previous shot), a measured run
+of negative frames (a lighting flash reported as `inversions` on the shot)
+becomes a full-frame white rectangle in difference blend over those frames,
+last in the shot so it inverts everything the shot draws, camera
 motion becomes keyframes on a group that holds only the background (panels,
 shapes, sprites and text are measured in frame pixels and keep those
 positions above it), and the

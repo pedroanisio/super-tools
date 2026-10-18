@@ -259,11 +259,22 @@ class Transition:
 
 
 @dataclass(frozen=True)
+class Inversion:
+    """A measured run of frames whose colours are the negative of the shot's
+    (a lighting flash), with the mean absolute error of the negative match."""
+
+    t0: float
+    t1: float
+    mae: float
+
+
+@dataclass(frozen=True)
 class Shot:
     index: int
     t0: float
     t1: float
     transitions: tuple[Transition, ...] = ()
+    inversions: tuple[Inversion, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -547,6 +558,35 @@ def _transitions(raw: Any, t0: float, t1: float) -> tuple[Transition, ...]:
     return tuple(transitions)
 
 
+def _inversions(raw: Any, t0: float, t1: float) -> tuple[Inversion, ...]:
+    """The inverted frames of a shot, ordered, disjoint and inside the shot."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise RecreateError("invalid_evidence", f"inversions must be a list: {raw!r}")
+    inversions: list[Inversion] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise RecreateError(
+                "invalid_evidence", f"inversion must be an object: {item!r}"
+            )
+        a, b = (
+            _time(item.get("t0"), "inversion.t0"),
+            _time(item.get("t1"), "inversion.t1"),
+        )
+        mae = _length(item.get("mae"), "inversion.mae")
+        if not (t0 - 1e-6 <= a < b <= t1 + 1e-6):
+            raise RecreateError(
+                "invalid_evidence", f"inversion {a}-{b} is not inside shot {t0}-{t1}"
+            )
+        if inversions and a < inversions[-1].t1 - 1e-6:
+            raise RecreateError(
+                "invalid_evidence", f"inversion {a}-{b} overlaps the previous one"
+            )
+        inversions.append(Inversion(a, b, mae))
+    return tuple(inversions)
+
+
 def _time(raw: Any, name: str) -> float:
     try:
         value = float(raw)
@@ -606,6 +646,7 @@ def load_evidence(path: Path) -> Evidence:
                         t0,
                         t1,
                         _transitions(f["value"].get("gradual_transitions"), t0, t1),
+                        _inversions(f["value"].get("inversions"), t0, t1),
                     )
                 )
         if not shots:
@@ -2799,6 +2840,26 @@ class Author:
             if not (shot.t0 - 1e-6 <= text.t0 < shot.t1):
                 continue
             count += self._text(assets, comp, shot, text, f"{prefix}-text{j + 1}")
+        # A negative frame is the shot's own picture with every colour
+        # inverted, not a second background: a full-frame white rectangle in
+        # difference blend over the inverted frames, last in the shot so it
+        # inverts everything the shot draws (study mode included: it draws
+        # no pixel of the source).
+        for i, inversion in enumerate(shot.inversions):
+            comp.add_shape(
+                id=f"{prefix}-invert{i + 1}",
+                name=f"inverted frames (lighting flash, mae {inversion.mae:.3g})",
+                shape="rect",
+                x=0,
+                y=0,
+                width=ev.width,
+                height=ev.height,
+                fill="#ffffff",
+                blend="difference",
+                start=round(inversion.t0, 4),
+                end=round(inversion.t1, 4),
+            )
+            count += 1
         return count
 
     def _gradient(

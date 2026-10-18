@@ -46,7 +46,9 @@
 #     edge feathered by an eighth of the box's shorter side scaled by the
 #     share of the sprite that is not its flat colour),
 #     moving regions as vectorized sprites (traced colour layers as path
-#     shapes), a dissolve or wipe inside a shot as a second background faded
+#     shapes), a run of negative frames (a lighting flash) as a full-frame
+#     white rectangle in difference blend over those frames, last in the
+#     shot, a dissolve or wipe inside a shot as a second background faded
 #     in over it (each background measured from the sampled frame that agrees
 #     best with the segment's other sampled frames, never from a one-frame
 #     remnant at the cut), camera motion as keyframes on the background alone (panels,
