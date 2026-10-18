@@ -30,8 +30,9 @@
 #     the trace), OCR text as text assets
 #     in one font per track (the best match over several probed instants, numbers
 #     also tried in tabular figures, letter spacing fitted to the measured width,
-#     each track seated on a still of the asset rendered by scene-render so the
-#     engine's ink lands on the measured ink, OCR variants of one caption merged,
+#     the closest few faces each seated on a still of the asset rendered by
+#     scene-render so the engine's ink lands on the measured ink, and the still
+#     that best reproduces the source crop decides the face; OCR variants of one caption merged,
 #     numeric counters interpolated per frame; study mode draws one envelope
 #     per word, trimmed to its ink and at the ink's share of it),
 #     moving regions as vectorized sprites (traced colour layers as path

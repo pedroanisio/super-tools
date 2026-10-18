@@ -97,6 +97,11 @@ TEXT_SPACING_LIMIT = 0.25
 # placement; a second confirms the letter spacing fitted to the ink width.
 TEXT_SEAT_PASSES = 2
 TEXT_SEAT_MARGIN = 16
+# The preview overlap (IoU of binary masks at the ink height) cannot tell the
+# faces it ranks closest apart, and SSIM can: the best few are each seated on
+# an engine still and the still that best reproduces the source crop over
+# its inpainted plate decides the track's font. Bounded renders per track.
+TEXT_CANDIDATES = 3
 # Study mode draws a text track as envelopes that follow its ink: one cell per
 # run of ink columns separated by a gap wider than STUDY_ENVELOPE_GAP of the
 # inked line height (a word gap, not a letter gap: bold sans letter gaps reach
@@ -1382,18 +1387,41 @@ def match_font(
 ) -> FontMatch:
     """Pick the installed font whose rendering of `text` best overlaps the crop's glyph mask.
 
-    Each font is tried with every feature setting of `text_feature_options`
-    (or only `features` when given), at its natural setting and with the
-    letter spacing that reproduces the measured width, when that spacing lies
-    within TEXT_SPACING_LIMIT em.
+    The first of `rank_fonts`; without a usable ink or a font, a match with
+    no font at a size read from the crop.
     """
+    ranked = rank_fonts(crop, text, colour, fonts, features)
+    if ranked:
+        return ranked[0]
     target = _ink(text_mask(crop, colour))
     if target is None or target[1].h < MIN_TEXT_HEIGHT:
         return FontMatch(None, float(crop.shape[0]) * 0.75, 0.0, 0.0, 0.0)
+    return FontMatch(None, target[1].h * 1.3, -1.0, 0.0, 0.0)
+
+
+def rank_fonts(
+    crop: np.ndarray,
+    text: str,
+    colour: tuple[int, int, int],
+    fonts: list[FontFile],
+    features: str | None = None,
+) -> list[FontMatch]:
+    """Every font's best rendering of `text` against the crop's glyph mask, best first.
+
+    Each font is tried with every feature setting of `text_feature_options`
+    (or only `features` when given), at its natural setting and with the
+    letter spacing that reproduces the measured width, when that spacing lies
+    within TEXT_SPACING_LIMIT em; its best setting is kept. Empty when the
+    crop shows no ink tall enough to set type in.
+    """
+    target = _ink(text_mask(crop, colour))
+    if target is None or target[1].h < MIN_TEXT_HEIGHT:
+        return []
     ink, box = target
     options = text_feature_options(text) if features is None else (features,)
-    best = FontMatch(None, box.h * 1.3, -1.0, 0.0, 0.0)
+    ranked: list[FontMatch] = []
     for font in fonts:
+        best = FontMatch(None, box.h * 1.3, -1.0, 0.0, 0.0)
         for feats in options:
             probe = _glyphs(font, text, 100, feats)
             if probe is None:
@@ -1424,7 +1452,10 @@ def match_font(
                         spacing,
                         ink=box,
                     )
-    return best
+        if best.font is not None:
+            ranked.append(best)
+    ranked.sort(key=lambda m: -m.score)
+    return ranked
 
 
 # --------------------------------------------------------------------------- envelopes
@@ -1506,6 +1537,9 @@ class TextSeat:
     letter_spacing: float
     width_error: float
     passes: int
+    still: np.ndarray = field(
+        compare=False, repr=False, default_factory=lambda: np.zeros((0, 0, 3), np.uint8)
+    )
 
 
 def text_still_scene(attrs: JSON, margin: int) -> bytes:
@@ -1601,7 +1635,53 @@ def seat_text(
             spacing,
             error,
             passes,
+            still,
         )
+
+
+def text_plate(crop: np.ndarray, colour: tuple[int, int, int]) -> np.ndarray:
+    """The crop with its type inpainted away: what lies under the text."""
+    mask = cv2.dilate(text_mask(crop, colour), np.ones((3, 3), np.uint8))
+    return cv2.inpaint(np.ascontiguousarray(crop), mask, 3, cv2.INPAINT_TELEA)
+
+
+def still_fidelity(
+    crop: np.ndarray,
+    still: np.ndarray,
+    colour: tuple[int, int, int],
+    origin: tuple[float, float],
+) -> float:
+    """SSIM of the source crop against the engine's ink composited over the crop's plate.
+
+    The still is a `text_still_scene` render: the text colour over black
+    when the type is light and over white when it is dark, so its grey is the
+    ink coverage. The layer frame, TEXT_SEAT_MARGIN in, is placed at `origin`
+    in crop pixels (rounded to whole pixels, as the still was rendered) and
+    blended in the text colour over `text_plate`; what falls outside the crop
+    is not scored.
+    """
+    margin = TEXT_SEAT_MARGIN
+    grey = cv2.cvtColor(still, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    grey = grey[margin : grey.shape[0] - margin, margin : grey.shape[1] - margin]
+    luma = float(np.dot((0.299, 0.587, 0.114), colour))
+    if sum(colour) >= 384:
+        coverage = grey / max(luma, 1.0)
+    else:
+        coverage = (255.0 - grey) / max(255.0 - luma, 1.0)
+    coverage = np.clip(coverage, 0.0, 1.0)
+    composite: np.ndarray = text_plate(crop, colour).astype(np.float32)
+    h, w = composite.shape[:2]
+    ox, oy = int(round(origin[0])), int(round(origin[1]))
+    x0, y0 = max(0, ox), max(0, oy)
+    x1 = min(w, ox + coverage.shape[1])
+    y1 = min(h, oy + coverage.shape[0])
+    if x1 > x0 and y1 > y0:
+        alpha = coverage[y0 - oy : y1 - oy, x0 - ox : x1 - ox][..., None]
+        window = composite[y0:y1, x0:x1]
+        composite[y0:y1, x0:x1] = (
+            window * (1 - alpha) + np.array(colour, np.float32) * alpha
+        )
+    return ssim_gray(composite.round().astype(np.uint8), crop)
 
 
 # --------------------------------------------------------------------------- plan
@@ -1944,6 +2024,27 @@ def shape_attributes(track: Track, box: Box) -> dict[str, Any]:
         attrs["strokeWidth"] = _num(track.stroke.width)
         attrs["strokePosition"] = "inside"
     return attrs
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A font for a text track: the probed reading it matched best, and how."""
+
+    key: TextKey
+    colour: tuple[int, int, int]
+    match: FontMatch
+
+
+@dataclass(frozen=True)
+class TrackFont:
+    """The ranked font candidates of a track, best preview overlap first."""
+
+    candidates: list[Candidate]
+    probed: int
+
+    @property
+    def best(self) -> Candidate:
+        return self.candidates[0]
 
 
 class Author:
@@ -2610,34 +2711,51 @@ class Author:
         _animate(group, "scaleX", [(k.t, k.box.w / width) for k in keys])
         _animate(group, "scaleY", [(k.t, k.box.h / height) for k in keys])
 
-    def _track_font(
-        self, track: TextTrack
-    ) -> tuple[str, tuple[int, int, int], FontMatch, int]:
-        """One font for a track: the best match over up to FONT_PROBE_KEYS instants.
+    def _track_font(self, track: TextTrack) -> TrackFont:
+        """The font candidates of a track, over up to FONT_PROBE_KEYS instants.
 
         OCR can report a string before its glyphs are fully drawn, or from a
-        clipped box, so the longest readings at distinct instants are probed
-        and the best-scoring match wins. The feature setting (plain or tabular
-        figures) is decided for the whole track by the summed score over the
-        probed instants, because a reading without narrow digits cannot tell
-        the two apart; ties keep the plain setting.
+        clipped box, so the longest readings at distinct instants are probed.
+        The feature setting (plain or tabular figures) is decided for the
+        whole track by the summed score over the probed instants, because a
+        reading without narrow digits cannot tell the two apart; ties keep the
+        plain setting. Fonts are then ranked by their summed score under that
+        setting and the best TEXT_CANDIDATES are the candidates, each with its
+        best-scoring probed reading; a track whose readings show no ink has one
+        candidate without a font.
         """
         chosen = self._probe_keys(track)
-        matches: list[tuple[str, tuple[int, int, int], FontMatch]] = []
+        matches: list[tuple[TextKey, tuple[int, int, int], FontMatch]] = []
         totals: dict[str, float] = {}
         for key in chosen:
             crop = self._key_crop(key)
             colour = text_colour(crop, track.colour)
             text = key.text.strip()
             for features in text_feature_options(text):
-                match = match_font(crop, text, colour, self.fonts, features)
-                matches.append((text, colour, match))
-                totals[features] = totals.get(features, 0.0) + match.score
+                ranked = rank_fonts(crop, text, colour, self.fonts, features)
+                if not ranked:
+                    ranked = [match_font(crop, text, colour, self.fonts, features)]
+                for match in ranked:
+                    matches.append((key, colour, match))
+                totals[features] = totals.get(features, 0.0) + ranked[0].score
         setting = max(totals, key=lambda f: (round(totals[f], 6), f == ""))
-        best = max(
-            (m for m in matches if m[2].features == setting), key=lambda m: m[2].score
+        by_font: dict[
+            FontFile | None, list[tuple[TextKey, tuple[int, int, int], FontMatch]]
+        ] = {}
+        for key, colour, match in matches:
+            if match.features == setting or match.font is None:
+                by_font.setdefault(match.font, []).append((key, colour, match))
+        ranked_fonts = sorted(
+            by_font.items(),
+            key=lambda item: (-sum(m.score for _, _, m in item[1]), item[0] is None),
         )
-        return best[0], best[1], best[2], len(chosen)
+        candidates = [
+            Candidate(*max(entries, key=lambda e: e[2].score))
+            for _, entries in ranked_fonts[:TEXT_CANDIDATES]
+        ]
+        if len(candidates) > 1:
+            candidates = [c for c in candidates if c.match.font is not None]
+        return TrackFont(candidates, len(chosen))
 
     @staticmethod
     def _probe_keys(track: TextTrack) -> list[TextKey]:
@@ -2720,6 +2838,48 @@ class Author:
             attrs.update(font="sans-serif")
         return attrs
 
+    def _seat(self, ident: str, track: TextTrack, candidate: Candidate) -> TextSeat:
+        """Seat a candidate's text asset on an engine still under `ident`."""
+        match = candidate.match
+        assert match.ink is not None and self.engine is not None
+        attrs = self._text_attrs(
+            candidate.key.text.strip(),
+            track.box,
+            match,
+            candidate.colour,
+            match.letter_spacing,
+        )
+        return seat_text(
+            self.engine, self.out, ident, attrs, candidate.colour, match.ink
+        )
+
+    def _seat_candidates(
+        self, ident: str, track: TextTrack, candidates: list[Candidate]
+    ) -> list[tuple[TextSeat, float]]:
+        """Seat every candidate (stills `<ident>-c<n>`) and score each still
+        against the reading it matched, with `still_fidelity`. A candidate
+        whose match carries no ink box cannot be seated and scores zero."""
+        scored: list[tuple[TextSeat, float]] = []
+        for n, candidate in enumerate(candidates):
+            match = candidate.match
+            if match.ink is None:
+                scored.append(
+                    (
+                        TextSeat(
+                            match.origin_x, match.origin_y, match.letter_spacing, 0.0, 0
+                        ),
+                        0.0,
+                    )
+                )
+                continue
+            seat = self._seat(f"{ident}-c{n + 1}", track, candidate)
+            crop = self._key_crop(candidate.key)
+            fidelity = still_fidelity(
+                crop, seat.still, candidate.colour, (seat.origin_x, seat.origin_y)
+            )
+            scored.append((seat, fidelity))
+        return scored
+
     def _text(
         self, assets: Any, parent: Any, shot: Shot, track: TextTrack, ident: str
     ) -> int:
@@ -2751,13 +2911,35 @@ class Author:
                     )
                     count += 1
             return count
-        ref_text, colour, match, probed = self._track_font(track)
+        fonts = self._track_font(track)
+        chosen = fonts.best
+        seat: TextSeat | None = None
+        decided_by = "overlap"
+        candidates: list[JSON] = [
+            dict(
+                family=c.match.font.family if c.match.font else None,
+                weight=c.match.font.weight if c.match.font else None,
+                score=c.match.score,
+                fidelity=None,
+            )
+            for c in fonts.candidates
+        ]
+        if self.engine is not None and chosen.match.font is not None:
+            if len(fonts.candidates) > 1:
+                seats = self._seat_candidates(ident, track, fonts.candidates)
+                for record, (_, fidelity) in zip(candidates, seats):
+                    record["fidelity"] = round(fidelity, 4)
+                index = max(
+                    range(len(seats)), key=lambda i: (round(seats[i][1], 6), -i)
+                )
+                chosen, seat = fonts.candidates[index], seats[index][0]
+                decided_by = "still"
+            elif chosen.match.ink is not None:
+                seat = self._seat(ident, track, chosen)
+        ref_text, colour, match = chosen.key.text.strip(), chosen.colour, chosen.match
         origin_x, origin_y = match.origin_x, match.origin_y
         spacing = match.letter_spacing
-        seat: TextSeat | None = None
-        if self.engine is not None and match.font is not None and match.ink is not None:
-            still = self._text_attrs(ref_text, track.box, match, colour, spacing)
-            seat = seat_text(self.engine, self.out, ident, still, colour, match.ink)
+        if seat is not None:
             origin_x, origin_y = seat.origin_x, seat.origin_y
             spacing = seat.letter_spacing
         self.font_matches.append(
@@ -2765,7 +2947,7 @@ class Author:
                 id=ident,
                 text=ref_text,
                 runs=len(runs),
-                probed=probed,
+                probed=fonts.probed,
                 family=match.font.family if match.font else None,
                 weight=match.font.weight if match.font else None,
                 size=match.size,
@@ -2774,6 +2956,8 @@ class Author:
                 letter_spacing=spacing,
                 colour=list(colour),
                 origin=[origin_x, origin_y],
+                candidates=candidates,
+                decided_by=decided_by,
                 seat=None
                 if seat is None
                 else dict(

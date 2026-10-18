@@ -240,13 +240,15 @@ def fake_engine(
     height: int = 30,
     blank: bool = False,
     silent: bool = False,
+    heights: dict[str, int] | None = None,
 ) -> Path:
     """An engine whose `render` draws one rectangle of the text colour into the still.
 
     The rectangle sits `offset` pixels into the layer and is `width` plus the
     letter spacing over the text's gaps wide, so a seating pass can measure a
-    placement and a spacing that the PIL preview does not predict. `validate`
-    and `encode` behave as the shell stub does.
+    placement and a spacing that the PIL preview does not predict. `heights`
+    gives a family its own rectangle height, so two candidate fonts render
+    differently. `validate` and `encode` behave as the shell stub does.
     """
     script = directory / "fake-engine.py"
     script.write_text(
@@ -271,10 +273,12 @@ def fake_engine(
         "w = int(re.search(r'<project width=\"(\\d+)\"', doc)[1])\n"
         "h = int(re.search(r'<project [^>]*height=\"(\\d+)\"', doc)[1])\n"
         "image = Image.new('RGB', (w, h), rgb(background))\n"
+        'family = re.search(r\' font="([^"]*)"\', doc)[1]\n'
+        f"box_h = ({heights or {}}).get(family, {height})\n"
         f"if not {blank!r}:\n"
         f"    box_w = {width} + spacing * (len(text) - 1)\n"
         f"    x0, y0 = margin + {offset[0]}, margin + {offset[1]}\n"
-        f"    ImageDraw.Draw(image).rectangle([x0, y0, x0 + box_w - 1, y0 + {height} - 1], fill=rgb(colour))\n"
+        "    ImageDraw.Draw(image).rectangle([x0, y0, x0 + box_w - 1, y0 + box_h - 1], fill=rgb(colour))\n"
         "image.save(out)\n"
         "print(json.dumps({'result': {'stub': True}}))\n"
     )
@@ -1870,6 +1874,98 @@ class TextSeatTests(Base):
                 ink,
             )
         self.assertEqual(ctx.exception.code, "text_seat")
+
+    def test_still_fidelity_scores_the_engine_ink_over_the_inpainted_plate(self):
+        # A crop of white type (a bar) over textured grey; two stills on the
+        # seat frame: one reproduces the bar, one is a thinner bar. The faithful
+        # still scores higher, and a still with no ink scores like the plate.
+        rng = np.random.default_rng(3)
+        crop = np.clip(120 + rng.normal(0, 6, (40, 100, 3)), 0, 255).astype(np.uint8)
+        crop[14:26, 10:90] = 255
+        colour = (255, 255, 255)
+        margin = R.TEXT_SEAT_MARGIN
+
+        def still(height: int) -> np.ndarray:
+            image = np.zeros((40 + 2 * margin, 100 + 2 * margin, 3), np.uint8)
+            image[margin + 14 : margin + 14 + height, margin + 10 : margin + 90] = 255
+            return image
+
+        faithful = R.still_fidelity(crop, still(12), colour, (0.0, 0.0))
+        thin = R.still_fidelity(crop, still(4), colour, (0.0, 0.0))
+        self.assertGreater(faithful, 0.9)
+        self.assertGreater(faithful, thin + 0.1)
+        # The origin moves the still: seated 6 px lower it no longer lands on the bar.
+        shifted = R.still_fidelity(crop, still(12), colour, (0.0, 6.0))
+        self.assertLess(shifted, faithful)
+        plate = R.text_plate(crop, colour)
+        self.assertEqual(plate.shape, crop.shape)
+        self.assertLess(int(plate[20, 50].mean()), 160, "the bar is inpainted away")
+
+    def test_fonts_are_ranked_by_overlap_and_the_best_is_the_match(self):
+        ev, box, _ = self.drawn_text("own")
+        fonts = [
+            f
+            for f in font_candidates()
+            if (f.family, f.weight) in {("DejaVu Sans", 700), ("Liberation Sans", 700)}
+        ]
+        self.assertEqual(len(fonts), 2)
+        frame = R.frame_at(ev.source, ev.start)
+        crop = frame[box[1] - 2 : box[1] + box[3] + 2, box[0] - 2 : box[0] + box[2] + 2]
+        ranked = R.rank_fonts(crop, "HELLO", (255, 255, 255), fonts, "")
+        self.assertEqual(
+            [m.font.family for m in ranked], ["DejaVu Sans", "Liberation Sans"]
+        )
+        self.assertGreaterEqual(ranked[0].score, ranked[1].score)
+        self.assertEqual(
+            R.match_font(crop, "HELLO", (255, 255, 255), fonts, ""), ranked[0]
+        )
+        self.assertEqual(R.rank_fonts(crop, "HELLO", (255, 255, 255), [], ""), [])
+
+    def test_text_family_is_decided_on_the_engine_still(self):
+        # The type is DejaVu Sans Bold, so the preview overlap ranks it first;
+        # the engine, however, inks a thin bar for it and a full-height bar for
+        # Liberation Sans, and the still decides.
+        ev, box, _ = self.drawn_text("own")
+        fonts = [
+            f
+            for f in font_candidates()
+            if (f.family, f.weight) in {("DejaVu Sans", 700), ("Liberation Sans", 700)}
+        ]
+        engine = fake_engine(
+            self.dir, heights={"DejaVu Sans": 4, "Liberation Sans": box[3] - 4}
+        )
+        author = R.Author(ev, self.dir / "out", fonts=fonts, engine=engine)
+        plan = Plan(fidelity=0.9)
+        for shot in ev.shots:
+            plan.shots.append(
+                ShotPlan(shot, "native", background(author.frame(shot.t0)))
+            )
+        xml = author.build(plan).decode()
+        (match,) = author.font_matches
+        self.assertEqual(
+            [c["family"] for c in match["candidates"]],
+            ["DejaVu Sans", "Liberation Sans"],
+            "candidates are listed in overlap order",
+        )
+        self.assertTrue(all(0.0 <= c["fidelity"] <= 1.0 for c in match["candidates"]))
+        self.assertGreater(
+            match["candidates"][1]["fidelity"], match["candidates"][0]["fidelity"]
+        )
+        self.assertEqual(match["family"], "Liberation Sans")
+        self.assertEqual(match["decided_by"], "still")
+        self.assertIn('font="Liberation Sans"', xml)
+        self.assertNotIn('font="DejaVu Sans"', xml)
+        stills = sorted(
+            p.name for p in (self.dir / "out/seat").iterdir() if p.suffix == ".png"
+        )
+        self.assertEqual(stills, ["s1-text1-c1.png", "s1-text1-c2.png"])
+        # A single candidate is seated under the track id and decided by overlap.
+        single = R.Author(ev, self.dir / "single", fonts=fonts[:1], engine=engine)
+        single.build(plan)
+        (only,) = single.font_matches
+        self.assertEqual(only["decided_by"], "overlap")
+        self.assertEqual(len(only["candidates"]), 1)
+        self.assertTrue((self.dir / "single/seat/s1-text1.png").exists())
 
     def drawn_text(
         self, rights: str, text: str = "HELLO", pad: int = 2

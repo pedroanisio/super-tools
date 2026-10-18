@@ -52,11 +52,15 @@ tracked boxes are excluded from the fit), OCR
 text becomes text assets in one font per text track (glyph-mask comparison
 over every fontconfig family at several probed instants, numbers also tried
 in tabular figures, the letter spacing fitted to the measured width within a
-quarter em, with the measured colour corrected against the surround; each
-track is then seated on a still of the asset rendered alone by scene-render,
-whose ink box differs from the preview's by a pixel or two: the layer origin
-is taken from that still and the letter spacing confirmed on a second still,
-both kept under `out/seat/`), moving
+quarter em, with the measured colour corrected against the surround; the
+three faces the glyph-mask comparison ranks closest are each seated on a
+still of the asset rendered alone by scene-render, whose ink box differs
+from the preview's by a pixel or two: the layer origin is taken from that
+still and the letter spacing confirmed on a second still, kept under
+`out/seat/` as `<track>-c<n>`, and the face whose still best reproduces the
+source crop by SSIM, composited over the crop with its type inpainted away,
+is the track's font; `recreation.json` lists every candidate with its
+overlap and still fidelity and names what decided), moving
 regions become vectorized
 sprites (the cut-out is clustered into at most three colours and each colour
 traced into an even-odd path shape, animated as a group with per-frame
