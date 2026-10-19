@@ -8,6 +8,9 @@ numpy
 scipy
 # Optional, better diarization (neural GE2E embeddings; pulls torch):
 #   resemblyzer
+# resemblyzer pulls webrtcvad, which imports pkg_resources; setuptools 81
+# removed it, so install the pin together with resemblyzer:
+#   setuptools<81
 # Optional GPU (CUDA 12): the launcher adds these to LD_LIBRARY_PATH if present:
 #   nvidia-cublas-cu12
 #   nvidia-cudnn-cu12
