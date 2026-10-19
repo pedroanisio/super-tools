@@ -319,15 +319,42 @@ class BackgroundSegment:
     fade: Transition | None
 
 
+def decodes_inverted(t: float, shot: Shot, frame_seconds: float) -> bool:
+    """Whether decoding at `t` yields one of the shot's measured inverted frames.
+
+    Decoding at an instant yields the first frame at or after it, so the
+    instant one frame before a flash decodes the flash. Instants are rounded
+    to the millisecond, so the bounds allow one."""
+    return any(
+        inversion.t0 - frame_seconds - 1e-3 < t < inversion.t1 - frame_seconds + 1e-3
+        for inversion in shot.inversions
+    )
+
+
+def past_inversions(t: float, shot: Shot, frame_seconds: float) -> float:
+    """The first instant at or after `t` that decodes no inverted frame.
+
+    A negative-flash cut leaves the shot's first frame inverted; the frame a
+    background is measured from must be the shot's own picture, since the
+    flash is authored over it as an inversion of what the shot draws."""
+    for inversion in shot.inversions:
+        if decodes_inverted(t, shot, frame_seconds) and t < inversion.t1:
+            t = inversion.t1
+    return t
+
+
 def background_segments(shot: Shot, frame_seconds: float) -> list[BackgroundSegment]:
-    """The backgrounds of a shot, one per gradual transition plus the first."""
-    segments = [BackgroundSegment(shot.t0, shot.t0, shot.t1, None)]
+    """The backgrounds of a shot, one per gradual transition plus the first,
+    each sampled at its first instant that is not a measured inverted frame."""
+    first = past_inversions(shot.t0, shot, frame_seconds)
+    segments = [BackgroundSegment(first, shot.t0, shot.t1, None)]
     for transition in shot.transitions:
         previous = segments[-1]
         segments[-1] = BackgroundSegment(
             previous.sample, previous.start, transition.t1, previous.fade
         )
         sample = min(transition.t1, max(transition.t0, shot.t1 - frame_seconds))
+        sample = past_inversions(sample, shot, frame_seconds)
         segments.append(BackgroundSegment(sample, transition.t0, shot.t1, transition))
     return segments
 
@@ -2385,15 +2412,17 @@ class Author:
     def _segment_instants(self, shot: Shot, segment: BackgroundSegment) -> list[float]:
         """The instants verify samples inside a segment and outside the shot's
         transitions (frames during a dissolve or wipe are blends of two
-        backgrounds). The instants are rounded to the millisecond, so the
-        bounds allow half a frame: the cut instant of a shot starting at
-        12.2833 is 12.283."""
+        backgrounds) and off the shot's inverted frames (a flash is the
+        picture inverted, authored over it, not evidence of its colours). The
+        instants are rounded to the millisecond, so the bounds allow half a
+        frame: the cut instant of a shot starting at 12.2833 is 12.283."""
         slack = self.ev.frame_seconds / 2
         return [
             t
             for t in sample_times(shot, frame_seconds=self.ev.frame_seconds)
             if segment.start - slack <= t <= segment.end + slack
             and not any(tr.t0 - slack < t < tr.t1 + slack for tr in shot.transitions)
+            and not decodes_inverted(t, shot, self.ev.frame_seconds)
         ]
 
     def representative_instant(self, shot: Shot, segment: BackgroundSegment) -> float:

@@ -52,7 +52,8 @@
 #     in over it at the cumulative share of the measured frame change (each
 #     background measured from the sampled frame that agrees
 #     best with the segment's other sampled frames, never from a one-frame
-#     remnant at the cut), camera motion as keyframes on the background alone (panels,
+#     remnant at the cut nor from a measured inverted frame), camera motion as
+#     keyframes on the background alone (panels,
 #     shapes, sprites and text keep their measured frame positions), blending
 #     in display-encoded values as the measurements were fitted; encodes it
 #     with scene-render and

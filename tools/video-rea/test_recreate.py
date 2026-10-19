@@ -1636,6 +1636,59 @@ class AuthorTests(Base):
                 to_curtain, to_remnant = (np.abs(rgb - m).sum() for m in means)
                 self.assertLess(to_curtain, to_remnant, (rights, colour))
 
+    def test_a_segment_is_never_sampled_on_a_measured_inverted_frame(self):
+        # A negative-flash cut leaves the shot's first frame inverted (fixture3's
+        # shot 5 starts on one, and its camera moves, so the first frame is
+        # the background: it came out teal instead of dark red). The segment
+        # sample steps past every inversion it would decode; a flash later in
+        # the shot leaves it alone, and the sample after a transition steps
+        # past a flash at the transition's end too.
+        shot = R.Shot(
+            4,
+            12.3,
+            15.0,
+            inversions=(
+                R.Inversion(12.3, 12.3167, 4.2),
+                R.Inversion(13.0, 13.0167, 2.0),
+            ),
+        )
+        segment = R.background_segments(shot, 1 / 60)[0]
+        self.assertEqual(segment.sample, 12.3167)
+        self.assertEqual((segment.start, segment.end), (12.3, 15.0))
+        later = R.Shot(4, 12.3, 15.0, inversions=(R.Inversion(13.0, 13.0167, 2.0),))
+        self.assertEqual(R.background_segments(later, 1 / 60)[0].sample, 12.3)
+        faded = R.Shot(
+            4,
+            12.3,
+            15.0,
+            transitions=(R.Transition(13.8833, 14.15, "possible wipe / dissolve"),),
+            inversions=(R.Inversion(14.15, 14.1833, 1.5),),
+        )
+        self.assertEqual(R.background_segments(faded, 1 / 60)[1].sample, 14.1833)
+        # Decoding at an instant yields the first frame at or after it, so the
+        # instant one frame before the flash decodes the flash: fixture3's
+        # shot 4 sampled its last instant, 12.275, on the inverted 12.2833
+        # frame and chose a darker stand-in for the whole shot.
+        document = evidence_document()
+        document["findings"][1]["value"]["inversions"] = [
+            dict(t0=0.0, t1=1 / 12, mae=3.0)
+        ]
+        document["findings"][2]["value"]["inversions"] = [
+            dict(t0=1.0 + 11 / 12, t1=2.0, mae=3.0)
+        ]
+        ev = load_evidence(self.write_evidence(document))
+        author = R.Author(ev, self.dir / "out", fonts=[])
+        first = ev.shots[0]
+        segment = R.background_segments(first, ev.frame_seconds)[0]
+        self.assertAlmostEqual(segment.sample, 1 / 12)
+        self.assertTrue(camera_moves(ev.cameras[0]))
+        self.assertAlmostEqual(author.representative_instant(first, segment), 1 / 12)
+        self.assertEqual(author._segment_instants(first, segment), [0.5, 0.875])
+        second = ev.shots[1]
+        segment = R.background_segments(second, ev.frame_seconds)[0]
+        self.assertEqual(segment.sample, 1.0)
+        self.assertEqual(author._segment_instants(second, segment), [1.0, 1.5])
+
     def test_segment_instants_keep_the_cut_instant_despite_rounding(self):
         # sample_times rounds to the millisecond, so the first instant of a
         # shot starting at 12.2833 is 12.283, a hair before the segment; it

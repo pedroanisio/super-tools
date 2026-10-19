@@ -89,7 +89,9 @@ measured frame change, so a dissolve that happens in a tenth of its measured
 window is keyed in that tenth (every
 background segment is measured from its representative frame: the sampled
 instant inside it that agrees best with the other sampled instants, since a
-cut can land on a one-frame remnant of the previous shot), a measured run
+cut can land on a one-frame remnant of the previous shot, and never from a
+measured inverted frame, since a flash is the picture inverted and is
+authored over it), a measured run
 of negative frames (a lighting flash reported as `inversions` on the shot)
 becomes a full-frame white rectangle in difference blend over those frames,
 last in the shot so it inverts everything the shot draws, camera
