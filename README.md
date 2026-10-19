@@ -260,6 +260,7 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 | `annotate-html` | render a pos-annotate document as a standalone HTML dashboard |
 | `bundled-pos-annotate` | annotate many doc-envelopes into one merged annotation |
 | `claim-chain` | reconstruct a pos-annotate annotated.json as logic-bound claim chains |
+| `confluence-export` | export every space, page, blog post, comment, label and attachment a Confluence Cloud account can read |
 | `deep-dive` | generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS |
 | `doc-envelope` | ULID-stamp a document and address its paragraphs |
 | `docray-html` | schema-aware renderer for pdf-extract output bundles |
