@@ -241,6 +241,10 @@ Feedback — from the operator, reviewers, or other agents — must be
 
 - Conventional commits: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`.
 - One logical change per commit; the commit passes the quality gates on its own.
+- Work on a branch, never in a git worktree. This applies to agents dispatched
+  through `govern` as well. Name the branch after the change type, using the
+  commit types above: `feat/<topic>`, `fix/<topic>`, `refactor/<topic>`,
+  `test/<topic>`, `docs/<topic>`.
 
 ### Architecture decisions
 
