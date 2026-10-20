@@ -211,7 +211,10 @@ mod tests {
     }
 
     fn shown(body: &str) -> Vec<String> {
-        reference_mentions(body).iter().map(ToString::to_string).collect()
+        reference_mentions(body)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
     }
 
     #[test]

@@ -144,7 +144,10 @@ fn init_writes_the_examples_the_installed_behavioral_layer_skill_points_at() {
     for mention in &mentions {
         let path = skills_dir.join(mention);
         let content = std::fs::read_to_string(&path).unwrap_or_else(|e| {
-            panic!("`{mention}` in the installed skill does not resolve to {}: {e}", path.display())
+            panic!(
+                "`{mention}` in the installed skill does not resolve to {}: {e}",
+                path.display()
+            )
         });
         assert!(!content.trim().is_empty(), "{} is empty", path.display());
     }
@@ -197,10 +200,18 @@ fn init_is_idempotent() {
     let repo = TempRepo::new("skills-init-idempotent");
 
     let out1 = run_skills(repo.path(), &["init"]);
-    assert!(out1.status.success(), "first init failed: {}", stderr(&out1));
+    assert!(
+        out1.status.success(),
+        "first init failed: {}",
+        stderr(&out1)
+    );
 
     let out2 = run_skills(repo.path(), &["init"]);
-    assert!(out2.status.success(), "second init failed: {}", stderr(&out2));
+    assert!(
+        out2.status.success(),
+        "second init failed: {}",
+        stderr(&out2)
+    );
 
     let text = stdout(&out2);
     assert!(
@@ -224,8 +235,14 @@ fn check_with_declared_skill_not_installed_returns_non_zero() {
 
     assert!(!output.status.success());
     let text = stdout(&output);
-    assert!(text.contains("my-skill"), "expected skill name in output: {text}");
-    assert!(text.contains("not installed"), "expected 'not installed' in output: {text}");
+    assert!(
+        text.contains("my-skill"),
+        "expected skill name in output: {text}"
+    );
+    assert!(
+        text.contains("not installed"),
+        "expected 'not installed' in output: {text}"
+    );
 }
 
 #[test]
@@ -240,14 +257,24 @@ fn check_with_all_declared_skills_installed_succeeds() {
     .unwrap();
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &[]);
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("my-skill"), "expected skill name in output: {text}");
-    assert!(text.contains("0 missing"), "expected '0 missing' in output: {text}");
+    assert!(
+        text.contains("my-skill"),
+        "expected skill name in output: {text}"
+    );
+    assert!(
+        text.contains("0 missing"),
+        "expected '0 missing' in output: {text}"
+    );
 }
 
 #[test]
@@ -280,7 +307,10 @@ fn check_with_empty_manifest_reports_nothing_declared() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("No skills declared"), "expected 'No skills declared' in: {text}");
+    assert!(
+        text.contains("No skills declared"),
+        "expected 'No skills declared' in: {text}"
+    );
 }
 
 #[test]
@@ -302,7 +332,10 @@ fn export_with_installed_skills_writes_config() {
         "skills.toml was not created"
     );
     let text = stdout(&output);
-    assert!(text.contains("my-skill"), "expected skill name in output: {text}");
+    assert!(
+        text.contains("my-skill"),
+        "expected skill name in output: {text}"
+    );
 }
 
 #[test]
@@ -310,7 +343,11 @@ fn export_json_writes_config_and_emits_report() {
     let repo = TempRepo::new("skills-export-json");
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["export", "--json"]);
 
@@ -326,7 +363,11 @@ fn sync_without_manifest_creates_config_from_installed() {
     let repo = TempRepo::new("skills-sync-no-manifest");
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["sync"]);
 
@@ -336,8 +377,14 @@ fn sync_without_manifest_creates_config_from_installed() {
         "skills.toml was not created"
     );
     let text = stdout(&output);
-    assert!(text.contains("my-skill"), "expected skill name in output: {text}");
-    assert!(text.contains("added"), "expected 'added' in sync output: {text}");
+    assert!(
+        text.contains("my-skill"),
+        "expected skill name in output: {text}"
+    );
+    assert!(
+        text.contains("added"),
+        "expected 'added' in sync output: {text}"
+    );
 }
 
 #[test]
@@ -352,7 +399,11 @@ fn sync_with_existing_manifest_preserves_source() {
     .unwrap();
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["sync"]);
 
@@ -363,7 +414,10 @@ fn sync_with_existing_manifest_preserves_source() {
         "source field should be preserved after sync: {config_content}"
     );
     let text = stdout(&output);
-    assert!(text.contains("kept"), "expected 'kept' in sync output: {text}");
+    assert!(
+        text.contains("kept"),
+        "expected 'kept' in sync output: {text}"
+    );
 }
 
 #[test]
@@ -371,7 +425,11 @@ fn sync_json_writes_config_and_emits_report() {
     let repo = TempRepo::new("skills-sync-json");
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["sync", "--json"]);
 
@@ -394,7 +452,11 @@ fn install_when_all_skills_present_reports_ok() {
     .unwrap();
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["install"]);
 
@@ -417,7 +479,10 @@ fn fix_with_empty_skills_list_reports_nothing_to_fix() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("nothing to fix"), "expected 'nothing to fix' in: {text}");
+    assert!(
+        text.contains("nothing to fix"),
+        "expected 'nothing to fix' in: {text}"
+    );
 }
 
 #[test]
@@ -444,7 +509,11 @@ fn install_json_when_all_skills_present_emits_empty_report() {
     .unwrap();
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["install", "--json"]);
 
@@ -461,7 +530,11 @@ fn install_json_without_manifest_emits_error_json() {
 
     assert!(!output.status.success());
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
-    assert!(value["error"].is_string(), "expected error field in: {}", stdout(&output));
+    assert!(
+        value["error"].is_string(),
+        "expected error field in: {}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -471,7 +544,11 @@ fn fix_json_without_manifest_emits_error_json() {
 
     assert!(!output.status.success());
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
-    assert!(value["error"].is_string(), "expected error field in: {}", stdout(&output));
+    assert!(
+        value["error"].is_string(),
+        "expected error field in: {}",
+        stdout(&output)
+    );
 }
 
 #[test]
@@ -521,7 +598,11 @@ fn check_json_with_all_installed_emits_zero_missing() {
     .unwrap();
     let skill_dir = repo.path().join(".agents").join("skills").join("my-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: my-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: my-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["--json"]);
 
@@ -544,14 +625,24 @@ fn sync_removes_skill_present_in_config_but_missing_on_disk() {
     .unwrap();
     let skill_dir = repo.path().join(".agents").join("skills").join("new-skill");
     std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), "---\nname: new-skill\n---\nbody\n").unwrap();
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: new-skill\n---\nbody\n",
+    )
+    .unwrap();
 
     let output = run_skills(repo.path(), &["sync"]);
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("gone") || text.contains("removed"), "expected gone skill in: {text}");
-    assert!(text.contains("added") || text.contains("new-skill"), "expected new skill in: {text}");
+    assert!(
+        text.contains("gone") || text.contains("removed"),
+        "expected gone skill in: {text}"
+    );
+    assert!(
+        text.contains("added") || text.contains("new-skill"),
+        "expected new skill in: {text}"
+    );
 }
 
 #[test]
@@ -568,7 +659,10 @@ fn install_json_with_no_source_reports_no_source_outcome() {
 
     let output = run_skills(repo.path(), &["install", "--json"]);
 
-    assert!(!output.status.success(), "expected install failure for unresolved skill");
+    assert!(
+        !output.status.success(),
+        "expected install failure for unresolved skill"
+    );
     let text = stdout(&output);
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     let items = value["items"].as_array().unwrap();
@@ -591,7 +685,10 @@ fn install_with_no_source_returns_non_zero() {
 
     assert!(!output.status.success(), "expected install failure");
     let text = stdout(&output);
-    assert!(text.contains("no source"), "expected no source guidance in: {text}");
+    assert!(
+        text.contains("no source"),
+        "expected no source guidance in: {text}"
+    );
 }
 
 #[test]
@@ -603,7 +700,11 @@ fn deploy_with_force_overwrites_existing_skills() {
         &["deploy"],
         &[("HOME", home.path().to_str().unwrap())],
     );
-    assert!(out1.status.success(), "first deploy failed: {}", stderr(&out1));
+    assert!(
+        out1.status.success(),
+        "first deploy failed: {}",
+        stderr(&out1)
+    );
 
     // Second deploy with --force should succeed and overwrite
     let out2 = run_skills_env(
@@ -611,7 +712,11 @@ fn deploy_with_force_overwrites_existing_skills() {
         &["deploy", "--force"],
         &[("HOME", home.path().to_str().unwrap())],
     );
-    assert!(out2.status.success(), "force deploy failed: {}", stderr(&out2));
+    assert!(
+        out2.status.success(),
+        "force deploy failed: {}",
+        stderr(&out2)
+    );
     let text = stdout(&out2);
     assert!(
         !text.contains("already installed"),
@@ -628,7 +733,11 @@ fn deploy_installs_builtin_skills_to_custom_home() {
         &[("HOME", home.path().to_str().unwrap())],
     );
 
-    assert!(output.status.success(), "deploy failed: {}", stderr(&output));
+    assert!(
+        output.status.success(),
+        "deploy failed: {}",
+        stderr(&output)
+    );
     let text = stdout(&output);
     assert!(
         text.contains("Deploying built-in skills"),
@@ -649,7 +758,11 @@ fn deploy_json_reports_partial_failure_and_non_zero_exit() {
         &[("HOME", home.path().to_str().unwrap())],
     );
 
-    assert!(output.status.success(), "deploy failed: {}", stderr(&output));
+    assert!(
+        output.status.success(),
+        "deploy failed: {}",
+        stderr(&output)
+    );
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert_eq!(value["failed"], 0);
     assert!(value["installed"].as_u64().unwrap_or(0) >= 1);

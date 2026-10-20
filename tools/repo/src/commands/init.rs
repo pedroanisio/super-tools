@@ -21,7 +21,11 @@ pub fn run(json: bool) -> i32 {
     if json {
         output::set_quiet(true);
     } else {
-        println!("  {} initializing .repo/ in {}", green("=>"), repo_root.display());
+        println!(
+            "  {} initializing .repo/ in {}",
+            green("=>"),
+            repo_root.display()
+        );
         println!();
         println!("  {} health", green("::"));
     }

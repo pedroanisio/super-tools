@@ -58,7 +58,11 @@ pub fn run(args: PluginsArgs, json: bool) -> i32 {
             println!(
                 "  {} {}",
                 dim("type:"),
-                if plugin.builtin { "built-in" } else { "external" }
+                if plugin.builtin {
+                    "built-in"
+                } else {
+                    "external"
+                }
             );
             println!("  {} {}", dim("description:"), plugin.description);
             println!(

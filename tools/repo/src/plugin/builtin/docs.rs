@@ -383,12 +383,16 @@ fn parse_list_options(args: &[&str]) -> Result<ListOptions, String> {
                 i += 1;
             }
             "--status" => {
-                let value = args.get(i + 1).ok_or("Missing value for --status. Usage: --status <STATUS>")?;
+                let value = args
+                    .get(i + 1)
+                    .ok_or("Missing value for --status. Usage: --status <STATUS>")?;
                 status_filter = Some((*value).to_lowercase());
                 i += 2;
             }
             "--sort" => {
-                let value = args.get(i + 1).ok_or("Missing value for --sort. Usage: --sort <date|status|title|progress>")?;
+                let value = args.get(i + 1).ok_or(
+                    "Missing value for --sort. Usage: --sort <date|status|title|progress>",
+                )?;
                 sort = match *value {
                     "date" => SortMode::Date,
                     "status" => SortMode::Status,
@@ -399,7 +403,9 @@ fn parse_list_options(args: &[&str]) -> Result<ListOptions, String> {
                 i += 2;
             }
             "--limit" => {
-                let value = args.get(i + 1).ok_or("Missing value for --limit. Usage: --limit <N>")?;
+                let value = args
+                    .get(i + 1)
+                    .ok_or("Missing value for --limit. Usage: --limit <N>")?;
                 let parsed = value
                     .parse::<usize>()
                     .map_err(|_| format!("Invalid limit: {value}"))?;
@@ -407,7 +413,9 @@ fn parse_list_options(args: &[&str]) -> Result<ListOptions, String> {
                 i += 2;
             }
             "--details" => {
-                let value = args.get(i + 1).ok_or("Missing value for --details. Usage: --details <none|incomplete|all>")?;
+                let value = args
+                    .get(i + 1)
+                    .ok_or("Missing value for --details. Usage: --details <none|incomplete|all>")?;
                 details = match *value {
                     "none" => DetailsMode::None,
                     "incomplete" => DetailsMode::Incomplete,
@@ -449,8 +457,12 @@ fn parse_list_options(args: &[&str]) -> Result<ListOptions, String> {
 
 fn sort_docs(docs: &mut Vec<&Doc>, sort: SortMode) {
     match sort {
-        SortMode::Date => docs.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.title.cmp(&b.title))),
-        SortMode::Status => docs.sort_by(|a, b| a.status.cmp(&b.status).then_with(|| a.title.cmp(&b.title))),
+        SortMode::Date => {
+            docs.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.title.cmp(&b.title)));
+        }
+        SortMode::Status => {
+            docs.sort_by(|a, b| a.status.cmp(&b.status).then_with(|| a.title.cmp(&b.title)));
+        }
         SortMode::Title => docs.sort_by(|a, b| a.title.cmp(&b.title)),
         SortMode::Progress => docs.sort_by(|a, b| {
             plan_score(b)
@@ -476,7 +488,8 @@ fn find_doc<'a>(docs: &[&'a Doc], query: &str) -> Option<&'a Doc> {
         })
         .or_else(|| {
             docs.iter().copied().find(|doc| {
-                doc.title.to_lowercase().starts_with(&needle) || doc.file.to_lowercase().starts_with(&needle)
+                doc.title.to_lowercase().starts_with(&needle)
+                    || doc.file.to_lowercase().starts_with(&needle)
             })
         })
 }
@@ -719,14 +732,17 @@ fn parse_plan_json(content: &str, path: &Path) -> Option<Doc> {
         .get("updatedAt")
         .or_else(|| metadata.get("createdAt"))
         .and_then(|v| v.as_str())
-        .map_or_else(|| "\u{2014}".into(), |d| {
-            // Extract just the date part from ISO 8601.
-            if d.len() >= 10 {
-                d[..10].to_string()
-            } else {
-                d.to_string()
-            }
-        });
+        .map_or_else(
+            || "\u{2014}".into(),
+            |d| {
+                // Extract just the date part from ISO 8601.
+                if d.len() >= 10 {
+                    d[..10].to_string()
+                } else {
+                    d.to_string()
+                }
+            },
+        );
 
     // Extract steps as pseudo-phases grouped by execution order.
     let mut phases = extract_json_phases(obj);
@@ -1130,12 +1146,13 @@ fn print_table(kind: DocKind, docs: &[&Doc], details: DetailsMode) {
         .max()
         .unwrap_or(0)
         .max(hdr_title.len());
-    let w_ver = docs
-        .iter()
-        .map(|d| d.version.len())
-        .max()
-        .unwrap_or(0)
-        .max(if matches!(kind, DocKind::Plans) { 0 } else { hdr_version.len() });
+    let w_ver = docs.iter().map(|d| d.version.len()).max().unwrap_or(0).max(
+        if matches!(kind, DocKind::Plans) {
+            0
+        } else {
+            hdr_version.len()
+        },
+    );
     let w_status = docs
         .iter()
         .map(|d| d.status.len())
@@ -1303,7 +1320,10 @@ fn print_table(kind: DocKind, docs: &[&Doc], details: DetailsMode) {
 
     println!("  {} {}(s) found", docs.len(), kind.label());
     if matches!(kind, DocKind::Plans) && details == DetailsMode::None {
-        println!("  Run {} to inspect one plan.", dim("repo docs plans <query>"));
+        println!(
+            "  Run {} to inspect one plan.",
+            dim("repo docs plans <query>")
+        );
         println!(
             "  Run {} to expand active plans.",
             dim("repo docs plans --details incomplete")
@@ -1476,10 +1496,7 @@ mod tests {
 
         #[test]
         fn truncate_title_prefers_sentence_boundaries_and_word_wrap() {
-            assert_eq!(
-                truncate_title("Short title", 72),
-                "Short title".to_string()
-            );
+            assert_eq!(truncate_title("Short title", 72), "Short title".to_string());
             assert_eq!(
                 truncate_title(
                     "A concise outcome: keep the first clause when truncating the title",
@@ -1548,7 +1565,10 @@ mod tests {
         #[test]
         fn derive_plan_status_prefers_phase_completion_over_history() {
             let mut obj = serde_json::Map::new();
-            obj.insert("metadata".into(), serde_json::json!({"versionHistory": [1]}));
+            obj.insert(
+                "metadata".into(),
+                serde_json::json!({"versionHistory": [1]}),
+            );
             let phases = vec![PlanPhase {
                 name: "setup".into(),
                 done: 1,
@@ -1603,7 +1623,11 @@ mod tests {
         use super::*;
 
         fn phase(done: usize, total: usize) -> PlanPhase {
-            PlanPhase { name: "p".into(), done, total }
+            PlanPhase {
+                name: "p".into(),
+                done,
+                total,
+            }
         }
 
         // ── phase_status ────────────────────────────────────────────
@@ -1935,10 +1959,22 @@ mod tests {
             .unwrap();
             let phases = extract_json_phases(&obj);
             assert_eq!(phases.len(), 3);
-            assert!(phases[0].name.starts_with("\u{250c}"), "first in group: {}", phases[0].name);
-            assert!(phases[1].name.starts_with("\u{2514}"), "last in group: {}", phases[1].name);
+            assert!(
+                phases[0].name.starts_with("\u{250c}"),
+                "first in group: {}",
+                phases[0].name
+            );
+            assert!(
+                phases[1].name.starts_with("\u{2514}"),
+                "last in group: {}",
+                phases[1].name
+            );
             // c is not in a parallel group
-            assert!(phases[2].name.starts_with("[L]"), "solo: {}", phases[2].name);
+            assert!(
+                phases[2].name.starts_with("[L]"),
+                "solo: {}",
+                phases[2].name
+            );
         }
 
         #[test]
@@ -1958,9 +1994,21 @@ mod tests {
             )
             .unwrap();
             let phases = extract_json_phases(&obj);
-            assert!(phases[0].name.starts_with("\u{250c}"), "first: {}", phases[0].name);
-            assert!(phases[1].name.starts_with("\u{251c}"), "middle: {}", phases[1].name);
-            assert!(phases[2].name.starts_with("\u{2514}"), "last: {}", phases[2].name);
+            assert!(
+                phases[0].name.starts_with("\u{250c}"),
+                "first: {}",
+                phases[0].name
+            );
+            assert!(
+                phases[1].name.starts_with("\u{251c}"),
+                "middle: {}",
+                phases[1].name
+            );
+            assert!(
+                phases[2].name.starts_with("\u{2514}"),
+                "last: {}",
+                phases[2].name
+            );
         }
     }
 
@@ -1976,7 +2024,11 @@ mod tests {
                 version: String::new(),
                 status: status.into(),
                 date: date.into(),
-                phases: vec![PlanPhase { name: "p".into(), done, total }],
+                phases: vec![PlanPhase {
+                    name: "p".into(),
+                    done,
+                    total,
+                }],
             }
         }
 
@@ -1996,7 +2048,7 @@ mod tests {
             let b = doc("Beta", "2026-01-01", "accepted", 0, 1);
             let mut docs: Vec<&Doc> = vec![&a, &b];
             sort_docs(&mut docs, SortMode::Status);
-            assert_eq!(docs[0].title, "Beta");  // "accepted" < "draft"
+            assert_eq!(docs[0].title, "Beta"); // "accepted" < "draft"
             assert_eq!(docs[1].title, "Alpha");
         }
 
@@ -2048,14 +2100,20 @@ mod tests {
         fn stem_match() {
             let d = doc("release-plan.md", "Release Plan");
             let docs: Vec<&Doc> = vec![&d];
-            assert_eq!(find_doc(&docs, "release-plan").unwrap().title, "Release Plan");
+            assert_eq!(
+                find_doc(&docs, "release-plan").unwrap().title,
+                "Release Plan"
+            );
         }
 
         #[test]
         fn prefix_match_title() {
             let d = doc("plan.md", "Release Checklist v2");
             let docs: Vec<&Doc> = vec![&d];
-            assert_eq!(find_doc(&docs, "release").unwrap().title, "Release Checklist v2");
+            assert_eq!(
+                find_doc(&docs, "release").unwrap().title,
+                "Release Checklist v2"
+            );
         }
 
         #[test]
@@ -2085,13 +2143,20 @@ mod tests {
                 version: String::new(),
                 status: "active".into(),
                 date: "2026-01-01".into(),
-                phases: vec![PlanPhase { name: "p".into(), done, total }],
+                phases: vec![PlanPhase {
+                    name: "p".into(),
+                    done,
+                    total,
+                }],
             }
         }
 
         #[test]
         fn none_never_expands() {
-            assert!(!should_expand_doc(DetailsMode::None, &doc_with_phases(0, 3)));
+            assert!(!should_expand_doc(
+                DetailsMode::None,
+                &doc_with_phases(0, 3)
+            ));
         }
 
         #[test]
@@ -2101,12 +2166,18 @@ mod tests {
 
         #[test]
         fn incomplete_expands_when_not_done() {
-            assert!(should_expand_doc(DetailsMode::Incomplete, &doc_with_phases(1, 3)));
+            assert!(should_expand_doc(
+                DetailsMode::Incomplete,
+                &doc_with_phases(1, 3)
+            ));
         }
 
         #[test]
         fn incomplete_does_not_expand_when_complete() {
-            assert!(!should_expand_doc(DetailsMode::Incomplete, &doc_with_phases(3, 3)));
+            assert!(!should_expand_doc(
+                DetailsMode::Incomplete,
+                &doc_with_phases(3, 3)
+            ));
         }
     }
 
@@ -2124,8 +2195,16 @@ mod tests {
                 status: "active".into(),
                 date: "2026-04-01".into(),
                 phases: vec![
-                    PlanPhase { name: "Setup".into(), done: 2, total: 2 },
-                    PlanPhase { name: "Ship".into(), done: 0, total: 3 },
+                    PlanPhase {
+                        name: "Setup".into(),
+                        done: 2,
+                        total: 2,
+                    },
+                    PlanPhase {
+                        name: "Ship".into(),
+                        done: 0,
+                        total: 3,
+                    },
                 ],
             };
             let json_doc = to_json_doc(&doc);
@@ -2275,7 +2354,11 @@ mod tests {
         #[test]
         fn scan_docs_includes_md_without_frontmatter() {
             let dir = temp_dir("scan-nofm");
-            write_file(&dir, "no-frontmatter.md", "# Just a heading\nSome body text.\n");
+            write_file(
+                &dir,
+                "no-frontmatter.md",
+                "# Just a heading\nSome body text.\n",
+            );
             let docs = scan_docs(&dir).unwrap();
             assert_eq!(docs.len(), 1);
             assert_eq!(docs[0].file, "no-frontmatter.md");
@@ -2450,8 +2533,16 @@ mod tests {
                 "Test Plan",
                 "active",
                 vec![
-                    PlanPhase { name: "Setup".into(), done: 1, total: 2 },
-                    PlanPhase { name: "Ship".into(), done: 0, total: 3 },
+                    PlanPhase {
+                        name: "Setup".into(),
+                        done: 1,
+                        total: 2,
+                    },
+                    PlanPhase {
+                        name: "Ship".into(),
+                        done: 0,
+                        total: 3,
+                    },
                 ],
             );
             let docs: Vec<&Doc> = vec![&doc];
@@ -2465,8 +2556,16 @@ mod tests {
                 "Test Plan",
                 "active",
                 vec![
-                    PlanPhase { name: "Setup".into(), done: 2, total: 2 },
-                    PlanPhase { name: "Ship".into(), done: 1, total: 3 },
+                    PlanPhase {
+                        name: "Setup".into(),
+                        done: 2,
+                        total: 2,
+                    },
+                    PlanPhase {
+                        name: "Ship".into(),
+                        done: 1,
+                        total: 3,
+                    },
                 ],
             );
             let docs: Vec<&Doc> = vec![&doc];
@@ -2479,7 +2578,11 @@ mod tests {
                 "plan.json",
                 "Test Plan",
                 "active",
-                vec![PlanPhase { name: "Setup".into(), done: 0, total: 2 }],
+                vec![PlanPhase {
+                    name: "Setup".into(),
+                    done: 0,
+                    total: 2,
+                }],
             );
             let docs: Vec<&Doc> = vec![&doc];
             print_table(DocKind::Plans, &docs, DetailsMode::Incomplete);
@@ -2498,7 +2601,11 @@ mod tests {
                 "adr.md",
                 "My ADR",
                 "proposed",
-                vec![PlanPhase { name: "Review".into(), done: 0, total: 1 }],
+                vec![PlanPhase {
+                    name: "Review".into(),
+                    done: 0,
+                    total: 1,
+                }],
             );
             let docs: Vec<&Doc> = vec![&doc];
             print_table(DocKind::Adrs, &docs, DetailsMode::All);
@@ -2523,7 +2630,11 @@ mod tests {
                 "plan.json",
                 "Done Plan",
                 "complete",
-                vec![PlanPhase { name: "Only".into(), done: 5, total: 5 }],
+                vec![PlanPhase {
+                    name: "Only".into(),
+                    done: 5,
+                    total: 5,
+                }],
             );
             let docs: Vec<&Doc> = vec![&doc];
             print_table(DocKind::Plans, &docs, DetailsMode::All);
@@ -2535,7 +2646,11 @@ mod tests {
                 "plan.json",
                 "Unknown Plan",
                 "active",
-                vec![PlanPhase { name: "Empty".into(), done: 0, total: 0 }],
+                vec![PlanPhase {
+                    name: "Empty".into(),
+                    done: 0,
+                    total: 0,
+                }],
             );
             let docs: Vec<&Doc> = vec![&doc];
             print_table(DocKind::Plans, &docs, DetailsMode::All);
@@ -2588,7 +2703,10 @@ mod tests {
                 "---\ntitle: Beta\nversion: 1.0.0\nstatus: accepted\ndate: 2026-01-01\n---\nbody\n",
             );
             // Only draft
-            assert_eq!(list_kind(&root, DocKind::Designs, &["--status", "draft"]), 0);
+            assert_eq!(
+                list_kind(&root, DocKind::Designs, &["--status", "draft"]),
+                0
+            );
             fs::remove_dir_all(root).ok();
         }
 
@@ -2644,7 +2762,10 @@ mod tests {
                 "---\ntitle: Alpha\nversion: 1.0.0\nstatus: draft\ndate: 2026-01-01\n---\nbody\n",
             );
             // Filter by "accepted" but only draft exists
-            assert_eq!(list_kind(&root, DocKind::Designs, &["--status", "accepted"]), 0);
+            assert_eq!(
+                list_kind(&root, DocKind::Designs, &["--status", "accepted"]),
+                0
+            );
             fs::remove_dir_all(root).ok();
         }
 

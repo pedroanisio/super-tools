@@ -65,7 +65,13 @@ fn overview_creates_repo_storage_and_reports_missing_config() {
     let output = run_repo(&repo_root, &[]);
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
-    assert!(repo_root.join(".repo").join("storage").join(".keep").is_file());
+    assert!(
+        repo_root
+            .join(".repo")
+            .join("storage")
+            .join(".keep")
+            .is_file()
+    );
 
     let text = stdout(&output);
     assert!(text.contains("plugins"));
@@ -126,7 +132,12 @@ fn completions_json_emits_machine_readable_script() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     assert_eq!(value["shell"], "zsh");
-    assert!(value["script"].as_str().unwrap_or_default().contains("#compdef repo"));
+    assert!(
+        value["script"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("#compdef repo")
+    );
 
     std::fs::remove_dir_all(repo_root).ok();
 }
@@ -151,7 +162,10 @@ fn plugins_info_shows_plugin_details() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("docs"), "expected plugin name in output: {text}");
+    assert!(
+        text.contains("docs"),
+        "expected plugin name in output: {text}"
+    );
     assert!(text.contains("built-in"), "expected type in output: {text}");
     assert!(text.contains("version:"), "expected version field: {text}");
 
@@ -199,7 +213,13 @@ fn init_writes_builtin_docs_and_repo_layout() {
 
     assert!(repo_root.join("CLAUDE.md").is_file());
     assert!(repo_root.join("DISCLAIMER.md").is_file());
-    assert!(repo_root.join(".repo").join("storage").join(".keep").is_file());
+    assert!(
+        repo_root
+            .join(".repo")
+            .join("storage")
+            .join(".keep")
+            .is_file()
+    );
 
     std::fs::remove_dir_all(repo_root).ok();
 }
@@ -240,7 +260,10 @@ fn init_json_stdout_is_exactly_one_json_document() {
     // A single document: a Deserializer over the whole stream yields one value
     // and then EOF.
     let mut de = serde_json::Deserializer::from_str(&out).into_iter::<serde_json::Value>();
-    assert!(de.next().is_some(), "expected one JSON document, got none:\n{out}");
+    assert!(
+        de.next().is_some(),
+        "expected one JSON document, got none:\n{out}"
+    );
     assert!(
         de.next().is_none(),
         "stdout contained more than one JSON document (mixed output):\n{out}"
@@ -324,7 +347,11 @@ fn external_plugin_via_convention_executable_is_dispatched() {
     let repo_root = temp_repo("external-convention");
     let plugin_dir = repo_root.join(".repo").join("plugins").join("greet");
     std::fs::create_dir_all(&plugin_dir).unwrap();
-    write_plugin_script(&plugin_dir, "greet", "#!/bin/sh\necho hi-from-greet\nexit 0\n");
+    write_plugin_script(
+        &plugin_dir,
+        "greet",
+        "#!/bin/sh\necho hi-from-greet\nexit 0\n",
+    );
 
     let output = run_repo(&repo_root, &["greet"]);
 
@@ -340,7 +367,11 @@ fn disabled_external_plugin_is_not_dispatched() {
     let repo_root = temp_repo("external-disabled");
     let plugin_dir = repo_root.join(".repo").join("plugins").join("demo");
     std::fs::create_dir_all(&plugin_dir).unwrap();
-    write_plugin_script(&plugin_dir, "demo", "#!/bin/sh\necho should-not-run\nexit 0\n");
+    write_plugin_script(
+        &plugin_dir,
+        "demo",
+        "#!/bin/sh\necho should-not-run\nexit 0\n",
+    );
     std::fs::write(
         plugin_dir.join("plugin.toml"),
         "[plugin]\nname = \"demo\"\nversion = \"1.0.0\"\ndescription = \"Demo\"\ncommand_path = \"demo\"\nprovides = [\"command\"]\n",
@@ -380,7 +411,11 @@ fn repo_dash_name_on_plugin_path_is_discovered_and_dispatched() {
     let repo_root = temp_repo("external-pluginpath");
     let bindir = repo_root.join("plugbin");
     std::fs::create_dir_all(&bindir).unwrap();
-    write_plugin_script(&bindir, "repo-hello", "#!/bin/sh\necho path-plugin-ran\nexit 0\n");
+    write_plugin_script(
+        &bindir,
+        "repo-hello",
+        "#!/bin/sh\necho path-plugin-ran\nexit 0\n",
+    );
 
     let output = Command::new(repo_bin())
         .arg("hello")

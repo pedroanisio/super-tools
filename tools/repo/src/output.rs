@@ -44,9 +44,8 @@ pub fn use_color() -> bool {
         return *value;
     }
 
-    *COLOR_ENABLED.get_or_init(|| {
-        std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal()
-    })
+    *COLOR_ENABLED
+        .get_or_init(|| std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal())
 }
 
 pub fn disable_color() {
@@ -229,10 +228,7 @@ mod tests {
 
     #[test]
     fn status_color_inner_draft_cyan() {
-        assert_eq!(
-            status_color_inner("draft", true),
-            "\x1b[36mdraft\x1b[0m"
-        );
+        assert_eq!(status_color_inner("draft", true), "\x1b[36mdraft\x1b[0m");
     }
 
     #[test]
@@ -250,18 +246,12 @@ mod tests {
 
     #[test]
     fn status_color_inner_case_insensitive() {
-        assert_eq!(
-            status_color_inner("Active", true),
-            "\x1b[32mActive\x1b[0m"
-        );
+        assert_eq!(status_color_inner("Active", true), "\x1b[32mActive\x1b[0m");
         assert_eq!(
             status_color_inner("PROPOSAL", true),
             "\x1b[33mPROPOSAL\x1b[0m"
         );
-        assert_eq!(
-            status_color_inner("Draft", true),
-            "\x1b[36mDraft\x1b[0m"
-        );
+        assert_eq!(status_color_inner("Draft", true), "\x1b[36mDraft\x1b[0m");
         assert_eq!(
             status_color_inner("ARCHIVED", true),
             "\x1b[2mARCHIVED\x1b[0m"

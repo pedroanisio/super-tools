@@ -495,13 +495,24 @@ hint = "Fix the tests first"
         assert_eq!(cfg.environment.privilege, "doas");
         assert_eq!(cfg.environment.allowed_runtimes, vec!["host", "docker"]);
         assert_eq!(cfg.environment.required_shell.as_deref(), Some("zsh"));
-        assert_eq!(cfg.tools.get("rustc").and_then(|t| t.min_version.as_deref()), Some("1.85.0"));
-        assert_eq!(cfg.checks.get("build").map(|c| c.severity.as_str()), Some("warning"));
+        assert_eq!(
+            cfg.tools
+                .get("rustc")
+                .and_then(|t| t.min_version.as_deref()),
+            Some("1.85.0")
+        );
+        assert_eq!(
+            cfg.checks.get("build").map(|c| c.severity.as_str()),
+            Some("warning")
+        );
 
         let rendered = cfg.to_toml();
         let parsed: HealthConfig = toml::from_str(&rendered).expect("rendered config should parse");
         assert_eq!(parsed.environment.privilege, "doas");
-        assert_eq!(parsed.tools.get("rustc").and_then(|t| t.install.as_deref()), Some("rustup"));
+        assert_eq!(
+            parsed.tools.get("rustc").and_then(|t| t.install.as_deref()),
+            Some("rustup")
+        );
 
         fs::remove_dir_all(dir).ok();
     }
@@ -550,7 +561,10 @@ hint = "Fix the tests first"
             checks: BTreeMap::new(),
         };
 
-        assert_eq!(check_latest_version("demo", Some(&cfg)), Some("2.3.4".into()));
+        assert_eq!(
+            check_latest_version("demo", Some(&cfg)),
+            Some("2.3.4".into())
+        );
 
         fs::remove_dir_all(script.parent().unwrap()).ok();
     }
@@ -579,7 +593,10 @@ hint = "Fix the tests first"
             checks: BTreeMap::new(),
         };
 
-        assert_eq!(check_latest_version("demo", Some(&cfg)), Some("3.4.5".into()));
+        assert_eq!(
+            check_latest_version("demo", Some(&cfg)),
+            Some("3.4.5".into())
+        );
 
         fs::remove_dir_all(script.parent().unwrap()).ok();
     }
@@ -617,7 +634,10 @@ hint = "Fix the tests first"
     fn snapshot_current_captures_versions_and_cage() {
         let cfg = snapshot_current(
             &[
-                ("rustc".to_string(), Some("rustc 1.95.1 (abc 2026-03-01)".to_string())),
+                (
+                    "rustc".to_string(),
+                    Some("rustc 1.95.1 (abc 2026-03-01)".to_string()),
+                ),
                 ("node".to_string(), Some("v20.11.0".to_string())),
                 ("empty".to_string(), Some("nonsense".to_string())),
             ],
@@ -626,9 +646,22 @@ hint = "Fix the tests first"
 
         assert_eq!(cfg.environment.allowed_runtimes, vec!["docker"]);
         assert!(cfg.tools.contains_key("rustc"));
-        assert_eq!(cfg.tools.get("rustc").and_then(|t| t.min_version.as_deref()), Some("1.95.1"));
-        assert_eq!(cfg.tools.get("node").and_then(|t| t.min_version.as_deref()), Some("20.11.0"));
-        assert_eq!(cfg.tools.get("empty").and_then(|t| t.min_version.as_deref()), None);
+        assert_eq!(
+            cfg.tools
+                .get("rustc")
+                .and_then(|t| t.min_version.as_deref()),
+            Some("1.95.1")
+        );
+        assert_eq!(
+            cfg.tools.get("node").and_then(|t| t.min_version.as_deref()),
+            Some("20.11.0")
+        );
+        assert_eq!(
+            cfg.tools
+                .get("empty")
+                .and_then(|t| t.min_version.as_deref()),
+            None
+        );
     }
 
     mod tool_metadata_tests {
@@ -640,13 +673,11 @@ hint = "Fix the tests first"
 
         #[test]
         fn known_tools_have_a_url() {
-            for name in &["git", "rustc", "cargo", "node", "npm", "pnpm", "bun",
-                          "docker", "make", "cmake", "go", "zsh", "bash",
-                          "python", "uv", "skills"] {
-                assert!(
-                    meta(name).url.is_some(),
-                    "expected url for tool: {name}"
-                );
+            for name in &[
+                "git", "rustc", "cargo", "node", "npm", "pnpm", "bun", "docker", "make", "cmake",
+                "go", "zsh", "bash", "python", "uv", "skills",
+            ] {
+                assert!(meta(name).url.is_some(), "expected url for tool: {name}");
             }
         }
 
@@ -679,8 +710,9 @@ hint = "Fix the tests first"
 
         #[test]
         fn tools_without_latest_check_have_no_latest_cmd() {
-            for name in &["git", "bun", "docker", "make", "cmake", "go", "zsh",
-                          "bash", "python"] {
+            for name in &[
+                "git", "bun", "docker", "make", "cmake", "go", "zsh", "bash", "python",
+            ] {
                 let m = meta(name);
                 assert!(
                     m.latest_cmd.is_none(),

@@ -105,7 +105,11 @@ fn builtin_plugins() -> Vec<PluginInfo> {
             "Check development environment and repository health",
             vec![Capability::Command, Capability::Validation],
         ),
-        builtin("skills", "Manage required agent skills", vec![Capability::Command]),
+        builtin(
+            "skills",
+            "Manage required agent skills",
+            vec![Capability::Command],
+        ),
         builtin(
             "prompt",
             "Reusable prompt snippets for AI agents and workflows",
@@ -271,7 +275,11 @@ mod tests {
             std::fs::create_dir_all(&tmp).unwrap();
             let plugins = super::discover_plugins(&tmp);
             for p in plugins.iter().filter(|p| p.builtin) {
-                assert!(p.path.is_none(), "built-in '{}' should have no path", p.name);
+                assert!(
+                    p.path.is_none(),
+                    "built-in '{}' should have no path",
+                    p.name
+                );
             }
             std::fs::remove_dir_all(&tmp).ok();
         }
