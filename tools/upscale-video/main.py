@@ -67,7 +67,7 @@ from __future__ import annotations
 #                         realesr-animevideov3 (anime/cartoon), realesrgan-x4plus-anime
 #     --encoder ENC       auto (default) | nvenc | x264 | x265. auto uses NVENC
 #                         when an NVIDIA GPU is present, else libx264.
-#     --crf N             quality (lower = better/bigger). Default 18 (x264/x265)
+#     --crf N             quality 0-51 (lower = better/bigger). Default 18 (x264/x265)
 #                         or the NVENC cq equivalent.
 #     --force             allow the 8K target (refused otherwise)
 #     --keep-frames       keep the extracted/upscaled PNG frames (ai mode)
@@ -400,6 +400,21 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
 
 # --------------------------------------------------------------------------- #
 
+def _bounded_int(low: int, high: int | None = None):
+    """argparse type: an int in [low, high] (no upper bound when high is None)."""
+    def parse(value: str) -> int:
+        try:
+            n = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"invalid int value: '{value}'") from None
+        if n < low or (high is not None and n > high):
+            raise argparse.ArgumentTypeError(
+                f"must be a positive integer (got: {n})" if high is None
+                else f"must be an integer from {low} to {high} (got: {n})")
+        return n
+    return parse
+
+
 def main() -> int:
     p = argparse.ArgumentParser(add_help=False, description=__doc__.splitlines()[0])
     p.add_argument("input", type=Path, help="Source video file.")
@@ -408,7 +423,7 @@ def main() -> int:
                    help="fast = ffmpeg Lanczos (default); ai = Real-ESRGAN.")
     p.add_argument("--scale", choices=tuple(PRESETS), default="4k",
                    help="Target height preset (default: 4k).")
-    p.add_argument("--height", type=int,
+    p.add_argument("--height", type=_bounded_int(1),
                    help="Exact target height in px (overrides --scale).")
     p.add_argument("--start", metavar="T",
                    help="Start offset (SS[.ms], MM:SS, HH:MM:SS). Process only "
@@ -419,7 +434,7 @@ def main() -> int:
                    help="Real-ESRGAN model for --mode ai.")
     p.add_argument("--encoder", choices=("auto", "nvenc", "x264", "x265"),
                    default="auto", help="Video encoder (default: auto).")
-    p.add_argument("--crf", type=int, default=18,
+    p.add_argument("--crf", type=_bounded_int(0, 51), default=18,
                    help="Quality; lower = better/bigger (default: 18).")
     p.add_argument("--force", action="store_true",
                    help="Allow the 8K target (refused without this).")
