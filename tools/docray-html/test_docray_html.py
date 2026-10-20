@@ -6,16 +6,21 @@ Uses only stdlib. Schemas are located from the repo/vendored copies.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.environ.setdefault("ST_ROOT", str(HERE.parents[1]))
 
+import main as M  # noqa: E402
 import contract as contract_mod  # noqa: E402
 from normalize import build_view  # noqa: E402
 import render as render_mod  # noqa: E402
@@ -88,6 +93,45 @@ def _ingest() -> dict:
         "provenance": [],
         "extraction": {"stages": ["acquired", "extracted"], "detector": "pdf-extract", "detector_version": "0.1.0"},
     }
+
+
+class ExitStatusTests(unittest.TestCase):
+    def test_usage_errors_do_not_read_or_write(self):
+        for argv in ([], ["bundle.json", "--unknown"], ["bundle.json", "--format", "bad"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(M, "read_input") as read, \
+                    patch.object(Path, "write_text") as write:
+                with self.assertRaises(SystemExit) as exc:
+                    M.main(argv)
+                self.assertEqual(exc.exception.code, 2)
+                read.assert_not_called()
+                write.assert_not_called()
+
+    def test_unreadable_input_exits_3(self):
+        for error in (FileNotFoundError("missing"), PermissionError("denied"), OSError("unreadable")):
+            with self.subTest(error=error), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(Path, "read_text", side_effect=error), \
+                    patch.object(Path, "write_text") as write:
+                with self.assertRaises(SystemExit) as exc:
+                    M.main(["bundle.json", "-o", "output.html"])
+                self.assertEqual(exc.exception.code, 3)
+                write.assert_not_called()
+
+    def test_invalid_input_exits_3(self):
+        for text in ("{", "[]", "{}"):
+            with self.subTest(text=text), contextlib.redirect_stderr(io.StringIO()), \
+                    patch.object(Path, "read_text", return_value=text), \
+                    patch.object(M.contract_mod, "load_contract", return_value=contract_mod.Contract(store={}, source_dir=None)):
+                with self.assertRaises(SystemExit) as exc:
+                    M.main(["bundle.json"])
+                self.assertEqual(exc.exception.code, 3)
+
+    def test_missing_validation_schemas_exit_3(self):
+        with contextlib.redirect_stderr(io.StringIO()), patch.object(M, "read_input", return_value=_report()), \
+                patch.object(M.contract_mod, "load_contract", side_effect=FileNotFoundError("schemas")):
+            with self.assertRaises(SystemExit) as exc:
+                M.main(["bundle.json", "--validate"])
+            self.assertEqual(exc.exception.code, 3)
 
 
 class ContractTests(unittest.TestCase):

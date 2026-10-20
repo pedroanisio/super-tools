@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -34,6 +35,25 @@ def raises(fn) -> bool:
     except M.UsageError:
         return True
 
+
+# Exit statuses must remain testable without yt-dlp or network access.
+for argv in (["@x", "--unknown"], ["--top"], ["@x", "--top", "bad"], []):
+    with contextlib.redirect_stderr(io.StringIO()), \
+            patch.object(M, "_yt_dlp") as ydl, \
+            patch.object(M, "fetch_tab") as fetch, \
+            patch.object(M, "write_outputs") as write:
+        try:
+            code = M.main(argv)
+        except SystemExit as exc:
+            code = exc.code
+        check(f"usage {argv!r}: exits 2 without fetching/writing",
+              code == 2 and not ydl.called and not fetch.called and not write.called)
+with patch.dict(sys.modules, {"yt_dlp": None}), \
+        patch.object(M, "fetch_tab") as fetch, \
+        patch.object(M, "write_outputs") as write, \
+        contextlib.redirect_stderr(io.StringIO()):
+    check("missing yt-dlp exits 3 without fetching/writing",
+          M.main(["@x"]) == 3 and not fetch.called and not write.called)
 
 # ── normalize_channel ────────────────────────────────────────────────
 UC = "UC" + "a" * 22

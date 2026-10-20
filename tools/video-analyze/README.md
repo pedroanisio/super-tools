@@ -251,3 +251,7 @@ grid. Sampling differs, so exact agreement is not expected.
 Known limits: the optional checks above have their own limits; OCR misses stylised or light-on-busy text; gradual transitions
 are flagged but do not split shots; pitch statistics include music when there
 is no transcript; blockiness and blur values are relative, not absolute.
+
+## Exit status
+
+0 report written; 1 video could not be read or measured; 2 usage error (bad option, missing argument, invalid value); 3 missing ffmpeg/ffprobe or unusable model-stage key/model.

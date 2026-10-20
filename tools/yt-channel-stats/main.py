@@ -44,7 +44,8 @@
 # EXIT STATUS
 #     0  every channel reported
 #     1  one or more channels could not be fetched
-#     2  bad usage, or yt-dlp unavailable
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  yt-dlp unavailable
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
 #     Needs the yt-dlp Python package (repo .venv, or tools/yt-channel-stats/.venv);
@@ -101,6 +102,10 @@ class UsageError(Exception):
     pass
 
 
+class DependencyUnavailable(Exception):
+    """A required program (yt-dlp) is missing; main() exits 3."""
+
+
 class _YdlLogger:
     """Route yt-dlp's chatter to our stderr logger so stdout stays data-only."""
 
@@ -140,7 +145,7 @@ def _yt_dlp():
     try:
         import yt_dlp
     except ImportError as e:
-        raise UsageError(
+        raise DependencyUnavailable(
             "yt-dlp is not importable — install it into the repo .venv "
             "(uv pip install -r tools/yt-channel-stats/requirements.txt)"
         ) from e
@@ -519,6 +524,9 @@ def main(argv: list[str] | None = None) -> int:
     except UsageError as e:
         LOG.error("%s", e)
         return 2
+    except DependencyUnavailable as e:
+        LOG.error("%s", e)
+        return 3
 
     out_root = ns.output or VAR / "out" / TOOL / RUN_ID
     all_stats: list[dict] = []
