@@ -65,10 +65,10 @@ class TestUsageErrors:
         code = main([str(dialogue_file), "-e", "fake", "-o", str(tmp_path / "out.aiff")])
         assert code == 2
 
-    def test_strict_warnings_exit2(self, tmp_path: Path):
+    def test_strict_warnings_exit3(self, tmp_path: Path):
         script = tmp_path / "warny.txt"
         script.write_text("[a]: hello {bogus}x{/bogus}.\n")
-        assert main([str(script), "--strict", "--dry-run"]) == 2
+        assert main([str(script), "--strict", "--dry-run"]) == 3
 
 
 class TestDryRun:

@@ -63,6 +63,28 @@ class InvalidArticle(unittest.TestCase):
         self.assertFalse(self.pdf.with_suffix(".json").exists())
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["graph.ttl"])
 
+    def test_usage_errors_exit_2_before_processing(self):
+        for argv in ([], [str(self.graph), "--unknown"], ["--model"],
+                     [str(self.dir / "missing.ttl")]):
+            with self.subTest(argv=argv), mock.patch.object(M, "extract_facts") as extract, \
+                    mock.patch.object(M, "compose_article") as compose, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    M.main(argv)
+                self.assertEqual(exc.exception.code, 2)
+                extract.assert_not_called()
+                compose.assert_not_called()
+                self.assertNothingWritten()
+
+    def test_empty_graph_exits_1_without_model_or_output(self):
+        self.graph.write_text("# empty graph\n", encoding="utf-8")
+        compose = mock.Mock(side_effect=AssertionError("model must not run"))
+        code, err = self.run_main(compose)
+        self.assertEqual(code, 1)
+        self.assertIn("no statements found in graph", err)
+        compose.assert_not_called()
+        self.assertNothingWritten()
+
     def test_invalid_article_exits_3_and_writes_nothing(self):
         seen = []
 

@@ -50,8 +50,8 @@ GRAPH is required; the PDF is written to article.pdf beside it unless -o is give
 #     ST_RUN_ID are set by the launcher.
 # EXIT STATUS
 #     0  PDF written
-#     2  usage error: GRAPH missing, or not an existing file ("graph not found");
-#        or no statements in graph
+#     1  no statements in graph
+#     2  usage error (bad option, missing argument, invalid value)
 #     3  the model's article failed validation (refused, truncated, malformed
 #        JSON, unknown or missing fields, or out-of-range content); each
 #        problem is listed on stderr and no PDF or JSON is written
@@ -159,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
 
     facts = extract_facts(graph_path)
     if not facts["triples"]:
-        ap.error("no statements found in graph")
+        print("rdf-article-pdf: no statements found in graph", file=sys.stderr)
+        return 1
     print(f"cherry-picked {len(facts['triples'])} statements, "
           f"{len(facts['entities'])} entities", file=sys.stderr)
 

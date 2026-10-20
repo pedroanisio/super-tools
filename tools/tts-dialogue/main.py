@@ -163,9 +163,8 @@ from __future__ import annotations
 #     0  success, or a standalone mode finished
 #     1  runtime failure (script not found or unparseable, missing engine
 #        dependency, voice, synthesis or audio/ffmpeg error)
-#     2  usage or configuration error (bad flags or options, no SCRIPT,
-#        --strict script warnings, or the ttsdialogue package cannot be
-#        imported)
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  --strict script warnings, or the ttsdialogue package cannot be imported
 #     130  interrupted
 # CAVEATS
 #     --internal-pauses is OFF by default, and not because the pauses land in the
@@ -221,7 +220,7 @@ def main() -> int:
             f"Run {HERE / 'deps.py'} to check and install this tool's dependencies.",
             file=sys.stderr,
         )
-        return 2
+        return 3
 
     return int(cli_main() or 0)
 

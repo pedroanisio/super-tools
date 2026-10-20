@@ -34,7 +34,9 @@ rdf-article-pdf graph.ttl --model claude-opus-4-8
 ```
 
 The graph argument is required. A missing graph, or a path that is not an existing
-file, is a usage error (exit 2, `graph not found: PATH`).
+file, is a usage error (exit 2, `graph not found: PATH`). Bad options, missing
+arguments and invalid values also exit 2. A graph with no statements exits 1
+and writes no PDF or JSON.
 
 ## Model output
 

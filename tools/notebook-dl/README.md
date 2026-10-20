@@ -210,11 +210,12 @@ notebook-dl --json | jq '.stats'      # machine-readable run summary
   change the exit status as long as at least one notebook was exported.
 - `1`: `notebooklm-py` is not installed; no notebook is selected; every selected
   notebook failed; or the run was interrupted.
-- `2`: not authenticated, or the stored session was rejected (run
+- `2`: usage error (bad option, missing argument, invalid value).
+- `3`: not authenticated, or the stored session was rejected (run
   `notebook-dl --login`); `--login` with no display found no signed-in browser;
-  or bad usage.
+  or the login command returned status 2.
 - With `--login` or `--login-from`: the exit status of the `notebooklm login`
-  command it runs, or `2` as above.
+  command it runs, with status `2` mapped to `3`.
 
 ## See also
 
