@@ -89,26 +89,32 @@ lint: venv
 	if [ -x "$(CURDIR)/.venv/bin/ruff" ]; then
 	  "$(CURDIR)/.venv/bin/ruff" check --select E9,F63,F7,F82 tools super_tools tests scripts
 	else
-	  echo "  SKIP: ruff not installed"
+	  echo "  FAIL: ruff not installed — run ./setup.sh (installs requirements-dev.txt)"; exit 1
 	fi
 	echo "==> lint: python byte-compile (syntax)"
 	$(PY) -m compileall -q tools super_tools tests scripts
 	echo "==> lint: shell syntax (bin/)"
 	for f in bin/*; do sh -n "$$f"; done
 	echo "==> lint: rust clippy (tools/*/Cargo.toml — each crate's own lint config)"
+	fail=0
 	if command -v cargo >/dev/null 2>&1; then
 	  for m in tools/*/Cargo.toml; do
 	    [ -f "$$m" ] || continue
 	    td=$$(dirname "$$m")
 	    if out=$$( cargo clippy --manifest-path "$$m" --all-targets --quiet 2>&1 ); then
-	      if printf '%s' "$$out" | grep -q 'warning'; then echo "  WARN $$td (clippy warnings)"; else echo "  OK   $$td"; fi
+	      if printf '%s' "$$out" | grep -q 'warning'; then
+	        echo "  FAIL $$td (clippy warnings — fix the diagnostics below)"; printf '%s\n' "$$out"; fail=1
+	      else
+	        echo "  OK   $$td"
+	      fi
 	    else
-	      echo "  FAIL $$td (clippy)"; printf '%s\n' "$$out"; exit 1
+	      echo "  FAIL $$td (clippy — fix the diagnostics below)"; printf '%s\n' "$$out"; fail=1
 	    fi
 	  done
 	else
-	  echo "  SKIP: cargo not installed"
+	  echo "  FAIL: cargo not installed — install Rust with cargo and the clippy component"; fail=1
 	fi
+	[ $$fail -eq 0 ]
 	echo "==> lint: typescript (tools/*/tsconfig.json)"
 	if command -v node >/dev/null 2>&1; then
 	  fail=0
@@ -126,7 +132,7 @@ lint: venv
 	  done
 	  [ $$fail -eq 0 ]
 	else
-	  echo "  SKIP: node not installed"
+	  echo "  FAIL: node not installed — install Node.js (including npm), then run make ts-deps"; exit 1
 	fi
 	echo "✓ lint"
 
