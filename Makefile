@@ -86,8 +86,8 @@ conform: venv
 ## lint: ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc)
 lint: venv
 	echo "==> lint: ruff error classes (E9 syntax, F63/F7/F82 logic)"
-	if command -v ruff >/dev/null 2>&1; then
-	  ruff check --select E9,F63,F7,F82 tools super_tools tests scripts
+	if [ -x "$(CURDIR)/.venv/bin/ruff" ]; then
+	  "$(CURDIR)/.venv/bin/ruff" check --select E9,F63,F7,F82 tools super_tools tests scripts
 	else
 	  echo "  SKIP: ruff not installed"
 	fi

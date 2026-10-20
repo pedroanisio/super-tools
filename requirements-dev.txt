@@ -1,12 +1,13 @@
-# Test dependencies of the repo gate (`make test`), installed into the
+# Development dependencies of the repo gate (`make test` and `make lint`), installed into the
 # repo-root .venv by ./setup.sh, or by hand:
 #
 #   uv pip install --python .venv/bin/python -r requirements-dev.txt
 #
-# Each entry is imported by an existing test; tool runtime dependencies stay in
+# Entries support the repo tests and lint steps; tool runtime dependencies stay in
 # tools/<name>/requirements.txt.
 
 rdflib>=7.0     # tests/test_pos_to_rdf_dep.py, tests/test_rdf_to_prose_voice.py (pos-to-rdf, rdf-to-prose)
 structlog       # tools/deep-dive/test_deep_dive.py (deep-dive's per-call logging)
 packaging       # tests/test_faster_whisper_av_cap.py (PEP 508/440 parsing of av/faster-whisper pins)
 tomli; python_version < "3.11"  # tests/test_faster_whisper_av_cap.py (reads pyproject.toml before tomllib)
+ruff==0.17.1    # make lint ruff step (Python error classes)
