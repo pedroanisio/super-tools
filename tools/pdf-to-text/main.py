@@ -198,8 +198,16 @@ def process(path: Path, args) -> tuple[str, dict]:
     return output, manifest
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    """argparse with exit 1 on usage errors: status 2 is reserved for "no text"."""
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        self.exit(1, f"{self.prog}: error: {message}\n")
+
+
 def main() -> int:
-    p = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
+    p = _ArgumentParser(description=__doc__.strip().splitlines()[0])
     p.add_argument("files", nargs="+", type=Path, help="PDF file(s) to extract.")
     p.add_argument("-p", "--pages", help="1-based page selection, e.g. '1-5,8,12-'.")
     p.add_argument("--layout", action="store_true",
