@@ -219,8 +219,8 @@ async def _prepare_page(page: Page, cfg: ArchiveConfig) -> None:
                 "els => els.forEach(e => e.style.setProperty("
                 "'display','none','important'))",
             )
-        except Exception:
-            pass
+        except Exception as exc:  # Playwright raises its own error types here
+            log.warning("--hide %r not applied: %s", selector, exc)
 
     if cfg.extra_wait_ms > 0:
         await page.wait_for_timeout(cfg.extra_wait_ms)
