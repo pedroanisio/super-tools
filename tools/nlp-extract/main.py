@@ -574,6 +574,16 @@ def render_summary_md(doc: dict) -> str:
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
+def _nonnegative_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: {value!r}") from None
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"must be >= 0 (got: {value})")
+    return number
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=TOOL,
@@ -596,7 +606,7 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="Omit the per-token list (keep entities and all counts).")
     p.add_argument("--include-text", action="store_true",
                    help="Embed the analyzed text inside nlp.json.")
-    p.add_argument("--max-chars", type=int, default=0,
+    p.add_argument("--max-chars", type=_nonnegative_int, default=0,
                    help="Analyze only the first N characters (0 = no limit).")
     p.add_argument("-o", "--output", type=Path, default=None,
                    help="Output directory. Defaults under var/out/nlp-extract/<run-id>/.")
