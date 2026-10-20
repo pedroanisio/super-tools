@@ -49,7 +49,9 @@ pub fn gather(doc: &Document, scan_pages: usize) -> Evidence {
 fn decode_pdf_string(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_be_bytes([c[0], c[1]]))
             .collect();
         return String::from_utf16_lossy(&units);
@@ -324,4 +326,15 @@ pub fn best(candidates: &[(String, Source, f32)]) -> Option<(&str, Source, f32)>
 
 pub fn prov(field: &str, v: &str, s: Source, c: f32) -> FieldProvenance {
     FieldProvenance::new(field, v, s, c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_pdf_string;
+
+    #[test]
+    fn decode_pdf_string_utf16be_odd_length_drops_trailing_byte() {
+        assert_eq!(decode_pdf_string(&[0xFE, 0xFF, 0x00, 0x41, 0xFF]), "A");
+        assert_eq!(decode_pdf_string(&[0xFE, 0xFF, 0xFF]), "");
+    }
 }
