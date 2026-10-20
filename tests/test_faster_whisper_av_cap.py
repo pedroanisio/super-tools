@@ -40,8 +40,9 @@ KNOWN_GOOD_AV = ("11.0.0", "13.1.0", "18.1.0")
 KNOWN_WHISPER_TOOLS = {"karaoke-subs", "transcribe", "tts-dialogue", "video-analyze"}
 
 # A pip install command up to the end of the line or of the string/code span it
-# is written in.
-PIP_INSTALL_RE = re.compile(r"pip install\s+([^\"`\n]*)")
+# is written in. A backslash also ends it: in source it starts an escape such as
+# "\n", and in a shell script it continues the line, which is not followed.
+PIP_INSTALL_RE = re.compile(r"pip install\s+([^\"`\n\\]*)")
 SCANNED_SUFFIXES = {".md", ".py", ".sh", ".toml", ".txt", ""}
 
 
@@ -206,6 +207,12 @@ class CheckerFailurePathTests(unittest.TestCase):
         self.assertEqual([r.name for r in reqs], ["faster-whisper", "numpy"])
         with self.assertRaisesRegex(AvCapError, "no cap on av"):
             check_av_capped(reqs, "file")
+
+    def test_a_string_escape_ends_the_install_command(self):
+        # In source, "\n" after the command is an escape, not part of a requirement.
+        text = """self.assertEqual(err, "Install with:\\n  pip install faster-whisper 'av>=11,<19'\\n")\n"""
+        self.assertEqual([[str(r) for r in s] for s in pip_install_sets(text)],
+                         [["faster-whisper", "av<19,>=11"]])
 
     def test_pip_install_commands_in_prose_and_code_are_parsed(self):
         text = (
