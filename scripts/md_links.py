@@ -10,7 +10,8 @@ Checks:
               leading `/` is the repository root.
 
 Only files tracked by git are checked. Paths under a hidden directory, `_tmp/`,
-`generated/`, `var/`, `node_modules/` or `.venv/` are skipped. Links inside
+`generated/`, `var/`, `node_modules/` or `.venv/` are skipped, and so are the
+directories in EXCLUDED_PATHS, whose Markdown is not repository documentation. Links inside
 fenced code blocks and inline code spans are not links and are ignored.
 
 Usage:
@@ -35,6 +36,14 @@ from urllib.parse import unquote
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 EXCLUDED_DIRS = frozenset({"_tmp", "generated", "var", "node_modules", ".venv"})
+# (repo-relative directory, why its Markdown is not checked here)
+EXCLUDED_PATHS: tuple[tuple[str, str], ...] = (
+    ("tools/govern/site/content",
+     "website pages: a leading / is a site URL, not the repository root; the site build checks every one "
+     "(tools/govern/site/lib/links.ts, gated by tools/govern/test/site-content.test.ts)"),
+    ("tools/govern/test/fixtures",
+     "test data read verbatim by the govern tests; its links belong to the document it preserves"),
+)
 
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
@@ -123,6 +132,8 @@ def _git_ls_files(root: Path) -> list[str]:
 
 def _is_checked(rel: str) -> bool:
     parts = rel.split("/")
+    if any(rel.startswith(prefix + "/") for prefix, _ in EXCLUDED_PATHS):
+        return False
     return not any(part.startswith(".") or part in EXCLUDED_DIRS for part in parts[:-1])
 
 

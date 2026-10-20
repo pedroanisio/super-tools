@@ -233,8 +233,27 @@ class RelativeLinksTest(unittest.TestCase):
         code, out = tree.run("relative")
         self.assertEqual(code, 0, out)
 
+    def test_files_with_their_own_link_space_are_ignored(self) -> None:
+        tree = self.tree()
+        tree.write("tools/govern/site/content/docs/index.md", "[q](/docs/queue/)\n")
+        tree.write("tools/govern/test/fixtures/SKILL.old.md", "[p](PEERS.md)\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 0, out)
+
+    def test_excluded_path_matches_whole_directories_only(self) -> None:
+        tree = self.tree()
+        tree.write("tools/govern/site/content-notes.md", "[q](/docs/queue/)\n")
+        code, out = tree.run("relative")
+        self.assertEqual(code, 1, out)
+        self.assertIn("tools/govern/site/content-notes.md:1: /docs/queue/", out)
+
 
 class RepoLinksTest(unittest.TestCase):
+    def test_every_excluded_path_exists_and_states_its_reason(self) -> None:
+        for prefix, reason in ml.EXCLUDED_PATHS:
+            self.assertTrue((REPO / prefix).is_dir(), f"stale EXCLUDED_PATHS entry: {prefix}")
+            self.assertTrue(reason.strip(), prefix)
+
     def test_this_repository_has_every_backlink(self) -> None:
         self.assertEqual(ml.missing_backlinks(REPO), [])
 
