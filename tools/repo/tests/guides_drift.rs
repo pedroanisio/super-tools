@@ -145,7 +145,7 @@ fn how_to_commands_create_every_path_its_steps_name() {
     let missing: Vec<&String> = claimed.iter().filter(|p| !root.join(p).exists()).collect();
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&home).ok();
-    assert!(!claimed.is_empty());
+    assert_ne!(claimed, [] as [String; 0]);
     assert!(
         missing.is_empty(),
         "docs/how-to-bootstrap-repo-metadata.md steps name paths its commands do not create: {missing:?}"

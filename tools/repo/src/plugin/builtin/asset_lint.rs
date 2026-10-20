@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn mentions_ignore_foreign_paths_and_bare_directory() {
         let body = "docs/references/x.md and the references/ folder and cross-references/y";
-        assert!(reference_mentions(body).is_empty());
+        assert_eq!(reference_mentions(body), [] as [RefMention; 0]);
     }
 
     #[test]
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn clean_markdown_passes() {
-        assert!(lint_text("a.md", "# T\n\nBody.\n").is_empty());
+        assert_eq!(lint_text("a.md", "# T\n\nBody.\n"), [] as [String; 0]);
     }
 
     #[test]
@@ -283,7 +283,10 @@ mod tests {
                 .iter()
                 .any(|p| p.contains("heading"))
         );
-        assert!(lint_text("a.toml", "x = 1\n# commented out\n").is_empty());
+        assert_eq!(
+            lint_text("a.toml", "x = 1\n# commented out\n"),
+            [] as [String; 0]
+        );
     }
 
     #[test]

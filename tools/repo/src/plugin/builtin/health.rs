@@ -1586,7 +1586,7 @@ mod tests {
                     recommendation: None,
                 }],
             }]);
-            assert!(collect_next_steps(&report).is_empty());
+            assert_eq!(collect_next_steps(&report), [] as [String; 0]);
         }
 
         #[test]
@@ -1628,7 +1628,7 @@ mod tests {
                     recommendation: None,
                 }],
             }]);
-            assert!(collect_next_steps(&report).is_empty());
+            assert_eq!(collect_next_steps(&report), [] as [String; 0]);
         }
 
         #[test]
@@ -1730,7 +1730,7 @@ mod tests {
         fn append_tool_hint_details_noop_without_config() {
             let mut details = Vec::new();
             append_tool_hint_details(&mut details, "cargo", None);
-            assert!(details.is_empty());
+            assert_eq!(details, [] as [String; 0]);
         }
 
         #[test]
@@ -1820,7 +1820,7 @@ mod tests {
             // Just verify it does not panic and returns a valid cage.
             let cage = detect_cage();
             let name = cage_name(&cage);
-            assert!(!name.is_empty());
+            assert_ne!(name, "");
         }
     }
 
@@ -1891,7 +1891,7 @@ mod tests {
         #[test]
         fn returns_a_non_empty_string() {
             let p = detect_privilege();
-            assert!(!p.is_empty());
+            assert_ne!(p, "");
         }
     }
 
@@ -2695,7 +2695,7 @@ fix_cmd = "exit 1"
                 Check::tool("/bin/sh", &["-c", "exit 3"], parse_first_line).display_name("tool");
 
             match check.execute() {
-                CheckResult::Error(message) => assert!(!message.is_empty()),
+                CheckResult::Error(message) => assert_ne!(message, ""),
                 _ => panic!("expected error"),
             }
         }

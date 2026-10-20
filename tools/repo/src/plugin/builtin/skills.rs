@@ -3175,7 +3175,7 @@ mod tests {
             assert!(result.is_some());
             let (path, prefix) = result.unwrap();
             assert_eq!(path, "SKILL.md");
-            assert!(prefix.is_empty());
+            assert_eq!(prefix, "");
         }
 
         #[test]
@@ -4751,7 +4751,10 @@ Use `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` as a starting
         );
         let paired = "Read `references/tsdoc-spec.md` \
                       (`.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md`).\n";
-        assert!(unpaired_bare_references("s.md", paired, bundle).is_empty());
+        assert_eq!(
+            unpaired_bare_references("s.md", paired, bundle),
+            [] as [String; 0]
+        );
     }
 
     #[test]

@@ -30,7 +30,7 @@ ulid = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [lints.rust]
-future-incompatible = "warn"
+future_incompatible = "warn"
 
 [lints.clippy]
 all = { level = "deny", priority = 10 }
