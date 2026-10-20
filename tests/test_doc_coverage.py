@@ -267,6 +267,44 @@ class EnvCoverageTests(unittest.TestCase):
         names = sorted(r.name for r in env_reads(repo.root, "demo", EMPTY))
         self.assertEqual(names, ["OUT_DIR", "SH_DEFAULTED"])
 
+    def test_variables_bash_sets_itself_are_not_env_reads(self) -> None:
+        launcher = manpage() + textwrap.dedent("""\
+            here="$(dirname "${BASH_SOURCE[0]}")"
+            echo "$LINENO $PWD $RANDOM $FUNCNAME $BASH_VERSION $DEMO_HOME"
+        """)
+        repo = Repo(self, launcher, {})
+        names = sorted(r.name for r in env_reads(repo.root, "demo", EMPTY))
+        self.assertEqual(names, ["DEMO_HOME"])
+
+    def test_extension_manpage_documents_env_and_flags(self) -> None:
+        ext_page = textwrap.dedent("""\
+            // The ext's part of the manpage.
+            export const MANPAGE = `SYNOPSIS
+                demo ext run [--ext-flag]
+            ENVIRONMENT
+                EXT_TOKEN (the extension's key)
+            `;
+        """)
+        repo = Repo(self, manpage(), {
+            "tools/demo/ext/one/manpage.ts": ext_page,
+            "tools/demo/ext/one/index.ts": "const t = process.env.EXT_TOKEN;\n",
+            "tools/demo/main.py": """
+                import argparse
+                p = argparse.ArgumentParser()
+                p.add_argument("--ext-flag", action="store_true")
+            """,
+        })
+        self.assertEqual(check_env(repo.root, policy=EMPTY), [])
+        self.assertEqual(check_flags(repo.root, policy=EMPTY), [])
+
+    def test_extension_manpage_that_is_not_a_plain_literal_documents_nothing(self) -> None:
+        repo = Repo(self, manpage(), {
+            "tools/demo/ext/one/manpage.ts": "export const MANPAGE = `ENVIRONMENT\n    ${NAMES}\n`;\n",
+            "tools/demo/ext/one/index.ts": "const t = process.env.EXT_TOKEN;\n",
+        })
+        findings = check_env(repo.root, policy=EMPTY)
+        self.assertEqual(subjects(findings, "env-undocumented"), ["EXT_TOKEN"])
+
     def test_excluded_paths_and_test_files_are_not_scanned(self) -> None:
         repo = Repo(self, manpage(), {
             "tools/demo/tests/test_x.py": "import os\nos.getenv('IN_TESTS')\n",

@@ -389,6 +389,16 @@ _SH_FOR = re.compile(r"\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\b")
 _SH_READ = re.compile(r"\bread\s+((?:-[A-Za-z]+\s+(?:\S+\s+)?)*)([A-Za-z_][A-Za-z0-9_ ]*)")
 _SH_GETOPTS = re.compile(r"\bgetopts\s+\S+\s+([A-Za-z_][A-Za-z0-9_]*)")
 _SH_HEREDOC = re.compile(r"<<-?\s*(\\?)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+# Variables bash sets itself (bash(1), Shell Variables); a script reading them
+# reads the shell's state, not its caller's environment.
+_SH_BUILTIN_VARS = frozenset({
+    "BASH", "BASHPID", "BASH_ALIASES", "BASH_ARGC", "BASH_ARGV", "BASH_ARGV0", "BASH_CMDS",
+    "BASH_COMMAND", "BASH_EXECUTION_STRING", "BASH_LINENO", "BASH_REMATCH", "BASH_SOURCE",
+    "BASH_SUBSHELL", "BASH_VERSINFO", "BASH_VERSION", "DIRSTACK", "EPOCHREALTIME", "EPOCHSECONDS",
+    "EUID", "FUNCNAME", "GROUPS", "HISTCMD", "HOSTNAME", "HOSTTYPE", "LINENO", "MACHTYPE", "MAPFILE",
+    "OLDPWD", "OPTARG", "OPTIND", "OSTYPE", "PIPESTATUS", "PPID", "PWD", "RANDOM", "REPLY", "SECONDS",
+    "SHELLOPTS", "SHLVL", "SRANDOM", "UID",
+})
 
 
 def _is_env_name(name: str) -> bool:
@@ -464,7 +474,8 @@ def _sh_env(path: Path) -> list[tuple[str | None, int, str]]:
         for _, kind, name in sorted(events, key=lambda e: (e[0], e[1] == "ref")):
             first.setdefault(name, (kind, lineno))
     return sorted(((name, line, "$" + name) for name, (kind, line) in first.items()
-                   if kind == "ref" and _is_env_name(name)), key=lambda r: (r[1], r[0]))
+                   if kind == "ref" and _is_env_name(name) and name not in _SH_BUILTIN_VARS),
+                  key=lambda r: (r[1], r[0]))
 
 
 _SH_CASE_START = re.compile(r"\bcase\b.*\bin\s*$")
@@ -671,9 +682,25 @@ def flag_defs(root: Path, tool: str, policy: Policy) -> list[FlagDef]:
     return defs
 
 
+# An extension's part of the manpage (tools/<tool>/ext/<name>/manpage.ts), which
+# the tool appends to its help; only a literal without `${...}` can be read here.
+_EXT_MANPAGE = re.compile(r"export const MANPAGE = `([^`$]*)`;")
+
+
 def _sections(root: Path, tool: str) -> dict[str, list[str]] | None:
+    """The launcher manpage's sections, each extended by the same section of every
+    extension manpage; None when the tool has no launcher manpage."""
     path = _find_manpage(root, tool)
-    return _parse_sections(_manpage_text(path)) if path else None
+    if path is None:
+        return None
+    sections = _parse_sections(_manpage_text(path))
+    for ext in sorted((Path(root) / "tools" / tool / "ext").glob("*/manpage.ts")):
+        m = _EXT_MANPAGE.search(ext.read_text(encoding="utf-8", errors="replace"))
+        if m is None:
+            continue
+        for name, body in _parse_sections(m.group(1).splitlines()).items():
+            sections.setdefault(name, []).extend(body)
+    return sections
 
 
 def _word_in(name: str, text: str) -> bool:
@@ -814,7 +841,7 @@ DEFAULT_POLICY = Policy(
         EnvAllowance("TMPDIR", "the standard POSIX temp-dir fallback `${TMPDIR:-/tmp}` for a mktemp "
                      "scratch folder that st-man removes itself", tools=("st-man",)),
         *(EnvAllowance(n, "read only to copy it, unchanged, into the environment of the TypeSafe call "
-                       "decide() starts (lib/decide.ts CHILD_ENV); the variable keeps its standard meaning",
+                       "decide() starts (ext/decide/decide.ts CHILD_ENV); the variable keeps its standard meaning",
                        tools=("govern",))
           for n in ("SystemRoot", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "HTTPS_PROXY", "https_proxy",
                     "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy")),
@@ -829,7 +856,7 @@ DEFAULT_POLICY = Policy(
                        ("GOVERN_PROJECTS", "GOVERN_QUEUE", "GOVERN_TUNING_LOG", "GOVERN_PROCESSES",
                         "GOVERN_WORKFLOW", "GOVERN_PROMPTS", "GOVERN_CAPABILITIES", "GOVERN_STATE"),
                        "required()/optional() take the override's name as a literal at every call site"),
-        DynamicEnvRead("govern", "tools/govern/lib/decide.ts", "k",
+        DynamicEnvRead("govern", "tools/govern/ext/decide/decide.ts", "k",
                        ("PATH", "HOME", "SystemRoot", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY", "HTTPS_PROXY",
                         "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"),
                        "k ranges over the literal CHILD_ENV array, the names decide() passes to its child"),
@@ -860,6 +887,9 @@ DEFAULT_POLICY = Policy(
         FlagExemption("tools/deep-dive/evidence_layer.py",
                       "sidecar module main.py imports for --evidence; its own CLI is a developer entry "
                       "point documented in its usage docstring"),
+        FlagExemption("tools/govern/press/render.py",
+                      "press-release PDF build script the site image runs (site/Dockerfile); its flags "
+                      "are documented in tools/govern/press/README.md, not the govern command line"),
         FlagExemption("tools/deep-dive/scorecard.py",
                       "standalone measurement script with its own usage docstring; deep-dive never runs it"),
     ),
