@@ -44,7 +44,8 @@
 #     web-search --type news -n 5 openai
 #     web-search -t videos --json red panda | jq '.results[].video.duration'
 # EXIT STATUS
-#     0 on success; 1 on usage error, missing key, or API failure.
+#     0 on success; 1 on missing key or API failure.
+#     2  usage error (bad option, missing argument, invalid value)
 # ENVIRONMENT
 #     BRAVE_API_KEY   Brave Search API subscription token (required).
 # KEYWORDS
@@ -58,6 +59,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/lib/common.sh"
 
+usage_error() { log_error "$@"; exit 2; }
+
 TYPE="web"
 COUNT=10
 JSON=0
@@ -67,32 +70,39 @@ COUNTRY=""
 SAFE="moderate"
 QUERY=""
 
+require_value() {
+  [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "$1 requires an argument"
+  case "$2" in
+    -*) case "$1" in -n|--count) ;; *) usage_error "$1 requires an argument" ;; esac ;;
+  esac
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    -t|--type)     TYPE="${2:-}"; shift 2 ;;
-    -n|--count)    COUNT="${2:-}"; shift 2 ;;
+    -t|--type)     require_value "$@"; TYPE="$2"; shift 2 ;;
+    -n|--count)    require_value "$@"; COUNT="$2"; shift 2 ;;
     -d|--download) DOWNLOAD=1; shift ;;
-    -o|--out)      OUT="${2:-}"; shift 2 ;;
+    -o|--out)      require_value "$@"; OUT="$2"; shift 2 ;;
     --json)        JSON=1; shift ;;
-    --country)     COUNTRY="${2:-}"; shift 2 ;;
-    --safe)        SAFE="${2:-}"; shift 2 ;;
+    --country)     require_value "$@"; COUNTRY="$2"; shift 2 ;;
+    --safe)        require_value "$@"; SAFE="$2"; shift 2 ;;
     -h|--help)     exec "$ROOT/bin/st-man" web-search ;;
     --)            shift; while [ $# -gt 0 ]; do QUERY="${QUERY:+$QUERY }$1"; shift; done ;;
-    -*)            die "unknown flag: $1" ;;
+    -*)            usage_error "unknown flag: $1" ;;
     *)             QUERY="${QUERY:+$QUERY }$1"; shift ;;
   esac
 done
 
-[ -n "$QUERY" ] || die "missing query. Try: web-search <terms...>  (see --help)"
+[ -n "$QUERY" ] || usage_error "missing query. Try: web-search <terms...>  (see --help)"
 printf '%s' "$COUNT" | grep -qE '^[1-9][0-9]?$' && [ "$COUNT" -le 20 ] \
-  || die "--count must be an integer 1-20 (got: $COUNT)"
+  || usage_error "--count must be an integer 1-20 (got: $COUNT)"
 
 # Each result kind is a distinct endpoint with a distinct results path. web nests
 # results under .web; the others expose them at the top-level .results.
 case "$TYPE" in
   web)    RESULTS=".web.results" ;;
   images|news|videos) RESULTS=".results" ;;
-  *)      die "--type must be one of: web | images | news | videos (got: $TYPE)" ;;
+  *)      usage_error "--type must be one of: web | images | news | videos (got: $TYPE)" ;;
 esac
 
 # safesearch validity differs by endpoint: images accepts only off|strict, so we
@@ -101,12 +111,12 @@ if [ "$TYPE" = images ]; then
   case "$SAFE" in
     moderate) SAFE=strict ;;
     off|strict) ;;
-    *) die "--safe for images must be off|strict (got: $SAFE)" ;;
+    *) usage_error "--safe for images must be off|strict (got: $SAFE)" ;;
   esac
 else
   case "$SAFE" in
     off|moderate|strict) ;;
-    *) die "--safe must be off|moderate|strict (got: $SAFE)" ;;
+    *) usage_error "--safe must be off|moderate|strict (got: $SAFE)" ;;
   esac
 fi
 

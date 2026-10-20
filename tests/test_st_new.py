@@ -81,6 +81,14 @@ class StNewTests(unittest.TestCase):
         self.assertEqual(proc.stderr, f"error st-new: {message}\n")
         self.assertEqual(self.snapshot(), before, "rejection changed the temporary root")
 
+    def assert_usage_error(self, args, message):
+        before = self.snapshot()
+        proc = self.run_new(*args)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(proc.stderr, f"error st-new: {message}\n")
+        self.assertEqual(self.snapshot(), before, "rejection changed the temporary root")
+
     def assert_scaffold(self, kind, sources, created, explicit=True):
         name = "sample-tool"
         before = set(self.snapshot())
@@ -141,15 +149,15 @@ class StNewTests(unittest.TestCase):
         self.assertIn('MANIFEST="$ROOT/tools/sample-tool/Cargo.toml"', launcher.read_text())
 
     def test_missing_name(self):
-        self.assert_rejected([], "missing tool name. Try: st-new <name> [--type ...]")
+        self.assert_usage_error([], "missing tool name. Try: st-new <name> [--type ...]")
 
     def test_empty_name(self):
-        self.assert_rejected([""], "missing tool name. Try: st-new <name> [--type ...]")
+        self.assert_usage_error([""], "missing tool name. Try: st-new <name> [--type ...]")
 
     def test_non_kebab_case_names(self):
         for name in ("Upper", "snake_case", "two words", "1tool", "a/b", "éclair"):
             with self.subTest(name=name):
-                self.assert_rejected([name], f"name must be lowercase kebab-case (got: {name})")
+                self.assert_usage_error([name], f"name must be lowercase kebab-case (got: {name})")
 
     def test_existing_bin_is_preserved(self):
         (self.root / "bin/sample-tool").write_text("existing executable", encoding="utf-8")
@@ -161,15 +169,21 @@ class StNewTests(unittest.TestCase):
         (directory / "keep.txt").write_text("existing source", encoding="utf-8")
         self.assert_rejected(["sample-tool", "--type", "python"], "tools/sample-tool already exists")
 
+    def test_missing_type_argument(self):
+        for flag in ("-t", "--type"):
+            for args in (["sample-tool", flag], ["sample-tool", flag, ""]):
+                with self.subTest(args=args):
+                    self.assert_usage_error(args, f"{flag} requires an argument")
+
     def test_unknown_type(self):
-        self.assert_rejected(["sample-tool", "--type", "unknown"],
+        self.assert_usage_error(["sample-tool", "--type", "unknown"],
                              "unknown type: unknown (shell|python|node|rust)")
 
     def test_unknown_flag(self):
-        self.assert_rejected(["sample-tool", "--unknown"], "unknown flag: --unknown")
+        self.assert_usage_error(["sample-tool", "--unknown"], "unknown flag: --unknown")
 
     def test_unexpected_second_argument(self):
-        self.assert_rejected(["sample-tool", "extra"], "unexpected argument: extra")
+        self.assert_usage_error(["sample-tool", "extra"], "unexpected argument: extra")
 
     def test_rust_without_cargo(self):
         self.assertIsNone(shutil.which("cargo", path=self.env["PATH"]))

@@ -15,6 +15,9 @@
 # EXAMPLES
 #     st-new myhello                 # shell tool -> bin/myhello
 #     st-new fetchdata --type python # tools/fetchdata/ + bin/fetchdata
+# EXIT STATUS
+#     0  scaffold created      1  tool already exists or scaffolding failed
+#     2  usage error (bad option, missing argument, invalid value)
 # KEYWORDS
 #     scaffold generate template new create bootstrap tool skeleton init
 # SEE ALSO
@@ -25,20 +28,24 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/lib/common.sh"
 
+usage_error() { log_error "$@"; exit 2; }
+
 NAME=""
 TYPE="shell"
 while [ $# -gt 0 ]; do
   case "$1" in
-    -t|--type) TYPE="${2:-}"; shift 2 ;;
+    -t|--type)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || usage_error "$1 requires an argument"
+      TYPE="$2"; shift 2 ;;
     -h|--help) exec "$ROOT/bin/st-man" st-new ;;
-    -*) die "unknown flag: $1" ;;
-    *)  [ -z "$NAME" ] && NAME="$1" || die "unexpected argument: $1"; shift ;;
+    -*) usage_error "unknown flag: $1" ;;
+    *)  [ -z "$NAME" ] && NAME="$1" || usage_error "unexpected argument: $1"; shift ;;
   esac
 done
 
-[ -n "$NAME" ] || die "missing tool name. Try: st-new <name> [--type ...]"
+[ -n "$NAME" ] || usage_error "missing tool name. Try: st-new <name> [--type ...]"
 printf '%s' "$NAME" | grep -qE '^[a-z][a-z0-9-]*$' \
-  || die "name must be lowercase kebab-case (got: $NAME)"
+  || usage_error "name must be lowercase kebab-case (got: $NAME)"
 
 BIN="$ROOT/bin/$NAME"
 DIR="$ROOT/tools/$NAME"
@@ -274,7 +281,7 @@ EOF
     echo "Created tools/$NAME/ (cargo) + bin/$NAME (rust)"
     ;;
 
-  *) die "unknown type: $TYPE (shell|python|node|rust)" ;;
+  *) usage_error "unknown type: $TYPE (shell|python|node|rust)" ;;
 esac
 
 echo "Run it: $NAME --help"

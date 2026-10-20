@@ -18,6 +18,9 @@
 #     st-clean                # wipe var/tmp
 #     st-clean cache
 #     st-clean all --yes
+# EXIT STATUS
+#     0  cleaned      1  cleanup failed or confirmation required
+#     2  usage error (bad option, missing argument, invalid value)
 # KEYWORDS
 #     clean cleanup wipe gc var ephemeral cache tmp logs housekeeping delete prune
 # SEE ALSO
@@ -28,6 +31,8 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/lib/common.sh"
 
+usage_error() { log_error "$@"; exit 2; }
+
 WHAT="tmp"
 YES=0
 for a in "$@"; do
@@ -35,8 +40,8 @@ for a in "$@"; do
     -y|--yes) YES=1 ;;
     -h|--help) exec "$ROOT/bin/st-man" st-clean ;;
     tmp|cache|log|out|all) WHAT="$a" ;;
-    -*) die "unknown flag: $a" ;;
-    *)  die "unknown target: $a (tmp|cache|log|out|all)" ;;
+    -*) usage_error "unknown flag: $a" ;;
+    *)  usage_error "unknown target: $a (tmp|cache|log|out|all)" ;;
   esac
 done
 

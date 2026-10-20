@@ -98,26 +98,40 @@ class WebSearchTests(unittest.TestCase):
         self.assertIn(message, proc.stderr)
         self.assertEqual(self.calls(), [])
 
+    def assert_usage_error(self, args, message, **kwargs):
+        proc = self.run_tool(*args, **kwargs)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn(message, proc.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_invalid_counts_are_rejected_before_request(self):
         for count in ("0", "21", "-1", "1.5", "abc", "01", ""):
             with self.subTest(count=count):
-                self.assert_rejected(["--count", count, "query"], "--count must be an integer 1-20")
+                message = "--count must be an integer 1-20" if count else "--count requires an argument"
+                self.assert_usage_error(["--count", count, "query"], message)
 
     def test_invalid_type_is_rejected_before_request(self):
-        self.assert_rejected(["--type", "books", "query"], "--type must be one of")
+        self.assert_usage_error(["--type", "books", "query"], "--type must be one of")
 
     def test_invalid_safesearch_is_rejected_for_each_endpoint(self):
         for kind in ("web", "images", "news", "videos"):
             with self.subTest(kind=kind):
-                self.assert_rejected(["-t", kind, "--safe", "invalid", "query"], "--safe")
+                self.assert_usage_error(["-t", kind, "--safe", "invalid", "query"], "--safe")
 
     def test_unknown_flag_is_rejected(self):
-        self.assert_rejected(["--bogus", "query"], "unknown flag: --bogus")
+        self.assert_usage_error(["--bogus", "query"], "unknown flag: --bogus")
 
     def test_missing_query_is_rejected(self):
         for args in ([], ["--"], ["--json"], [""]):
             with self.subTest(args=args):
-                self.assert_rejected(args, "missing query")
+                self.assert_usage_error(args, "missing query")
+
+    def test_missing_option_arguments_are_rejected_before_request(self):
+        for flag in ("-t", "--type", "-n", "--count", "-o", "--out", "--country", "--safe"):
+            for args in ([flag], [flag, ""]):
+                with self.subTest(args=args):
+                    self.assert_usage_error(args, f"{flag} requires an argument")
 
     def test_double_dash_keeps_flags_as_query_words(self):
         self.assert_success(self.run_tool("--", "--type", "images", "-n", "2"))

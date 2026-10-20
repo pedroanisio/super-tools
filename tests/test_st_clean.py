@@ -90,6 +90,13 @@ class StCleanTests(unittest.TestCase):
         self.assertEqual(result.stderr, f"error st-clean: {message}\n")
         self.assertEqual(self.snapshot(), before)
 
+    def assert_usage_error(self, argument: str, message: str) -> None:
+        before = self.populate()
+        result = self.run_clean(argument)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(result.stderr, f"error st-clean: {message}\n")
+        self.assertEqual(self.snapshot(), before)
+
     def assert_category_removed(self, category: str, *args: str) -> None:
         before = self.populate()
         result = self.run_clean(*args)
@@ -119,10 +126,10 @@ class StCleanTests(unittest.TestCase):
         )
 
     def test_unknown_flag_fails_and_keeps_everything(self):
-        self.assert_refused("--bogus", "unknown flag: --bogus")
+        self.assert_usage_error("--bogus", "unknown flag: --bogus")
 
     def test_unknown_target_fails_and_keeps_everything(self):
-        self.assert_refused("bogus", "unknown target: bogus (tmp|cache|log|out|all)")
+        self.assert_usage_error("bogus", "unknown target: bogus (tmp|cache|log|out|all)")
 
     def test_default_removes_populated_tmp_only(self):
         self.assert_category_removed("tmp")
