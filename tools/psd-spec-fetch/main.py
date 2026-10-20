@@ -82,6 +82,7 @@ import datetime as _dt
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -423,6 +424,17 @@ def render_markdown(blocks: list[Block], prov: Provenance) -> str:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+def _positive_seconds(value: str) -> float:
+    """argparse type: a finite timeout greater than zero."""
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: '{value}'") from None
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise argparse.ArgumentTypeError(f"must be a positive number of seconds (got: {value})")
+    return seconds
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog=TOOL,
@@ -438,7 +450,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                         help="also write the exact fetched bytes (source.html) beside the output")
     parser.add_argument("--json", action="store_true",
                         help="also write a JSON provenance sidecar (provenance.json) beside the output")
-    parser.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout (s)")
+    parser.add_argument("--timeout", type=_positive_seconds, default=30.0, help="HTTP timeout (s)")
     parser.add_argument("--allow-unverified", action="store_true",
                         help="emit output even if expected spec markers are absent")
     args = parser.parse_args(argv)
