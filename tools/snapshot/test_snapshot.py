@@ -104,6 +104,26 @@ class BrowserTransport:
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_usage_status_before_side_effects(self):
+        source = Path(__file__).resolve().with_name("main.py")
+        with tempfile.TemporaryDirectory() as scratch:
+            env = {**os.environ, "ST_VAR": scratch, "ST_RUN_ID": "usage-test"}
+            cases = [['offline-input'] + ["--unknown-option"], []]
+            for argv in cases:
+                with self.subTest(argv=argv):
+                    result = subprocess.run([sys.executable, "-S", str(source), *argv],
+                                            input="", text=True, capture_output=True, env=env)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("error:", result.stderr)
+                    self.assertEqual(list(Path(scratch).iterdir()), [])
+
+    def test_exit_status_documents_usage_error(self):
+        source = Path(__file__).resolve().with_name("main.py").read_text()
+        block = source.split("# EXIT STATUS\n", 1)[1].split("# MANPAGE <<<", 1)[0]
+        self.assertTrue("2  usage error (bad option, missing argument, invalid value)" in block,
+                        "EXIT STATUS must document usage errors as 2")
+
     def setUp(self):
         self.tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.base = Path(self.tmp)
@@ -371,7 +391,8 @@ class SnapshotTests(unittest.TestCase):
     def test_missing_playwright_import_message(self):
         with patch.dict(sys.modules, {"playwright": None, "playwright.async_api": None}):
             with self.assertRaises(SystemExit) as exc:
-                runpy.run_path(str(TOOL / "main.py"), run_name="snapshot_dependency_check")
+                module = runpy.run_path(str(TOOL / "main.py"), run_name="snapshot_dependency_check")
+                module["main"](["https://offline.invalid/"])
         self.assertEqual(str(exc.exception) + "\n", MISSING_PLAYWRIGHT)
 
     def test_capture_and_launch_failures(self):

@@ -35,6 +35,7 @@ annotate-html --self-test
 Flags: `--title`, `--top N` (rows in the noun-phrase chart, default 25),
 `-o/--output FILE` (default stdout), `--self-test`. Exit status is 0 on success
 and 1 on an input error: missing or invalid JSON, or no annotation.
+Usage errors (bad option, missing argument, invalid value) exit 2.
 
 The manpage is the `MANPAGE` block in [main.py](main.py). Read it with
 `annotate-html --help` or `st-man annotate-html`.

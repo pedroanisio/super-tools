@@ -59,6 +59,7 @@ from __future__ import annotations
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
 #     0  saved      1  capture failed      130  interrupted
+#     2  usage error (bad option, missing argument, invalid value)
 # KEYWORDS
 #     screenshot webpage capture image png jpeg full-page playwright chromium
 #     headless render stitch retina url web thumbnail
@@ -83,12 +84,18 @@ try:
         Page,
         TimeoutError as PlaywrightTimeoutError,
     )
-except ImportError:  # pragma: no cover
-    sys.exit(
-        "Playwright is not installed.\n"
-        "  pip install playwright pillow\n"
-        "  playwright install chromium"
-    )
+except ImportError:  # usage errors must work without browser dependencies
+    async_playwright = None
+
+
+def _require_playwright() -> None:
+    """Report missing browser support after argument validation."""
+    if async_playwright is None:
+        sys.exit(
+            "Playwright is not installed.\n"
+            "  pip install playwright pillow\n"
+            "  playwright install chromium"
+        )
 
 ImageFormat = Literal["png", "jpeg"]
 WaitUntil = Literal["load", "domcontentloaded", "networkidle", "commit"]
@@ -286,6 +293,7 @@ async def _capture_stitch(page: Page, cfg: SnapshotConfig) -> None:
 # Orchestration
 # --------------------------------------------------------------------------- #
 async def snapshot(cfg: SnapshotConfig) -> Path:
+    _require_playwright()
     cfg.output.parent.mkdir(parents=True, exist_ok=True)
 
     async with async_playwright() as p:
@@ -480,6 +488,7 @@ def _config_from_args(args: argparse.Namespace) -> SnapshotConfig:
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
+    _require_playwright()
     cfg = _config_from_args(args)
     log.info("capturing %s", cfg.url)
     try:

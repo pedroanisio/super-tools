@@ -75,6 +75,7 @@ Usage
 #     --out FILE    write to FILE instead of stdout
 # EXIT STATUS
 #     0  ok   1  input file not found
+#     2  usage error (bad option, missing argument, invalid value)
 # KEYWORDS
 #     claim chain proposition open-ie svo triple reify turtle rdf pos-annotate
 #     pos-to-rdf narrative investigative evidence confidence connector iande
