@@ -261,11 +261,22 @@ class PdfToTextTests(unittest.TestCase):
             self.assertEqual(self.invoke(path, '--stdout', '-p', spec),
                              (1, '', f'ERROR pdf-to-text: {message}\n'))
         rc, out, err = self.invoke()
-        self.assertEqual((rc, out), (1, ''))
+        self.assertEqual((rc, out), (2, ''))
         self.assertTrue(err.endswith('pdf-to-text: error: the following arguments are required: files\n'))
         rc, out, err = self.invoke(path, '--unknown')
-        self.assertEqual((rc, out), (1, ''))
+        self.assertEqual((rc, out), (2, ''))
         self.assertTrue(err.endswith('pdf-to-text: error: unrecognized arguments: --unknown\n'))
+
+    def test_usage_errors_have_no_side_effects(self):
+        for argv in [(), ('input.pdf', '--unknown'), ('input.pdf', '--output')]:
+            with self.subTest(argv=argv), patch.object(self.tool.fitz, 'open') as opened, \
+                    patch.object(subprocess, 'run') as run:
+                rc, out, err = self.invoke(*argv)
+                self.assertEqual((rc, out), (2, ''))
+                self.assertIn('error:', err)
+                opened.assert_not_called()
+                run.assert_not_called()
+                self.assertEqual(list(self.root.iterdir()), [])
 
     def test_document_closed_when_processing_fails(self):
         opened = []
@@ -298,7 +309,7 @@ class PdfToTextTests(unittest.TestCase):
         empty = self.pdf('empty.pdf', ('',))
         warning = ('WARNING pdf-to-text: empty.pdf yielded no text — it may be scanned/image-only; '
                    'try --ocr (needs the Tesseract engine).\n')
-        self.assertEqual(self.invoke(empty, '--stdout'), (2, '\n', warning))
+        self.assertEqual(self.invoke(empty, '--stdout'), (3, '\n', warning))
         good = self.pdf('good.pdf', ('Good\n',))
         bad = self.root / 'bad.pdf'
         bad.write_bytes(b'not a PDF')
@@ -326,7 +337,7 @@ class PdfToTextTests(unittest.TestCase):
         path = self.pdf(texts=('',))
         dest = self.root / 'ocr.txt'
         self.assertEqual(self.invoke(path, '--ocr', '--ocr-lang', 'por+eng', '-o', dest),
-                         (2, str(dest) + '\n', 'INFO pdf-to-text: input.pdf: 1 page(s), 0 chars [ocr]\n'))
+                         (3, str(dest) + '\n', 'INFO pdf-to-text: input.pdf: 1 page(s), 0 chars [ocr]\n'))
         meta = json.loads(dest.with_name('manifest.json').read_text())
         self.assertEqual((meta['ocr'], meta['ocr_lang']), (True, 'por+eng'))
 

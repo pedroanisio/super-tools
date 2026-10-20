@@ -267,10 +267,10 @@ class FetchTests(unittest.TestCase):
             "spec_copyright": "Copyright © 1991-2019", "generator": "psd-spec-fetch", "generator_version": "1.1.0"})
         self.assertEqual({p.name for p in path.parent.iterdir()}, {"custom.md", "source.html", "provenance.json"})
 
-    def test_main_fetch_failure_exit_2_without_files(self):
+    def test_main_fetch_failure_exit_4_without_files(self):
         self.get.side_effect = RuntimeError("offline")
         with self.assertLogs(self.m.log, "ERROR") as logs:
-            self.assertEqual(self.invoke(["--no-fallback"]), (2, ""))
+            self.assertEqual(self.invoke(["--no-fallback"]), (4, ""))
         self.assertEqual(logs.output, ["ERROR:psd-spec-fetch:Could not retrieve the specification from any source. Last error: offline"])
         self.calls([self.m.DEFAULT_SOURCE_URL])
         self.assertEqual(list(self.tmp.rglob("*.md")), [])

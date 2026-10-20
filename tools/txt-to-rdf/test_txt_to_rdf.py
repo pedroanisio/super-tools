@@ -61,7 +61,9 @@ class TxtToRdfTests(unittest.TestCase):
             root_logger.setLevel(original_level)
 
         self.addCleanup(restore_logging)
-        self.tmpdir = tempfile.TemporaryDirectory(dir=REPO / "_tmp")
+        scratch = REPO / "_tmp" / "group-b"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.tmpdir = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(self.tmpdir.cleanup)
         self.root = Path(self.tmpdir.name)
         self.bin = self.root / "bin"
@@ -163,7 +165,7 @@ class TxtToRdfTests(unittest.TestCase):
 
     def test_source_file_error(self):
         path = self.root / "missing"
-        self.assert_exit_log(2, f"cannot read --file {path}: [Errno 2] No such file or directory: '{path}'",
+        self.assert_exit_log(1, f"cannot read --file {path}: [Errno 2] No such file or directory: '{path}'",
                              lambda: M.read_source(self.args(file=str(path))))
 
     def test_source_stdin_preserves_whitespace(self):
@@ -180,7 +182,7 @@ class TxtToRdfTests(unittest.TestCase):
     def test_source_invalid_url_and_missing_extractor(self):
         for source in [None, "file.txt", "ftp://example.invalid", "https-not-a-url"]:
             with self.subTest(source=source):
-                self.assert_exit_log(2, f"not a URL and no --file/-: {source!r} (give a URL, --file PATH, or -)",
+                self.assert_exit_log(1, f"not a URL and no --file/-: {source!r} (give a URL, --file PATH, or -)",
                                      lambda: M.read_source(self.args(source)))
         self.assert_exit_log(3, f"URL input needs the sibling extract-url tool at {self.bin / 'extract-url'}",
                              lambda: M.read_source(self.args("https://example.invalid")))
@@ -189,7 +191,7 @@ class TxtToRdfTests(unittest.TestCase):
         for output, code in [("discard me", 7), (" \n", 0)]:
             with self.subTest(code=code):
                 program, record = self.fake_extract(output, "  extraction failed \n", code)
-                self.assert_exit_log(2, "extract-url returned no text (extraction failed)",
+                self.assert_exit_log(1, "extract-url returned no text (extraction failed)",
                                      lambda: M.read_source(self.args("http://example.invalid")))
                 self.assertEqual(json.loads(record.read_text()),
                                  [str(program), "http://example.invalid", "--stdout", "--no-header"])
@@ -197,13 +199,13 @@ class TxtToRdfTests(unittest.TestCase):
     def test_source_extractor_oserror_and_timeout(self):
         program, _ = self.fake_extract()
         program.chmod(0o644)
-        self.assert_exit_log(2, f"extract-url failed: [Errno 13] Permission denied: '{program}'",
+        self.assert_exit_log(1, f"extract-url failed: [Errno 13] Permission denied: '{program}'",
                              lambda: M.read_source(self.args("https://example.invalid")))
         # Inject at the subprocess boundary: never wait 180 seconds to test a timeout.
         command = [str(program), "https://example.invalid", "--stdout", "--no-header"]
         timeout = subprocess.TimeoutExpired(command, 180)
         with patch("subprocess.run", side_effect=timeout) as run:
-            self.assert_exit_log(2, f"extract-url failed: {timeout}",
+            self.assert_exit_log(1, f"extract-url failed: {timeout}",
                                  lambda: M.read_source(self.args(command[1])))
         run.assert_called_once_with(command, capture_output=True, text=True, timeout=180)
 
@@ -234,14 +236,19 @@ class TxtToRdfTests(unittest.TestCase):
                  (("-", "--unknown"), "unrecognized arguments: --unknown")]
         for args, message in cases:
             with self.subTest(args=args):
-                code, out, err = self.run_main(*args)
+                with patch.object(M.subprocess, "run") as run, patch.object(M, "extract_triples") as api:
+                    code, out, err = self.run_main(*args)
+                run.assert_not_called()
+                api.assert_not_called()
                 self.assertEqual((code, out), (2, ""))
                 self.assertEqual(err.splitlines()[-1], "txt-to-rdf: error: " + message)
+
+        self.assertFalse((self.root / "var").exists())
 
     def test_main_empty_input(self):
         with self.assertLogs(M.LOG, level="ERROR") as logs:
             code, out, _ = self.run_main("-", stdin=" \n")
-        self.assertEqual((code, out), (2, ""))
+        self.assertEqual((code, out), (1, ""))
         self.assertEqual(logs.output, ["ERROR:txt-to-rdf:no text obtained from the source"])
         self.assertFalse((self.root / "var").exists())
 

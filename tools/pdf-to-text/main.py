@@ -44,8 +44,9 @@ from __future__ import annotations
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  text extracted   2  a PDF yielded no text (scanned? try --ocr)
-#     1  bad input/usage   130  interrupted
+#     0  text extracted   1  bad input
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  a PDF yielded no text (scanned? try --ocr)   130  interrupted
 # KEYWORDS
 #     pdf text extract convert plaintext ocr scanned pages document mupdf
 #     pymupdf fitz layout json content parse pdftotext
@@ -198,16 +199,8 @@ def process(path: Path, args) -> tuple[str, dict]:
     return output, manifest
 
 
-class _ArgumentParser(argparse.ArgumentParser):
-    """argparse with exit 1 on usage errors: status 2 is reserved for "no text"."""
-
-    def error(self, message: str):
-        self.print_usage(sys.stderr)
-        self.exit(1, f"{self.prog}: error: {message}\n")
-
-
 def main() -> int:
-    p = _ArgumentParser(description=__doc__.strip().splitlines()[0])
+    p = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     p.add_argument("files", nargs="+", type=Path, help="PDF file(s) to extract.")
     p.add_argument("-p", "--pages", help="1-based page selection, e.g. '1-5,8,12-'.")
     p.add_argument("--layout", action="store_true",
@@ -283,7 +276,7 @@ def main() -> int:
 
     if rc:
         return rc
-    return 2 if any_empty else 0
+    return 3 if any_empty else 0
 
 
 if __name__ == "__main__":

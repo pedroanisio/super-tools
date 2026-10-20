@@ -137,7 +137,8 @@ The directory path is printed on stdout, so the tool stays pipe-friendly.
 | code | meaning |
 |------|---------|
 | 0 | graph built |
-| 2 | no text could be obtained from the source |
+| 1 | no text could be obtained from the source |
+| 2 | usage error (bad option, missing argument, invalid value) |
 | 3 | a dependency or the API key is missing |
 | 4 | the model declined the request (`stop_reason == "refusal"`) |
 | 130 | interrupted |

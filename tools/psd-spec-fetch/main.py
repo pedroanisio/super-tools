@@ -40,7 +40,9 @@ Dependencies
 Exit codes
 ----------
     0  success
-    2  could not retrieve the source from any URL
+    1  missing dependency
+    4  could not retrieve the source from any URL
+    2  usage error (bad option, missing argument, invalid value)
     3  retrieved content did not look like the expected specification
 """
 
@@ -67,7 +69,11 @@ from __future__ import annotations
 #     --timeout S        HTTP timeout in seconds (default 30)
 #     --allow-unverified emit output even if expected spec markers are absent
 # EXIT STATUS
-#     0  ok      2  could not retrieve source      3  not the expected spec
+#     0  ok
+#     1  missing dependency
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  not the expected spec
+#     4  could not retrieve source
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
 # KEYWORDS
@@ -469,7 +475,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
     except Exception as exc:
         log.error("%s", exc)
-        return 2
+        return 4
 
     blocks, meta = parse_spec(raw)
     prov.spec_revision_label = meta.get("spec_revision_label", prov.spec_revision_label)

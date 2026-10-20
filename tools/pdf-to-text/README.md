@@ -39,8 +39,9 @@ The other flags:
 Exit status:
 
 - 0: text extracted;
-- 1: bad input or usage;
-- 2: a PDF yielded no text;
+- 1: bad input;
+- 2: usage error (bad option, missing argument, invalid value);
+- 3: a PDF yielded no text;
 - 130: interrupted.
 
 Install the dependencies listed in [requirements.txt](requirements.txt) into a

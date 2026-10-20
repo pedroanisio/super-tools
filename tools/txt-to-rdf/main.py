@@ -85,8 +85,10 @@ from __future__ import annotations
 #     ANTHROPIC_API_KEY   Anthropic API key (required; falls back to repo .env).
 #     ST_LOG_LEVEL        debug | info (default) | warn | error
 # EXIT STATUS
-#     0 graph built; 2 no text; 3 missing dep/key, API error, bad ontology, or rejected
-#     model output; 4 model refusal; 130 interrupted.
+#     0 graph built; 1 no text could be obtained from the source.
+#     2 usage error (bad option, missing argument, invalid value).
+#     3 missing dep/key, API error, bad ontology, or rejected model output;
+#     4 model refusal; 130 interrupted.
 # KEYWORDS
 #     rdf triples knowledge graph turtle ntriples json-ld owl semantic web ontology
 #     subject predicate object linked data schema.org foaf dublin core extraction
@@ -340,7 +342,7 @@ def read_source(args) -> str:
             return open(args.file, "r", encoding="utf-8", errors="replace").read()
         except OSError as e:
             LOG.error("cannot read --file %s: %s", args.file, e)
-            sys.exit(2)
+            sys.exit(1)
     if args.source == "-":
         return sys.stdin.read()
     # Otherwise treat the positional as a URL and delegate fetching to extract-url,
@@ -351,7 +353,7 @@ def read_source(args) -> str:
     extract = os.path.join(root, "bin", "extract-url")
     if not (args.source or "").lower().startswith(("http://", "https://")):
         LOG.error("not a URL and no --file/-: %r (give a URL, --file PATH, or -)", args.source)
-        sys.exit(2)
+        sys.exit(1)
     if not os.path.exists(extract):
         LOG.error("URL input needs the sibling extract-url tool at %s", extract)
         sys.exit(3)
@@ -363,10 +365,10 @@ def read_source(args) -> str:
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         LOG.error("extract-url failed: %s", e)
-        sys.exit(2)
+        sys.exit(1)
     if out.returncode != 0 or not out.stdout.strip():
         LOG.error("extract-url returned no text (%s)", (out.stderr or "").strip()[:200])
-        sys.exit(2)
+        sys.exit(1)
     return out.stdout
 
 
@@ -522,7 +524,7 @@ def main() -> None:
     text = read_source(args)
     if not text.strip():
         LOG.error("no text obtained from the source")
-        sys.exit(2)
+        sys.exit(1)
     if args.max_chars and len(text) > args.max_chars:
         LOG.warning("input is %d chars; truncating to --max-chars=%d (facts past the "
                     "cut are dropped)", len(text), args.max_chars)
