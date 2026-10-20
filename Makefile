@@ -95,6 +95,19 @@ lint: venv
 	$(PY) -m compileall -q tools super_tools tests scripts
 	echo "==> lint: shell syntax (bin/)"
 	for f in bin/*; do sh -n "$$f"; done
+	echo "==> lint: rust format (cargo fmt --check per crate)"
+	fail=0
+	for m in tools/*/Cargo.toml; do
+	  [ -f "$$m" ] || continue
+	  td=$$(dirname "$$m")
+	  if out=$$( cargo fmt --check --manifest-path "$$m" 2>&1 ); then
+	    echo "  OK   $$td"
+	  else
+	    echo "  FAIL $$td (cargo fmt --check — fix formatting; if rustfmt is missing, run rustup component add rustfmt)"
+	    printf '%s\n' "$$out"; fail=1
+	  fi
+	done
+	[ $$fail -eq 0 ]
 	echo "==> lint: rust clippy (tools/*/Cargo.toml — each crate's own lint config)"
 	fail=0
 	if command -v cargo >/dev/null 2>&1; then
