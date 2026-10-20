@@ -19,7 +19,7 @@
 #     -f, --force            overwrite existing MP3s
 #     -h, --help             show this manpage
 # EXIT STATUS
-#     0  all converted or skipped     1  ffmpeg missing / no inputs     2  some failed
+#     0  all converted or skipped     1  ffmpeg missing / no inputs     2  some failed or not found
 # ENVIRONMENT
 #     Requires ffmpeg on PATH.
 # KEYWORDS
@@ -84,6 +84,7 @@ def main() -> int:
         return 1
 
     targets: list[Path] = []
+    missing = 0
     for raw in args.inputs:
         path = Path(raw)
         if path.is_dir():
@@ -93,6 +94,7 @@ def main() -> int:
             targets.append(path)
         else:
             print(f"not found: {path}", file=sys.stderr)
+            missing += 1
 
     if not targets:
         print("nothing to convert.", file=sys.stderr)
@@ -110,7 +112,7 @@ def main() -> int:
     skipped = counts[Outcome.SKIPPED]
     print(f"\ndone: {counts[Outcome.CONVERTED]}/{len(targets)} converted"
           + (f", {skipped} skipped" if skipped else ""))
-    return 2 if counts[Outcome.FAILED] else 0
+    return 2 if counts[Outcome.FAILED] or missing else 0
 
 
 if __name__ == "__main__":
