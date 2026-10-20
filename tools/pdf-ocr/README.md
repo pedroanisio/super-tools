@@ -18,6 +18,14 @@ pdf-ocr scan.pdf --engine oar-ocr                 # PP-OCRv5 (CPU), native boxes
 Data (the JSON bundle) → stdout; diagnostics → stderr. Rendered PNGs are scratch
 under `var/tmp/pdf-ocr/<run-id>/`.
 
+## Build
+
+`bin/pdf-ocr` builds `target/release/pdf-ocr` with cargo on its first run. The
+build needs the OpenSSL headers and pkg-config (Debian/Ubuntu: `libssl-dev
+pkg-config`): ONNX Runtime's build script (`ort-sys`, through oar-ocr's default
+`download-binaries` feature) downloads the runtime over native TLS, which links
+`openssl-sys`.
+
 ## Two engines (measured on a 476-page scanned textbook)
 
 | engine | speed | quality | notes |
