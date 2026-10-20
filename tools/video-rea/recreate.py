@@ -232,6 +232,8 @@ def _sha256(path: Path) -> str:
 
 @dataclass(frozen=True)
 class Box:
+    """An axis-aligned box in source pixels: origin and size."""
+
     x: float
     y: float
     w: float
@@ -239,6 +241,7 @@ class Box:
 
     @staticmethod
     def parse(raw: Any) -> Box:
+        """Parse an evidence `[x, y, w, h]` list; a malformed or empty box is invalid_evidence."""
         if not isinstance(raw, list) or len(raw) != 4:
             raise RecreateError(
                 "invalid_evidence", f"box must be [x, y, w, h]: {raw!r}"
@@ -301,6 +304,8 @@ class Inversion:
 
 @dataclass(frozen=True)
 class Shot:
+    """One shot of the interval in seconds from its start, with its transitions and inversions."""
+
     index: int
     t0: float
     t1: float
@@ -361,6 +366,8 @@ def background_segments(shot: Shot, frame_seconds: float) -> list[BackgroundSegm
 
 @dataclass(frozen=True)
 class CameraKey:
+    """The measured camera at one instant: scale, rotation in degrees and translation in pixels."""
+
     t: float
     scale: float
     rotation: float
@@ -370,6 +377,8 @@ class CameraKey:
 
 @dataclass(frozen=True)
 class Overlay:
+    """A translucent flat panel over a time span: box, colour and alpha."""
+
     t0: float
     t1: float
     box: Box
@@ -379,6 +388,8 @@ class Overlay:
 
 @dataclass(frozen=True)
 class TextKey:
+    """One reading of a text track: the text and its box at an instant."""
+
     t: float
     text: str
     box: Box
@@ -386,6 +397,8 @@ class TextKey:
 
 @dataclass(frozen=True)
 class TextTrack:
+    """A text element over its lifetime: its box, glyph colour and keyed readings."""
+
     t0: float
     t1: float
     box: Box
@@ -395,6 +408,8 @@ class TextTrack:
 
 @dataclass(frozen=True)
 class BoxKey:
+    """A track's box at one instant."""
+
     t: float
     box: Box
 
@@ -444,6 +459,8 @@ class Track:
 
 @dataclass(frozen=True)
 class Segment:
+    """One transcript segment: its span and text."""
+
     t0: float
     t1: float
     text: str
@@ -451,6 +468,8 @@ class Segment:
 
 @dataclass
 class Evidence:
+    """A parsed and validated evidence.json: the source interval and every finding in it."""
+
     source: Path
     rights: str
     start: float
@@ -471,14 +490,17 @@ class Evidence:
 
     @property
     def duration(self) -> float:
+        """The interval's length in seconds."""
         return self.end - self.start
 
     @property
     def frame_seconds(self) -> float:
+        """The length of one source frame in seconds."""
         num, den = (int(v) for v in self.fps.split("/"))
         return den / num
 
     def shot_at(self, t: float) -> Shot:
+        """The shot that contains instant t; past the last shot, the last shot."""
         for shot in self.shots:
             if shot.t0 - 1e-6 <= t < shot.t1 + 1e-6:
                 return shot
@@ -984,6 +1006,8 @@ def sample_times(
 
 @dataclass(frozen=True)
 class Background:
+    """A frame's background: dominant colour, how flat it is, its mean and the chosen stand-in."""
+
     colour: tuple[int, int, int]
     flat_fraction: float
     mean: tuple[int, int, int] | None = None
@@ -991,6 +1015,7 @@ class Background:
 
     @property
     def flat(self) -> bool:
+        """True when enough of the frame is the dominant colour to paint it flat."""
         return self.flat_fraction >= FLAT_FRACTION
 
     @property
@@ -1442,6 +1467,8 @@ def render_background(fit: BackgroundFit, width: int, height: int) -> np.ndarray
 
 @dataclass(frozen=True)
 class FontFile:
+    """An installed font file with its family and weight."""
+
     path: Path
     family: str
     weight: int
@@ -1449,6 +1476,8 @@ class FontFile:
 
 @dataclass(frozen=True)
 class FontMatch:
+    """How a font renders a text reading: size, score, origin, features, spacing and ink box."""
+
     font: FontFile | None
     size: float
     score: float
@@ -2009,6 +2038,8 @@ def weight_gap(
 
 @dataclass
 class ShotPlan:
+    """How one shot is authored (its mode and background) and the fidelity each mode scored."""
+
     shot: Shot
     mode: str
     background: Background
@@ -2021,11 +2052,14 @@ class ShotPlan:
 
 @dataclass
 class Plan:
+    """The authoring plan: the fidelity target, the passes run, and one ShotPlan per shot."""
+
     fidelity: float
     passes: int = 0
     shots: list[ShotPlan] = field(default_factory=list)
 
     def to_json(self) -> JSON:
+        """The plan as recorded in recreation.json, with the native share of the interval."""
         native = sum(p.shot.t1 - p.shot.t0 for p in self.shots if p.mode == "native")
         total = sum(p.shot.t1 - p.shot.t0 for p in self.shots)
         return dict(
@@ -2054,6 +2088,7 @@ class Plan:
 
 
 def camera_moves(keys: list[CameraKey]) -> bool:
+    """True when any key departs from identity beyond the camera's noise thresholds."""
     return any(
         abs(k.scale - 1) > 0.002
         or abs(k.rotation) > 0.05
@@ -2064,6 +2099,7 @@ def camera_moves(keys: list[CameraKey]) -> bool:
 
 
 def interpolate_camera(keys: list[CameraKey], t: float) -> CameraKey:
+    """The camera at instant t, linear between keys; identity when there are none."""
     if not keys:
         return CameraKey(t, 1.0, 0.0, 0.0, 0.0)
     ts = [k.t for k in keys]
@@ -2364,6 +2400,7 @@ class TrackFont:
 
     @property
     def best(self) -> Candidate:
+        """The first-ranked candidate."""
         return self.candidates[0]
 
 
@@ -2404,6 +2441,7 @@ class Author:
         return self._effects
 
     def frame(self, t: float) -> np.ndarray:
+        """The source frame at instant t of the interval, decoded once and cached."""
         key = round(t, 4)
         if key not in self._frames:
             self._frames[key] = frame_at(self.ev.source, self.ev.start + t)
@@ -2490,6 +2528,7 @@ class Author:
         return path, _sha256(path)
 
     def build(self, plan: Plan) -> bytes:
+        """Author the scene for a plan and return the serialized scene document."""
         try:
             from sr_core.scene import Scene
         except ImportError as exc:  # pragma: no cover - environment without the SDK
@@ -3565,6 +3604,7 @@ class Author:
 
 
 def find_engine(explicit: Path | None) -> Path:
+    """The scene-render binary: the explicit path, then SCENE_RENDER, then PATH."""
     for candidate in (
         explicit,
         os.environ.get("SCENE_RENDER"),
@@ -3579,6 +3619,7 @@ def find_engine(explicit: Path | None) -> Path:
 
 
 def engine_json(engine: Path, args: list[str]) -> JSON:
+    """Run a scene-render command with --json and return its envelope; a failure raises a typed error."""
     proc = subprocess.run(
         [str(engine), *args, "--json"], capture_output=True, text=True
     )
@@ -3602,6 +3643,7 @@ def engine_json(engine: Path, args: list[str]) -> JSON:
 
 
 def encode(engine: Path, scene_path: Path) -> JSON:
+    """Validate a scene, then encode it with scene-render, and return the encode envelope."""
     engine_json(engine, ["validate", str(scene_path)])
     return engine_json(engine, ["encode", str(scene_path)])
 

@@ -10,6 +10,7 @@ Composition Exchange document. One tool for every video; nothing in it is
 written for a particular clip, and no pixel of the source enters the scene
 unless the operator opts in with `--allow-raster`.
 
+<!-- readme-example: skip: installs packages and needs a source video -->
 ```sh
 python3.12 -m venv tools/video-rea/.venv
 tools/video-rea/.venv/bin/python -m pip install -r tools/video-rea/requirements.txt
@@ -236,6 +237,7 @@ reports `skipped`; model failures report `failed`. No model is downloaded.
 
 ## Development checks
 
+<!-- readme-example: skip: needs the tool venv and a scene-render build; make -C tools/video-rea check is the gate -->
 ```sh
 tools/video-rea/.venv/bin/python -m unittest discover -s tools/video-rea -v
 SCENE_RENDER=/path/to/scene-render make -C tools/video-rea check

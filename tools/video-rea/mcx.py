@@ -183,6 +183,7 @@ def tool_versions() -> list[JSON]:
 
 
 def engine_version(engine: Path | None) -> str:
+    """The engine's semantic version from `--version`, or "unknown" when it has none."""
     if engine is None or not Path(engine).is_file():
         return "unknown"
     output = subprocess.run(
@@ -887,6 +888,7 @@ class Exporter:
         )
 
     def document(self) -> JSON:
+        """The MCX document for the scene: canvas, node tree, audio and extensions."""
         project = self.scene.find("project")
         composition = self.scene.find("composition")
         if project is None or composition is None:

@@ -141,6 +141,7 @@ def measured_cuts(
 
 
 def pair_cuts(source_cuts: list[float], render_cuts: list[float]) -> list[JSON]:
+    """Pair each source cut with the nearest render cut and their signed delta in seconds."""
     pairs = []
     for c in source_cuts:
         nearest = min(render_cuts, key=lambda r: abs(r - c)) if render_cuts else None
@@ -157,6 +158,7 @@ def pair_cuts(source_cuts: list[float], render_cuts: list[float]) -> list[JSON]:
 def loudness(
     path: Path, start: float = 0.0, duration: float | None = None
 ) -> float | None:
+    """Integrated EBU R128 loudness of a window in LUFS, or None when ffmpeg reports none."""
     args = ["-ss", f"{start:.6f}"]
     if duration is not None:
         args += ["-t", f"{duration:.6f}"]
@@ -168,6 +170,7 @@ def loudness(
 
 
 def per_shot(evidence: Evidence, render: Path) -> list[JSON]:
+    """Mean SSIM of the render against the source over each shot's sample instants."""
     rows = []
     for shot in evidence.shots:
         scores = [
@@ -190,6 +193,7 @@ def per_shot(evidence: Evidence, render: Path) -> list[JSON]:
 def comparison(
     source: Path, start: float, duration: float, render: Path, out_dir: Path
 ) -> tuple[Path, Path]:
+    """Write a side-by-side source/recreation video and a contact sheet of it; return both paths."""
     video = out_dir / "compare.mp4"
     sheet = out_dir / "compare-sheet.png"
     label = "drawtext=text='%s':x=10:y=10:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.5"

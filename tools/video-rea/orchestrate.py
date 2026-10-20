@@ -155,6 +155,7 @@ class Driver:
         self.session: ClientSession | None = None
 
     def save(self, status: str | None = None, error: JSON | None = None) -> None:
+        """Write orchestration.json, stamping the final status and any typed error."""
         if status is not None:
             self.record["status"] = status
             self.record["finished"] = _now()
@@ -216,6 +217,7 @@ class Driver:
         asr_model: Path | None,
         allow_raster: bool,
     ) -> JSON:
+        """Drive measure, recreate, verify and MCX export through the MCP server and return the report."""
         params = StdioServerParameters(
             command=sys.executable,
             args=[str(SERVER), "mcp"],
