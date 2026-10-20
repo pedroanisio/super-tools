@@ -365,6 +365,10 @@ API guarantees:
   rendering it (side-effect-free). `st-man --check` enforces both. Multi-file
   tools intercept `--help` in their launcher, so it works even if the runtime's
   dependencies are missing.
+- **Exit status 2 means a usage error, in every tool.** A bad option, a missing argument or an invalid value
+  exits 2 (argparse's and clap's default; don't override it), and the tool's `EXIT STATUS` lists 2 as a usage
+  error. A tool's own outcomes never use 2: they take 1 if the tool doesn't already use 1, otherwise the lowest
+  free code from 3 up. 130 stays "interrupted". `tests/test_exit_status_convention.py` checks every manpage.
 - Give each tool a `KEYWORDS` line in its manpage so `st-man --search` can find it.
 - Keep each tool self-contained; share only via `lib/` and only when it earns its keep.
 

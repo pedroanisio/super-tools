@@ -44,7 +44,8 @@ GRAPH is required; the PDF is written to prose.pdf beside it unless -o is given.
 # EXIT STATUS
 #     0  PDF written
 #     1  unreadable/malformed graph or output not writable
-#     2  usage error: GRAPH missing, or not an existing file ("graph not found")
+#     2  usage error (bad option, missing argument, invalid value; GRAPH missing or not an
+#        existing file: "graph not found")
 # KEYWORDS
 #     rdf turtle pos-to-rdf prose pdf reportlab statement reified glossary
 #     relation-index paragraph deterministic offline cherry-pick

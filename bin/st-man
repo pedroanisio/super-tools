@@ -47,7 +47,8 @@
 # EXIT STATUS
 #     0  ok      1  unknown tool / no search match / --check, --check-env or
 #                   --check-flags found gaps
-#     2  --check-env / --check-flags named a tool that does not exist
+#     2  usage error (bad option, missing argument, invalid value, or
+#        --check-env / --check-flags naming a tool that does not exist)
 # KEYWORDS
 #     manpage man documentation help docs apropos search keywords tags index whatis
 # SEE ALSO
@@ -221,6 +222,6 @@ case "${1:-}" in
              PYTHONPATH="$ROOT" exec "$_py" -m super_tools.doc_coverage "$_which" --root "$ROOT" "$@" ;;
   --index)   if [ -n "${2:-}" ]; then index_md > "$2"; log_info "wrote $2"; else index_md; fi ;;
   -h|--help) render_man st-man ;;
-  -*)        die "unknown option: $1 (try: st-man --help)" ;;
+  -*)        log_error "unknown option: $1 (try: st-man --help)"; exit 2 ;;
   *)         render_man "$1" ;;
 esac
