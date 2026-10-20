@@ -433,6 +433,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make conform` | every tool is strict to the super-tools concepts (MANPAGE + --help, env vars and flags documented, bin/ hygiene, names, launchers, var/ purity), README.md is current, every sub-README links back to it, relative Markdown links resolve, every CHANGELOG.md is well formed and docstring coverage holds its floors |
 | `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
 | `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
+| `make test-selftests` | the per-tool Python self-tests (tools/*/test_*.py); a tool with its own Makefile runs its own `make check` in its own .venv instead |
 | `make test-node` | the node suites (tools/*/test/*.test.ts); a failing suite prints node's failing-tests report |
 | `make test-tools` | the README examples, then the heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |
 | `make deps-test` | install pytest into .venv (for test-tools) |

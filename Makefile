@@ -6,7 +6,8 @@
 # links back to the root README.md and that every relative Markdown link
 # resolves, and runs every lint and test suite the gate covers: Python, shell,
 # Rust and TypeScript lint; the repo unittest suite, the per-tool Python
-# self-tests (tools/*/test_*.py), the Node suites and the Rust crate tests. The
+# self-tests (tools/*/test_*.py; a tool with its own Makefile runs its own
+# `make check` in its .venv), the Node suites and the Rust crate tests. The
 # heavier per-tool pytest suites (tools/*/tests, `make test-tools`) are not part
 # of it; `make check-all` runs the gate plus those.
 #
@@ -25,7 +26,7 @@ SHELL := bash
 PY := $(CURDIR)/.venv/bin/python
 MAKEFILE_PATH := $(lastword $(MAKEFILE_LIST))
 
-.PHONY: check check-all conform lint test test-node test-tools deps-test ts-deps android docs venv help
+.PHONY: check check-all conform lint test test-selftests test-node test-tools deps-test ts-deps android docs venv help
 
 ## check: the gate (default goal): conform + lint + test
 check: conform lint test
@@ -138,15 +139,7 @@ test: venv
 	else
 	  printf '%s\n' "$$out"; exit 1
 	fi
-	echo "==> test: per-tool self-test scripts (tools/*/test_*.py)"
-	for t in $$(find tools -maxdepth 2 -name 'test_*.py' | sort); do
-	  if out=$$( cd "$$(dirname "$$t")" && "$(PY)" "$$(basename "$$t")" 2>&1 ); then
-	    sum=$$(printf '%s\n' "$$out" | grep -oE '[0-9]+/[0-9]+ passed' | tail -1 || true)
-	    echo "  PASS $$t $${sum:+($$sum)}"
-	  else
-	    echo "  FAIL $$t"; printf '%s\n' "$$out"; exit 1
-	  fi
-	done
+	$(MAKE) -s -f "$(MAKEFILE_PATH)" test-selftests
 	$(MAKE) -s -f "$(MAKEFILE_PATH)" test-node
 	echo "==> test: rust crates (tools/*/Cargo.toml)"
 	if command -v cargo >/dev/null 2>&1; then
@@ -165,6 +158,32 @@ test: venv
 	  echo "  SKIP: cargo not installed"
 	fi
 	echo "✓ test"
+
+## test-selftests: the per-tool Python self-tests (tools/*/test_*.py); a tool with its own Makefile runs its own `make check` in its own .venv instead
+test-selftests:
+	echo "==> test: per-tool self-test scripts (tools/*/test_*.py)"
+	for t in $$(find tools -maxdepth 2 -name 'test_*.py' | sort); do
+	  td=$$(dirname "$$t")
+	  [ -f "$$td/Makefile" ] && continue
+	  if out=$$( cd "$$td" && "$(PY)" "$$(basename "$$t")" 2>&1 ); then
+	    sum=$$(printf '%s\n' "$$out" | grep -oE '[0-9]+/[0-9]+ passed' | tail -1 || true)
+	    echo "  PASS $$t $${sum:+($$sum)}"
+	  else
+	    echo "  FAIL $$t"; printf '%s\n' "$$out"; exit 1
+	  fi
+	done
+	# A tool with its own Makefile has its own venv and dependencies; its gate runs its self-tests.
+	for td in $$(find tools -maxdepth 2 -name 'test_*.py' -exec dirname {} \; | sort -u); do
+	  [ -f "$$td/Makefile" ] || continue
+	  if [ ! -x "$$td/.venv/bin/python" ]; then
+	    echo "  SKIP $$td: no $$td/.venv (create it as $$td/README.md says, then make -C $$td check)"; continue
+	  fi
+	  if out=$$( $(MAKE) -s -C "$$td" check 2>&1 ); then
+	    echo "  PASS $$td (make -C $$td check)"
+	  else
+	    echo "  FAIL $$td (make -C $$td check)"; printf '%s\n' "$$out"; exit 1
+	  fi
+	done
 
 ## test-node: the node suites (tools/*/test/*.test.ts); a failing suite prints node's failing-tests report
 test-node:
