@@ -217,8 +217,22 @@ class Probe:
     has_audio: bool
 
 
+class ProbeError(RuntimeError):
+    """ffprobe failed or reported no usable video stream."""
+
+
+_RATIONAL = re.compile(r"\d+/\d+")
+
+
+def _positive_dimension(stream: dict, key: str) -> int:
+    value = stream.get(key)
+    if type(value) is not int or value < 1:
+        raise ProbeError(f"video stream has no valid {key} (got: {value!r})")
+    return value
+
+
 def probe(path: Path) -> Probe:
-    """Read width/height/fps/audio via ffprobe (JSON), raising on failure."""
+    """Read width/height/fps/audio via ffprobe (JSON), raising ProbeError on failure."""
     proc = subprocess.run(
         [
             "ffprobe", "-v", "error", "-print_format", "json",
@@ -227,16 +241,22 @@ def probe(path: Path) -> Probe:
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or "ffprobe failed")
+        raise ProbeError(proc.stderr.strip() or "ffprobe failed")
     data = json.loads(proc.stdout)
-    v = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    streams = data.get("streams", []) if isinstance(data, dict) else None
+    if not isinstance(streams, list) or not all(isinstance(s, dict) for s in streams):
+        raise ProbeError("unexpected ffprobe output: no stream list")
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
     if v is None:
-        raise RuntimeError("no video stream found")
-    has_audio = any(s.get("codec_type") == "audio" for s in data.get("streams", []))
+        raise ProbeError("no video stream found")
+    width, height = _positive_dimension(v, "width"), _positive_dimension(v, "height")
+    has_audio = any(s.get("codec_type") == "audio" for s in streams)
     fps = v.get("r_frame_rate") or v.get("avg_frame_rate") or "30/1"
+    if not isinstance(fps, str) or not _RATIONAL.fullmatch(fps):
+        raise ProbeError(f"video stream has no valid frame rate (got: {fps!r})")
     if fps in ("0/0", "0/1"):
         fps = "30/1"
-    return Probe(int(v["width"]), int(v["height"]), fps, has_audio)
+    return Probe(width, height, fps, has_audio)
 
 
 def video_encoder_args(encoder: str, crf: int) -> list[str]:
@@ -434,7 +454,7 @@ def main() -> int:
 
     try:
         info = probe(args.input)
-    except (RuntimeError, json.JSONDecodeError) as e:
+    except (ProbeError, json.JSONDecodeError) as e:
         return die(f"could not probe {args.input}: {e}")
 
     if target_h <= info.height:
