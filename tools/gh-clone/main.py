@@ -32,7 +32,8 @@
 # EXIT STATUS
 #     0  all repositories cloned/updated/skipped
 #     1  one or more repositories failed
-#     2  bad usage, bad input file, or git unavailable
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  bad input file (including empty lists), or git unavailable
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
 # EXAMPLES
@@ -268,11 +269,11 @@ def main(argv: list[str] | None = None) -> int:
         urls = load_urls(args.input_file)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         LOG.error("%s", exc)
-        return 2
+        return 3
 
     if not urls:
         LOG.error("No repository URLs found.")
-        return 2
+        return 3
 
     # Default output: a run-stamped dir under var/out; -o overrides.
     output = args.output if args.output is not None else run_out_dir()

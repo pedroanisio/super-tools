@@ -54,7 +54,8 @@ Exit status:
 
 - 0: every repository was cloned, updated or skipped;
 - 1: one or more failed;
-- 2: bad usage, a bad input file, or git unavailable.
+- 2: usage error (bad option, missing argument, invalid value);
+- 3: a bad input file (including an empty list), or git unavailable.
 
 The manpage is the `MANPAGE` block in [main.py](main.py). Read it with
 `gh-clone --help` or `st-man gh-clone`. The tests are in
