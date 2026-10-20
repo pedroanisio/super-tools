@@ -902,6 +902,16 @@ def render_rdf(claims: list[Claim]) -> str:
 
 # ══════════════════════════════════════════════════════════ entry point ════════
 
+def _positive_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid int value: '{value}'") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be a positive integer (got: {n})")
+    return n
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(
         description="Reconstruct pos-annotate annotated.json as logic-bound claim chains."
@@ -914,7 +924,7 @@ def main() -> None:
     ap.add_argument("--all",         action="store_true", help="All outputs")
     ap.add_argument("--para",        type=int, default=None,
                                      help="(narrative) restrict to a single paragraph index")
-    ap.add_argument("--limit",       type=int, default=None,
+    ap.add_argument("--limit",       type=_positive_int, default=None,
                                      help="Truncate output to the first N claims")
     ap.add_argument("--out",         default=None, help="Write to file (default: stdout)")
     args = ap.parse_args()
@@ -937,7 +947,7 @@ def main() -> None:
           f"paragraphs={para_count}  tokens={token_count}", file=sys.stderr)
 
     claims = extract_claims(doc, para_filter=args.para)
-    if args.limit:
+    if args.limit is not None:
         claims = claims[: args.limit]
 
     print(f"[claim_chain] extracted {len(claims)} claims", file=sys.stderr)
