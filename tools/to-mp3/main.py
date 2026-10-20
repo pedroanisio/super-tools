@@ -44,12 +44,15 @@ SUPPORTED_EXTS = {
 
 
 class Outcome(enum.Enum):
+    """What happened to one input file."""
+
     CONVERTED = "converted"
     SKIPPED = "skipped"  # destination exists and --force was not given
     FAILED = "failed"
 
 
 def convert(src: Path, dst: Path, bitrate: str, overwrite: bool) -> Outcome:
+    """Encode src to dst as MP3, skipping an existing dst unless overwrite."""
     if dst.exists() and not overwrite:
         print(f"skip (exists): {dst.name}")
         return Outcome.SKIPPED
@@ -71,6 +74,7 @@ def convert(src: Path, dst: Path, bitrate: str, overwrite: bool) -> Outcome:
 
 
 def main() -> int:
+    """Convert every input; return the documented exit status."""
     p = argparse.ArgumentParser(description="Convert audio/video files to MP3.")
     p.add_argument("inputs", nargs="+", help="Files or directories to convert.")
     p.add_argument("-o", "--output-dir", type=Path, help="Output directory (default: alongside source).")
