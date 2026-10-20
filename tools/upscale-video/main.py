@@ -74,7 +74,10 @@ from __future__ import annotations
 #     --dry-run           print the ffmpeg/realesrgan commands and exit
 #     -h, --help          show this manpage
 # EXIT STATUS
-#     0  ok    1  bad input / missing dependency    2  a subprocess failed
+#     0  ok
+#     1  bad input / missing dependency
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  a subprocess failed
 # ENVIRONMENT
 #     Requires ffmpeg + ffprobe on PATH. --mode ai also requires the
 #     realesrgan-ncnn-vulkan binary and a Vulkan-capable GPU. ST_VAR, if set,
@@ -311,7 +314,7 @@ def run_fast(src: Path, out: Path, target_h: int, enc_args: list[str],
         str(out),
     ]
     rc = run(cmd, dry_run)
-    return 0 if rc == 0 else 2
+    return 0 if rc == 0 else 3
 
 
 # --------------------------------------------------------------------------- #
@@ -350,7 +353,7 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
             str(frames_in / "%08d.png"),
         ], dry_run)
         if rc != 0:
-            return 2
+            return 3
 
         # 2) super-resolve every frame at the model's native scale (×4)
         sr_cmd = [
@@ -365,7 +368,7 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
             sr_cmd += ["-m", str(models_dir)]  # use the vendored models, not CWD
         rc = run(sr_cmd, dry_run)
         if rc != 0:
-            return 2
+            return 3
 
         # 3) reassemble: upscaled frames as video, original file as audio source.
         #    A final Lanczos scale trims the ×4 output to the EXACT target height.
@@ -389,7 +392,7 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
             str(out),
         ]
         rc = run(cmd, dry_run)
-        return 0 if rc == 0 else 2
+        return 0 if rc == 0 else 3
     finally:
         if keep_frames or dry_run:
             if not dry_run:

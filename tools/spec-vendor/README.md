@@ -132,8 +132,9 @@ Rules the loader enforces:
 | ---- | ------- |
 | 0 | ok / all present / `--check` passed |
 | 1 | a download, marker gate, or derivation failed |
-| 2 | `--check` found a hash mismatch or on-disk drift |
-| 3 | invalid arguments or catalog |
+| 2 | usage error (bad option, missing argument, invalid value) |
+| 3 | invalid catalog |
+| 4 | `--check` found a hash mismatch or on-disk drift |
 
 ## Layout
 

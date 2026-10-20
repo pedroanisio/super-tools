@@ -211,11 +211,11 @@ class ToMp3Tests(unittest.TestCase):
                 self.assertFalse(out.exists())
         self.assertEqual(self.calls(), [])
 
-    def test_main_missing_path_converts_valid_file_and_exits_two(self):
+    def test_main_missing_path_converts_valid_file_and_exits_three(self):
         missing = self.base / "missing"
         src = self.file("valid.wav")
         self.assertEqual(self.main(missing, src),
-                         (2, "ok: valid.wav -> valid.mp3\n\ndone: 1/1 converted\n", f"not found: {missing}\n"))
+                         (3, "ok: valid.wav -> valid.mp3\n\ndone: 1/1 converted\n", f"not found: {missing}\n"))
         self.assertEqual(self.calls(), [self.command(src, src.with_suffix(".mp3"))])
 
     def test_main_skip_is_not_a_failure(self):
@@ -225,19 +225,19 @@ class ToMp3Tests(unittest.TestCase):
         self.assertEqual(dst.read_bytes(), b"existing")
         self.assertEqual(self.calls(), [])
 
-    def test_main_skip_with_a_failure_still_exits_two(self):
+    def test_main_skip_with_a_failure_still_exits_three(self):
         bad = self.file("fail.mp4")
         src = self.file("a.wav")
         self.file("a.mp3", b"existing")
         self.assertEqual(self.main(bad, src),
-                         (2, "skip (exists): a.mp3\n\ndone: 0/2 converted, 1 skipped\n",
+                         (3, "skip (exists): a.mp3\n\ndone: 0/2 converted, 1 skipped\n",
                           "FAILED: fail.mp4\nfake codec error\ufffd\n\n"))
 
-    def test_main_failure_continues_batch_and_exits_two(self):
+    def test_main_failure_continues_batch_and_exits_three(self):
         bad = self.file("fail.mp4")
         good = self.file("good.aac")
         self.assertEqual(self.main(bad, good),
-                         (2, "ok: good.aac -> good.mp3\n\ndone: 1/2 converted\n",
+                         (3, "ok: good.aac -> good.mp3\n\ndone: 1/2 converted\n",
                           "FAILED: fail.mp4\nfake codec error\ufffd\n\n"))
         self.assertEqual(self.calls(), [self.command(s, s.with_suffix(".mp3")) for s in (bad, good)])
         self.assertFalse(bad.with_suffix(".mp3").exists())
@@ -249,7 +249,11 @@ class ToMp3Tests(unittest.TestCase):
                             (["a", "-o"], "argument -o/--output-dir: expected one argument"),
                             (["a", "-b"], "argument -b/--bitrate: expected one argument")):
             with self.subTest(args=args):
-                rc, out, err = self.main(*args)
+                destination = self.base / "unused-output"
+                with patch.object(M.shutil, "which") as dependency:
+                    rc, out, err = self.main("-o", destination, *args)
+                dependency.assert_not_called()
+                self.assertFalse(destination.exists())
                 self.assertEqual((rc, out), (2, ""))
                 self.assertTrue(err.startswith("usage: to-mp3 "), err)
                 self.assertEqual(err.splitlines()[-1], f"to-mp3: error: {error}")
@@ -288,7 +292,7 @@ class ToMp3Tests(unittest.TestCase):
     def test_launcher_conversion_and_ffmpeg_failure_exit(self):
         for name, code, stdout, stderr in (
             ("ok.wav", 0, "ok: ok.wav -> ok.mp3\n\ndone: 1/1 converted\n", ""),
-            ("fail.wav", 2, "\ndone: 0/1 converted\n", "FAILED: fail.wav\nfake codec error\ufffd\n\n"),
+            ("fail.wav", 3, "\ndone: 0/1 converted\n", "FAILED: fail.wav\nfake codec error\ufffd\n\n"),
         ):
             with self.subTest(name=name):
                 src = self.file(name)

@@ -232,6 +232,8 @@ class UpscaleTests(unittest.TestCase):
             self.assertEqual(rc, 2)
             self.assertTrue(stderr.endswith(f"upscale-video: error: {message}\n"), stderr)
             self.assertEqual(self.commands(), [])
+            self.assertFalse(self.out.parent.exists())
+            self.assertFalse(self.src.with_suffix(".4k.mp4").exists())
 
     def test_output_cannot_equal_input(self):
         self.assertEqual(self.invoke(self.src, "-o", self.src), (1, "upscale-video: output path equals input path; choose a different -o.\n"))
@@ -275,10 +277,10 @@ class UpscaleTests(unittest.TestCase):
         self.assertIn(f"-i {self.src} -t 5 -vf scale=-2:720:flags=lanczos", stderr)
         self.assertNotIn("done →", stderr)
 
-    def test_fast_subprocess_failure_returns_two(self):
+    def test_fast_subprocess_failure_returns_three(self):
         self.configure(fail="mux")
         rc, stderr = self.invoke(self.src, "-o", self.out, "--encoder", "x264")
-        self.assertEqual(rc, 2)
+        self.assertEqual(rc, 3)
         self.assertFalse(self.out.exists())
         self.assertNotIn("done →", stderr)
         self.assertEqual(len(self.commands()), 2)
@@ -332,7 +334,7 @@ class UpscaleTests(unittest.TestCase):
                 self.clear_commands()
                 rc, stderr = self.invoke(self.src, "--mode", "ai", "-o", self.out, "--encoder", "x264")
                 work = self.ai_work(stderr)
-                self.assertEqual(rc, 2)
+                self.assertEqual(rc, 3)
                 self.assertEqual(self.commands(), [self.probe_command(), *self.ai_expected(work)[:index]])
                 self.assertFalse(work.exists())
                 self.assertFalse(self.out.exists())

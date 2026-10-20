@@ -19,7 +19,10 @@
 #     -f, --force            overwrite existing MP3s
 #     -h, --help             show this manpage
 # EXIT STATUS
-#     0  all converted or skipped     1  ffmpeg missing / no inputs     2  some failed or not found
+#     0  all converted or skipped
+#     1  ffmpeg missing / no inputs
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  some failed or not found
 # ENVIRONMENT
 #     Requires ffmpeg on PATH.
 # KEYWORDS
@@ -116,7 +119,7 @@ def main() -> int:
     skipped = counts[Outcome.SKIPPED]
     print(f"\ndone: {counts[Outcome.CONVERTED]}/{len(targets)} converted"
           + (f", {skipped} skipped" if skipped else ""))
-    return 2 if counts[Outcome.FAILED] or missing else 0
+    return 3 if counts[Outcome.FAILED] or missing else 0
 
 
 if __name__ == "__main__":

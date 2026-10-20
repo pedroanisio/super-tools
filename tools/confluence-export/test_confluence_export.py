@@ -283,9 +283,9 @@ class Failures(Base):
         self.run_cli()
         self.assertEqual(self.sleeps, [cx.MAX_WAIT])
 
-    def test_bad_credentials_stop_with_exit_2_and_no_token_in_messages(self):
+    def test_bad_credentials_stop_with_exit_3_and_no_token_in_messages(self):
         code, _, err = self.run_cli(env={"ATLASSIAN_EMAIL": EMAIL, "ATLASSIAN_API_TOKEN": "wrong"})
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 3)
         self.assertIn("401", err)
         self.assertNotIn("wrong", err)
 
@@ -295,31 +295,36 @@ class Failures(Base):
         code, _, _ = self.run_cli("--env-file", str(f), "--space", "OPS", env={"ATLASSIAN_EMAIL": EMAIL})
         self.assertEqual(code, 0)
 
-    def test_unreadable_env_file_exit_2(self):
+    def test_unreadable_env_file_exit_3(self):
         code, _, err = self.run_cli("--env-file", str(Path(self.tmp) / "missing.env"))
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 3)
         self.assertIn("--env-file", err)
 
     def test_bad_status_and_max_items_exit_2(self):
-        self.assertEqual(self.run_cli("--status", "current,draft")[0], 2)
-        self.assertEqual(self.run_cli("--max-items", "0")[0], 2)
+        for args in (("--status", "current,draft"), ("--max-items", "0")):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    self.run_cli(*args)
+                self.assertEqual(raised.exception.code, 2)
+        self.assertEqual(self.state.calls, [])
+        self.assertFalse(self.out.exists())
 
     def test_space_listing_404_points_at_the_credentials(self):
         self.state.reject_as_404 = True
         code, _, err = self.run_cli(env={"ATLASSIAN_EMAIL": EMAIL, "ATLASSIAN_API_TOKEN": "wrong"})
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 3)
         self.assertIn("ATLASSIAN_API_TOKEN", err)
         self.assertIn("404", err)
 
-    def test_missing_credentials_exit_2(self):
+    def test_missing_credentials_exit_3(self):
         code, _, err = self.run_cli(env={})
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 3)
         self.assertIn("ATLASSIAN_API_TOKEN", err)
 
     def test_cursor_that_repeats_is_an_error_not_a_loop(self):
         self.state.self_loop = True
         code, _, err = self.run_cli()
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 3)
         self.assertIn("cursor", err)
 
     def test_malformed_listing_is_rejected(self):
@@ -343,6 +348,26 @@ class Failures(Base):
             client.get_json("/wiki/api/v2/spaces")
         self.assertIsNone(ctx.exception.status)
         self.assertEqual(len(self.sleeps), cx.MAX_ATTEMPTS - 1)
+
+
+class UsageErrors(unittest.TestCase):
+    def test_usage_errors_exit_two_without_io(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "unused"
+            for args in (["--unknown"], ["--out"], ["--body-format", "wrong"],
+                         ["--max-items", "bad"], ["--max-items", "0"],
+                         ["--status", "current,draft"], ["--site", "bad-url"]):
+                with self.subTest(args=args), mock.patch.object(cx, "load_env_file") as env_file, \
+                        mock.patch.object(cx, "Client") as client, \
+                        mock.patch.object(cx, "Exporter") as exporter, \
+                        mock.patch.dict(os.environ, {}, clear=True), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        cx.main(["--out", str(destination), *args])
+                    self.assertEqual(raised.exception.code, 2)
+                    client.assert_not_called()
+                    exporter.assert_not_called()
+                    env_file.assert_not_called()
+                    self.assertFalse(destination.exists())
 
 
 class Units(unittest.TestCase):
@@ -372,7 +397,7 @@ class Units(unittest.TestCase):
         err = io.StringIO()
         with mock.patch.dict(os.environ, {"ATLASSIAN_EMAIL": EMAIL, "ATLASSIAN_API_TOKEN": TOKEN}, clear=True), \
                 redirect_stderr(err):
-            self.assertEqual(cx.main(["--out", "x"]), 2)
+            self.assertEqual(cx.main(["--out", "x"]), 3)
         self.assertIn("--site", err.getvalue())
 
 

@@ -44,8 +44,9 @@
 # EXIT STATUS
 #     0  ok / all present / --check passed
 #     1  a download, marker gate, or derivation failed
-#     2  --check found a hash mismatch or on-disk drift
-#     3  invalid arguments or catalog
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  invalid catalog
+#     4  --check found a hash mismatch or on-disk drift
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
 # EXAMPLES
@@ -135,14 +136,18 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     if args.force and args.check:
-        log.error("--force and --check are mutually exclusive")
-        return 3
+        p.error("--force and --check are mutually exclusive")
 
     try:
-        adapters = _select(load_catalog(Path(args.catalog)), args.adapter)
+        adapters = load_catalog(Path(args.catalog))
     except CatalogError as exc:
         log.error("%s", exc)
         return 3
+
+    try:
+        adapters = _select(adapters, args.adapter)
+    except CatalogError as exc:
+        p.error(str(exc))
 
     if args.list:
         for a in adapters:
@@ -164,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         if all_errors:
             for line in all_errors:
                 log.error("%s", line)
-            return 2
+            return 4
         log.info("all checked specs match recorded SHAs")
         return 0
 
