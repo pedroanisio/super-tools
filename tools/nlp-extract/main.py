@@ -37,7 +37,7 @@ Dependencies
 Exit codes
 ----------
     0    analyzed
-    2    no text could be obtained from the source
+    4    no text could be obtained from the source
     3    the spaCy model is not installed (message says how to get it)
     130  interrupted
 """
@@ -85,7 +85,12 @@ from __future__ import annotations
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  analyzed   2  no text obtained   3  model not installed   130  interrupted
+#     0    analyzed
+#     1    dependency missing (requests or spaCy missing)
+#     2    usage error (bad option, missing argument, invalid value)
+#     3    model not installed
+#     4    no text obtained
+#     130  interrupted
 # KEYWORDS
 #     nlp spacy pos part-of-speech tagging ner named-entity entities lemma
 #     tokenize linguistics text url article extract tags language transformer
@@ -625,12 +630,12 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except FileNotFoundError as exc:
         log.error("%s", exc)
-        return 2
+        return 4
 
     if not text or not text.strip():
         log.error("no text could be obtained (%s)",
                   source_meta.get("error") or source_meta.get("method") or "empty")
-        return 2
+        return 4
 
     if args.raw:
         source_meta["cleaning"] = {"applied": False}
@@ -639,7 +644,7 @@ def main(argv: list[str] | None = None) -> int:
         source_meta["cleaning"] = clean_info
         if not text.strip():
             log.error("text was empty after cleaning; re-run with --raw to keep it")
-            return 2
+            return 4
         log.info("cleaned: %d -> %d chars (cut '%s', removed %d ref lines, %d markers)",
                  clean_info["chars_before"], clean_info["chars_after"],
                  clean_info.get("cut_heading", "—"),

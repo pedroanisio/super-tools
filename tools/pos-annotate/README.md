@@ -99,9 +99,13 @@ download` command.
 
 ## Exit codes
 
+`2` usage error (bad option, missing argument, invalid value).
+
+`1` dependency missing.
+
 | code | meaning |
 | --- | --- |
 | `0` | annotated |
-| `2` | no usable input document (bad JSON / no paragraphs with text) |
+| `4` | no usable input document (bad JSON / no paragraphs with text) |
 | `3` | the spaCy model is not installed (message says how to get it) |
 | `130` | interrupted |

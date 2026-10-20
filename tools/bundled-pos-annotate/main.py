@@ -40,7 +40,7 @@ Dependencies
 Exit codes
 ----------
     0    bundle annotated
-    2    no usable input (no document carried paragraphs with text)
+    4    no usable input (no document carried paragraphs with text)
     3    the spaCy model is missing / has no dependency parser
     130  interrupted
 """
@@ -89,7 +89,12 @@ from __future__ import annotations
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  annotated   2  no usable input   3  model/parser missing   130  interrupted
+#     0    annotated
+#     1    dependency missing (spaCy missing)
+#     2    usage error (bad option, missing argument, invalid value)
+#     3    model/parser missing
+#     4    no usable input
+#     130  interrupted
 # KEYWORDS
 #     nlp spacy pos ner noun-phrase dependency dep head parse-tree bundle fan-in
 #     merge corpus doc-envelope pos-annotate lexicon-bundle pos-to-rdf annotate
@@ -442,7 +447,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.inputs:
         log.error("no inputs given (pass doc-envelope files, run dirs, or globs)")
-        return 2
+        return 4
 
     try:
         paragraphs, sources = collect_inputs(args.inputs)
@@ -452,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
     if not paragraphs:
         log.error("no paragraphs with text found across %d input(s)",
                   len(args.inputs))
-        return 2
+        return 4
     log.info("loaded %d paragraphs from %d source(s)", len(paragraphs), len(sources))
 
     separator = PA.infer_separator(paragraphs, args.separator)

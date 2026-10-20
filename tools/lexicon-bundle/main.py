@@ -49,7 +49,7 @@ Dependencies
 Exit codes
 ----------
     0    bundle written
-    2    no usable input (no document carried a non-empty lexicon)
+    1    no usable input (no document carried a non-empty lexicon)
     130  interrupted
 """
 
@@ -103,7 +103,8 @@ from __future__ import annotations
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  bundle written   2  no usable input   130  interrupted
+#     2  usage error (bad option, missing argument, invalid value)
+#     0  bundle written   1  no usable input   130  interrupted
 # KEYWORDS
 #     lexicon vocabulary concordance merge bundle dedup deduplicate token type
 #     provenance trace doc-envelope pos-annotate ulid corpus rdf unified casefold
@@ -495,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not sources_by_ulid:
         log.error("no usable input: no document carried a non-empty lexicon")
-        return 2
+        return 1
 
     # Assign a stable source_id per originating envelope (sorted by ULID = by time).
     ordered_ulids = sorted(sources_by_ulid)

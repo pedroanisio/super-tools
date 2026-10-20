@@ -140,9 +140,11 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ## Exit codes
 
+`2` usage error (bad option, missing argument, invalid value).
+
 | code | meaning |
 | --- | --- |
 | `0` | graph built |
-| `2` | no usable input (bad JSON / not a pos-annotate document) |
+| `1` | no usable input (bad JSON / not a pos-annotate document) |
 | `3` | a dependency is missing (`rdflib`) |
 | `130` | interrupted |

@@ -137,8 +137,8 @@ class FakeResponse:
 
 class ExtractTests(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / '_tmp'
-        scratch.mkdir(exist_ok=True)
+        scratch = ROOT / '_tmp' / 'group-a'
+        scratch.mkdir(parents=True, exist_ok=True)
         self.tmp = tempfile.TemporaryDirectory(prefix='nlp-extract-', dir=scratch)
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
@@ -162,6 +162,19 @@ class ExtractTests(unittest.TestCase):
         with patch.object(sys, 'stdin', io.StringIO(stdin)), contextlib.redirect_stdout(out):
             code = self.m.main(args)
         return code, out.getvalue()
+
+    def test_unknown_option_exits_two_without_acquisition(self):
+        with patch.object(self.m, 'acquire_text') as acquire, \
+                patch.object(subprocess, 'Popen') as spawn, \
+                contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(SystemExit) as cm:
+                self.m.main(['https://example.invalid', '--unknown-option'])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertEqual(out.getvalue(), '')
+        acquire.assert_not_called()
+        spawn.assert_not_called()
+        self.assertFalse((self.base / 'var').exists())
 
     def test_parser_defaults_and_all_options(self):
         args = self.args()
@@ -256,11 +269,11 @@ class ExtractTests(unittest.TestCase):
                  (['-'], '[12]', 'text was empty after cleaning; re-run with --raw to keep it')]
         for args, stdin, message in cases:
             with self.subTest(args=args, stdin=stdin), self.assertLogs(self.m.log, level='ERROR') as logs:
-                self.assertEqual(self.invoke(args, stdin), (2, ''))
+                self.assertEqual(self.invoke(args, stdin), (4, ''))
             self.assertEqual(logs.output, ['ERROR:nlp-extract:' + message])
         p = self.base / 'missing.txt'
         with self.assertLogs(self.m.log, level='ERROR') as logs:
-            self.assertEqual(self.invoke(['--file', str(p)]), (2, ''))
+            self.assertEqual(self.invoke(['--file', str(p)]), (4, ''))
         self.assertEqual(logs.output, [f"ERROR:nlp-extract:[Errno 2] No such file or directory: '{p}'"])
         with patch.object(sys, 'stdin', Interrupted()), self.assertLogs(self.m.log, level='WARNING') as logs:
             self.assertEqual(self.m.main(['-']), 130)
@@ -634,7 +647,7 @@ class ExtractTests(unittest.TestCase):
         missing = self.base / 'absent.txt'
         result = subprocess.run([str(ROOT / 'bin/nlp-extract'), '--file', str(missing)], env=env,
             cwd=self.base, input='', text=True, capture_output=True, check=False)
-        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.returncode, 4)
         self.assertEqual(result.stdout, '')
         self.assertEqual(result.stderr, f"ERROR nlp-extract: [Errno 2] No such file or directory: '{missing}'\n")
         if not (HERE / '.venv/bin/python').exists():

@@ -159,3 +159,9 @@ the bundle is self-describing.
 
 [`doc-envelope`](../doc-envelope/) · [`pos-annotate`](../pos-annotate/) ·
 [`pos-to-rdf`](../pos-to-rdf/) · [`txt-to-rdf`](../txt-to-rdf/) · `st-man`
+
+## Exit codes
+
+`2` usage error (bad option, missing argument, invalid value).
+
+`0` bundle written · `1` no usable input · `130` interrupted

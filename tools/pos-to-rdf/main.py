@@ -44,7 +44,7 @@ Dependencies
 Exit codes
 ----------
     0    graph built
-    2    no usable input (bad JSON / not a pos-annotate document)
+    1    no usable input (bad JSON / not a pos-annotate document)
     3    a dependency is missing (rdflib)
     130  interrupted
 """
@@ -97,7 +97,8 @@ from __future__ import annotations
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  graph built   2  no usable input   3  rdflib missing   130  interrupted
+#     2  usage error (bad option, missing argument, invalid value)
+#     0  graph built   1  no usable input   3  rdflib missing   130  interrupted
 # KEYWORDS
 #     rdf turtle ntriples json-ld knowledge-graph triples subject predicate object
 #     dependency-parse dep head passive-voice open-information-extraction openie svo
@@ -956,12 +957,12 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except (FileNotFoundError, ValueError) as exc:
         log.error("%s", exc)
-        return 2
+        return 1
 
     paragraphs = (doc.get("annotation") or {}).get("paragraphs") or []
     if not paragraphs:
         log.error("no annotated paragraphs found in the input")
-        return 2
+        return 1
     log.info("loaded %d annotated paragraphs from %s", len(paragraphs),
              source_meta.get("path") or source_meta.get("source"))
 
