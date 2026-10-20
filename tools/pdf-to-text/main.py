@@ -156,40 +156,42 @@ def sha256_file(path: Path) -> str:
 def process(path: Path, args) -> tuple[str, dict]:
     """Open one PDF, extract, return (output_string, manifest_entry)."""
     doc = fitz.open(path)
-    if doc.needs_pass:
-        if not doc.authenticate(args.password or ""):
-            raise PermissionError(f"{path.name} is password-protected; pass --password")
-    n = doc.page_count
-    pages = parse_pages(args.pages, n) if args.pages else list(range(n))
-    if not pages:
-        raise ValueError(f"page selection {args.pages!r} matched no pages (1-{n})")
+    try:
+        if doc.needs_pass:
+            if not doc.authenticate(args.password or ""):
+                raise PermissionError(f"{path.name} is password-protected; pass --password")
+        n = doc.page_count
+        pages = parse_pages(args.pages, n) if args.pages else list(range(n))
+        if not pages:
+            raise ValueError(f"page selection {args.pages!r} matched no pages (1-{n})")
 
-    per_page = extract_doc(doc, pages, args.layout, args.ocr, args.ocr_lang)
-    total_chars = sum(p["chars"] for p in per_page)
+        per_page = extract_doc(doc, pages, args.layout, args.ocr, args.ocr_lang)
+        total_chars = sum(p["chars"] for p in per_page)
 
-    if args.json:
-        output = json.dumps(per_page, ensure_ascii=False, indent=2)
-    else:
-        output = render_text(per_page, args.page_markers)
+        if args.json:
+            output = json.dumps(per_page, ensure_ascii=False, indent=2)
+        else:
+            output = render_text(per_page, args.page_markers)
 
-    meta = doc.metadata or {}
-    manifest = {
-        "source": str(path),
-        "source_abspath": str(path.resolve()),
-        "sha256": sha256_file(path),
-        "page_count": n,
-        "pages_extracted": [p["page"] for p in per_page],
-        "char_count": total_chars,
-        "mode": "json" if args.json else ("layout" if args.layout else "text"),
-        "ocr": bool(args.ocr),
-        "ocr_lang": args.ocr_lang if args.ocr else None,
-        "title": meta.get("title") or None,
-        "author": meta.get("author") or None,
-        "pymupdf_version": getattr(fitz, "__version__", getattr(fitz, "version", ["?"])[0]),
-        "run_id": RUN_ID,
-        "extracted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    }
-    doc.close()
+        meta = doc.metadata or {}
+        manifest = {
+            "source": str(path),
+            "source_abspath": str(path.resolve()),
+            "sha256": sha256_file(path),
+            "page_count": n,
+            "pages_extracted": [p["page"] for p in per_page],
+            "char_count": total_chars,
+            "mode": "json" if args.json else ("layout" if args.layout else "text"),
+            "ocr": bool(args.ocr),
+            "ocr_lang": args.ocr_lang if args.ocr else None,
+            "title": meta.get("title") or None,
+            "author": meta.get("author") or None,
+            "pymupdf_version": getattr(fitz, "__version__", getattr(fitz, "version", ["?"])[0]),
+            "run_id": RUN_ID,
+            "extracted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+    finally:
+        doc.close()
     if total_chars == 0 and not args.ocr:
         log.warning("%s yielded no text — it may be scanned/image-only; try --ocr "
                     "(needs the Tesseract engine).", path.name)
