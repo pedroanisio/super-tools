@@ -8,9 +8,9 @@
 //! content stream provides it — no OCR, no layout reconstruction).
 
 use lopdf::{Dictionary, Document, Object};
-use unicode_segmentation::UnicodeSegmentation;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use unicode_segmentation::UnicodeSegmentation;
 
 pub const DETECTOR: &str = "pdf-extract";
 
@@ -57,14 +57,25 @@ impl TextQuality {
     fn measure(text: &str) -> Self {
         let total = text.chars().count();
         let spaces = text.chars().filter(|c| c.is_whitespace()).count();
-        let space_ratio = if total > 0 { spaces as f64 / total as f64 } else { 0.0 };
-        let (tok_n, tok_chars) = text
-            .split_whitespace()
-            .fold((0u64, 0u64), |(n, ch), t| (n + 1, ch + t.chars().count() as u64));
-        let mean_token_len = if tok_n > 0 { tok_chars as f64 / tok_n as f64 } else { 0.0 };
-        let plausible = (total >= 500)
-            .then_some(space_ratio >= 0.05 && mean_token_len <= 20.0);
-        Self { space_ratio, mean_token_len, plausible }
+        let space_ratio = if total > 0 {
+            spaces as f64 / total as f64
+        } else {
+            0.0
+        };
+        let (tok_n, tok_chars) = text.split_whitespace().fold((0u64, 0u64), |(n, ch), t| {
+            (n + 1, ch + t.chars().count() as u64)
+        });
+        let mean_token_len = if tok_n > 0 {
+            tok_chars as f64 / tok_n as f64
+        } else {
+            0.0
+        };
+        let plausible = (total >= 500).then_some(space_ratio >= 0.05 && mean_token_len <= 20.0);
+        Self {
+            space_ratio,
+            mean_token_len,
+            plausible,
+        }
     }
 }
 
@@ -183,9 +194,19 @@ pub fn word_spans_for_page_boxed(
         let bbox = char_boxes.and_then(|boxes| {
             let s = char_idx as usize;
             let e = (char_idx + n) as usize;
-            boxes.get(s..e.min(boxes.len()))?.iter().flatten().copied().reduce(
-                |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
-            )
+            boxes
+                .get(s..e.min(boxes.len()))?
+                .iter()
+                .flatten()
+                .copied()
+                .reduce(|a, b| {
+                    [
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[2].max(b[2]),
+                        a[3].max(b[3]),
+                    ]
+                })
         });
         out.push(WordSpan {
             text: word.to_string(),
@@ -243,7 +264,9 @@ fn as_f64(o: &Object) -> Option<f64> {
 fn media_box(doc: &Document, page: &Dictionary) -> (f64, f64) {
     let fallback = (612.0, 792.0); // US Letter; a MediaBox is formally
                                    // required, so this only covers damage.
-    let Some(obj) = inherited(doc, page, b"MediaBox") else { return fallback };
+    let Some(obj) = inherited(doc, page, b"MediaBox") else {
+        return fallback;
+    };
     let arr = match obj {
         Object::Array(a) => a,
         Object::Reference(id) => match doc.get_object(*id).ok().and_then(|o| o.as_array().ok()) {
@@ -260,15 +283,23 @@ fn media_box(doc: &Document, page: &Dictionary) -> (f64, f64) {
         return fallback;
     }
     let (w, h) = ((v[2] - v[0]).abs(), (v[3] - v[1]).abs());
-    if w > 0.0 && h > 0.0 { (w, h) } else { fallback }
+    if w > 0.0 && h > 0.0 {
+        (w, h)
+    } else {
+        fallback
+    }
 }
 
 /// Count text-showing operators (Tj, TJ, ', ") in the page content streams —
 /// the doc-ray `text_run_count`.
 fn text_run_count(doc: &Document, page_id: lopdf::ObjectId) -> u32 {
     let bytes = doc.get_page_content(page_id);
-    if bytes.is_empty() { return 0 }
-    let Ok(content) = lopdf::content::Content::decode(&bytes) else { return 0 };
+    if bytes.is_empty() {
+        return 0;
+    }
+    let Ok(content) = lopdf::content::Content::decode(&bytes) else {
+        return 0;
+    };
     content
         .operations
         .iter()
@@ -289,7 +320,9 @@ fn name_or_first(doc: &Document, obj: &Object) -> Option<String> {
 }
 
 fn images_on_page(doc: &Document, page: &Dictionary, page_number: u32, out: &mut Vec<ImageInfo>) {
-    let Some(res_obj) = inherited(doc, page, b"Resources") else { return };
+    let Some(res_obj) = inherited(doc, page, b"Resources") else {
+        return;
+    };
     let resources = match res_obj {
         Object::Reference(id) => match doc.get_object(*id).ok().and_then(|o| o.as_dict().ok()) {
             Some(d) => d,
@@ -298,7 +331,9 @@ fn images_on_page(doc: &Document, page: &Dictionary, page_number: u32, out: &mut
         Object::Dictionary(d) => d,
         _ => return,
     };
-    let Ok(xobj_obj) = resources.get(b"XObject") else { return };
+    let Ok(xobj_obj) = resources.get(b"XObject") else {
+        return;
+    };
     let xobjects = match xobj_obj {
         Object::Reference(id) => match doc.get_object(*id).ok().and_then(|o| o.as_dict().ok()) {
             Some(d) => d,
@@ -308,8 +343,12 @@ fn images_on_page(doc: &Document, page: &Dictionary, page_number: u32, out: &mut
         _ => return,
     };
     for (name, entry) in xobjects.iter() {
-        let Object::Reference(id) = entry else { continue };
-        let Ok(stream) = doc.get_object(*id).and_then(|o| o.as_stream()) else { continue };
+        let Object::Reference(id) = entry else {
+            continue;
+        };
+        let Ok(stream) = doc.get_object(*id).and_then(|o| o.as_stream()) else {
+            continue;
+        };
         let d = &stream.dict;
         let is_image = matches!(d.get(b"Subtype"), Ok(Object::Name(n)) if n.as_slice() == b"Image");
         if !is_image {
@@ -334,8 +373,14 @@ fn images_on_page(doc: &Document, page: &Dictionary, page_number: u32, out: &mut
             sha256: sha_hex(&stream.content),
             byte_len: stream.content.len() as u64,
             filter: d.get(b"Filter").ok().and_then(|o| name_or_first(doc, o)),
-            color_space: d.get(b"ColorSpace").ok().and_then(|o| name_or_first(doc, o)),
-            bits_per_component: d.get(b"BitsPerComponent").ok().and_then(|o| o.as_i64().ok()),
+            color_space: d
+                .get(b"ColorSpace")
+                .ok()
+                .and_then(|o| name_or_first(doc, o)),
+            bits_per_component: d
+                .get(b"BitsPerComponent")
+                .ok()
+                .and_then(|o| o.as_i64().ok()),
             detector: DETECTOR,
             detector_version: env!("CARGO_PKG_VERSION"),
         });
@@ -395,10 +440,7 @@ pub fn extract_content(
     let mut char_cursor: u64 = 0;
 
     for (page_number, page_id) in &page_map {
-        let page_dict = doc
-            .get_object(*page_id)
-            .ok()
-            .and_then(|o| o.as_dict().ok());
+        let page_dict = doc.get_object(*page_id).ok().and_then(|o| o.as_dict().ok());
 
         let (page_width, page_height) = page_dict
             .map(|d| media_box(doc, d))
@@ -469,5 +511,12 @@ pub fn extract_content(
         text_sha256: sha_hex(full_text.as_bytes()),
         text_quality: TextQuality::measure(&full_text),
     };
-    (core, ContentExtraction { full_text, pages, images })
+    (
+        core,
+        ContentExtraction {
+            full_text,
+            pages,
+            images,
+        },
+    )
 }

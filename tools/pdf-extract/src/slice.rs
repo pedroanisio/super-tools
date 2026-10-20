@@ -89,7 +89,9 @@ fn slice_one(doc: &Document, page_id: ObjectId, page_number: u32) -> Result<Docu
         if !seen.insert(id) {
             continue;
         }
-        let Ok(obj) = doc.get_object(id) else { continue }; // dangling: skip
+        let Ok(obj) = doc.get_object(id) else {
+            continue;
+        }; // dangling: skip
         collect_refs(obj, &mut stack);
         max_id = max_id.max(id.0);
         out.objects.insert(id, obj.clone());

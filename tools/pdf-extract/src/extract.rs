@@ -77,13 +77,19 @@ fn dict_string(dict: &lopdf::Dictionary, key: &[u8]) -> Option<String> {
 
 /// LaTeX/hyperref and template boilerplate that must not be taken as metadata.
 fn is_junk_meta(v: &str) -> bool {
-    matches!(v.trim().to_ascii_lowercase().as_str(),
-        "author" | "title" | "untitled" | "unknown" | "admin" | "user" | "()" )
+    matches!(
+        v.trim().to_ascii_lowercase().as_str(),
+        "author" | "title" | "untitled" | "unknown" | "admin" | "user" | "()"
+    )
 }
 
 fn from_docinfo(doc: &Document, ev: &mut Evidence) {
-    let Some(info_obj) = doc.trailer.get(b"Info").ok() else { return };
-    let Ok(dict) = resolve_dict(doc, info_obj) else { return };
+    let Some(info_obj) = doc.trailer.get(b"Info").ok() else {
+        return;
+    };
+    let Ok(dict) = resolve_dict(doc, info_obj) else {
+        return;
+    };
 
     if let Some(t) = dict_string(dict, b"Title").filter(|t| !is_junk_meta(t)) {
         ev.title.push((t, Source::Docinfo, 0.8));
@@ -184,8 +190,8 @@ fn from_xmp(doc: &Document, ev: &mut Evidence) {
             }
         }
     }
-    if let Some(v) = xmp_simple(&xml, "prism:publicationDate")
-        .or_else(|| xmp_simple(&xml, "xmp:CreateDate"))
+    if let Some(v) =
+        xmp_simple(&xml, "prism:publicationDate").or_else(|| xmp_simple(&xml, "xmp:CreateDate"))
     {
         if v.len() >= 4 && v[..4].chars().all(|c| c.is_ascii_digit()) {
             ev.year.push((v[..4].to_string(), Source::Xmp, 0.85));
@@ -214,10 +220,15 @@ fn xmp_packet(doc: &Document) -> Option<String> {
 
 /// First value(s) inside <tag> … rdf:li items; or the tag's own text.
 fn xmp_alt_or_seq(xml: &str, tag: &str) -> Vec<String> {
-    let block = Regex::new(&format!(r"(?s)<{tag}[^>]*>(.*?)</{tag}>", tag = regex::escape(tag)))
-        .ok()
-        .and_then(|re| re.captures(xml).map(|c| c[1].to_string()));
-    let Some(block) = block else { return Vec::new() };
+    let block = Regex::new(&format!(
+        r"(?s)<{tag}[^>]*>(.*?)</{tag}>",
+        tag = regex::escape(tag)
+    ))
+    .ok()
+    .and_then(|re| re.captures(xml).map(|c| c[1].to_string()));
+    let Some(block) = block else {
+        return Vec::new();
+    };
 
     let li_re = Regex::new(r"(?s)<rdf:li[^>]*>(.*?)</rdf:li>").unwrap();
     let items: Vec<String> = li_re
@@ -268,7 +279,9 @@ fn from_text(doc: &Document, scan_pages: usize, ev: &mut Evidence) {
     if pages.is_empty() {
         return;
     }
-    let Ok(text) = doc.extract_text(&pages) else { return };
+    let Ok(text) = doc.extract_text(&pages) else {
+        return;
+    };
     // The document's own DOI lives in the front matter; DOIs on later pages
     // are overwhelmingly citations. Scan only the first 2 pages for DOI.
     let front: Vec<u32> = pages.iter().copied().take(2).collect();
@@ -291,7 +304,8 @@ fn from_text(doc: &Document, scan_pages: usize, ev: &mut Evidence) {
     for c in isbn_re.captures_iter(&text) {
         let compact: String = c[1].chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         if compact.len() == 10 || compact.len() == 13 {
-            ev.isbn.push((compact.to_uppercase(), Source::TextScan, 0.8));
+            ev.isbn
+                .push((compact.to_uppercase(), Source::TextScan, 0.8));
         }
     }
 }
