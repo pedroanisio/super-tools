@@ -73,6 +73,8 @@ def ass_ts(seconds: float) -> str:
     if cs == 100:
         cs = 0
         s = int(s) + 1
+        h, rem = divmod(h * 3600 + m * 60 + s, 3600)
+        m, s = divmod(rem, 60)
     return f"{int(h)}:{int(m):02d}:{int(s):02d}.{cs:02d}"
 
 
