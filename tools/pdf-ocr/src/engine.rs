@@ -15,7 +15,7 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use oar_ocr::core::config::{OrtExecutionProvider, OrtSessionConfig};
-use oar_ocr::oarocr::{OAROCR, OAROCRBuilder};
+use oar_ocr::oarocr::{OAROCRBuilder, OAROCR};
 use oar_ocr::utils::load_image;
 
 /// One OCR'd line: text + mean confidence (0..100) + box in PDF points.
@@ -27,7 +27,12 @@ pub struct Region {
 
 /// Image px (top-left origin) -> PDF points (bottom-left). `scale` = px/point.
 fn to_points(l: f64, t: f64, r: f64, b: f64, scale: f64, page_h_px: f64) -> [f64; 4] {
-    [l / scale, (page_h_px - b) / scale, r / scale, (page_h_px - t) / scale]
+    [
+        l / scale,
+        (page_h_px - b) / scale,
+        r / scale,
+        (page_h_px - t) / scale,
+    ]
 }
 
 pub enum Engine {
@@ -44,7 +49,9 @@ impl Engine {
     }
 
     pub fn tesseract(lang: &str) -> Self {
-        Engine::Tesseract { lang: lang.to_string() }
+        Engine::Tesseract {
+            lang: lang.to_string(),
+        }
     }
 
     /// Build the PP-OCRv5 pipeline once (models auto-download to ~/.oar).
@@ -68,10 +75,18 @@ impl Engine {
             ]);
             b = b.ort_session(cfg);
         }
-        Ok(Engine::Oar(Box::new(b.build().context("build oar-ocr pipeline")?)))
+        Ok(Engine::Oar(Box::new(
+            b.build().context("build oar-ocr pipeline")?,
+        )))
     }
 
-    pub fn ocr_page(&self, png: &Path, page_h_px: f64, scale: f64, min_conf: f64) -> Result<Vec<Region>> {
+    pub fn ocr_page(
+        &self,
+        png: &Path,
+        page_h_px: f64,
+        scale: f64,
+        min_conf: f64,
+    ) -> Result<Vec<Region>> {
         match self {
             Engine::Tesseract { lang } => tesseract_page(png, lang, page_h_px, scale, min_conf),
             Engine::Oar(ocr) => oar_page(ocr, png, page_h_px, scale, min_conf),
@@ -79,7 +94,13 @@ impl Engine {
     }
 }
 
-fn tesseract_page(png: &Path, lang: &str, page_h_px: f64, scale: f64, min_conf: f64) -> Result<Vec<Region>> {
+fn tesseract_page(
+    png: &Path,
+    lang: &str,
+    page_h_px: f64,
+    scale: f64,
+    min_conf: f64,
+) -> Result<Vec<Region>> {
     let out = Command::new("tesseract")
         .arg(png)
         .arg("stdout")
@@ -89,7 +110,10 @@ fn tesseract_page(png: &Path, lang: &str, page_h_px: f64, scale: f64, min_conf: 
         .output()
         .context("running `tesseract` (is it installed?)")?;
     if !out.status.success() {
-        bail!("tesseract failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "tesseract failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     let tsv = String::from_utf8_lossy(&out.stdout);
 
@@ -114,9 +138,12 @@ fn tesseract_page(png: &Path, lang: &str, page_h_px: f64, scale: f64, min_conf: 
         );
         let (l, t, w, h): (f64, f64, f64, f64) =
             (f[6].parse()?, f[7].parse()?, f[8].parse()?, f[9].parse()?);
-        let e = lines
-            .entry(key)
-            .or_insert((Vec::new(), [f64::MAX, f64::MAX, f64::MIN, f64::MIN], 0.0, 0));
+        let e = lines.entry(key).or_insert((
+            Vec::new(),
+            [f64::MAX, f64::MAX, f64::MIN, f64::MIN],
+            0.0,
+            0,
+        ));
         e.0.push(word.to_string());
         e.1[0] = e.1[0].min(l);
         e.1[1] = e.1[1].min(t);
@@ -137,7 +164,13 @@ fn tesseract_page(png: &Path, lang: &str, page_h_px: f64, scale: f64, min_conf: 
         .collect())
 }
 
-fn oar_page(ocr: &OAROCR, png: &Path, page_h_px: f64, scale: f64, min_conf: f64) -> Result<Vec<Region>> {
+fn oar_page(
+    ocr: &OAROCR,
+    png: &Path,
+    page_h_px: f64,
+    scale: f64,
+    min_conf: f64,
+) -> Result<Vec<Region>> {
     let img = load_image(png).context("loading page image")?;
     let results = ocr.predict(vec![img]).context("oar-ocr predict")?;
     let mut regions = Vec::new();

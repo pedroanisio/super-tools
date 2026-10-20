@@ -86,10 +86,20 @@ fn run() -> Result<ExitCode> {
         match a.as_str() {
             "--engine" => engine_name = args.next().context("--engine needs a value")?,
             "--device" => device = args.next().context("--device needs a value")?,
-            "--dpi" => dpi = args.next().context("--dpi")?.parse().context("--dpi must be a number")?,
+            "--dpi" => {
+                dpi = args
+                    .next()
+                    .context("--dpi")?
+                    .parse()
+                    .context("--dpi must be a number")?
+            }
             "--lang" => lang = args.next().context("--lang needs a value")?,
             "--min-confidence" => {
-                min_conf = args.next().context("--min-confidence")?.parse().context("--min-confidence must be a number")?
+                min_conf = args
+                    .next()
+                    .context("--min-confidence")?
+                    .parse()
+                    .context("--min-confidence must be a number")?
             }
             "--pages" => {
                 (first, last) = parse_pages(&args.next().context("--pages needs a range")?)?
@@ -115,7 +125,10 @@ fn run() -> Result<ExitCode> {
     // Rendered PNGs are throwaway scratch — var/tmp/pdf-ocr/<run-id>/ (git-ignored).
     let var = std::env::var("ST_VAR").unwrap_or_else(|_| "var".into());
     let run_id = std::env::var("ST_RUN_ID").unwrap_or_else(|_| "run".into());
-    let render_dir = PathBuf::from(&var).join("tmp").join("pdf-ocr").join(&run_id);
+    let render_dir = PathBuf::from(&var)
+        .join("tmp")
+        .join("pdf-ocr")
+        .join(&run_id);
 
     eprintln!("pdf-ocr: rendering pages @{dpi}dpi via pdftoppm …");
     let pngs = render_pages(&pdf, &render_dir, dpi, first, last)?;
@@ -126,7 +139,9 @@ fn run() -> Result<ExitCode> {
     let engine = match engine_name.as_str() {
         "tesseract" => Engine::tesseract(&lang),
         "oar-ocr" | "oar" => {
-            eprintln!("pdf-ocr: building oar-ocr (device={device}; models auto-download on first run) …");
+            eprintln!(
+                "pdf-ocr: building oar-ocr (device={device}; models auto-download on first run) …"
+            );
             Engine::oar(&device)?
         }
         other => bail!("unknown --engine '{other}' (choose tesseract or oar-ocr)"),
@@ -141,10 +156,17 @@ fn run() -> Result<ExitCode> {
         let (w_px, h_px) =
             image::image_dimensions(png).with_context(|| format!("reading {}", png.display()))?;
         let regions = engine.ocr_page(png, h_px as f64, scale, min_conf)?;
-        let text = regions.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n");
+        let text = regions
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
         let char_count = text.chars().count();
         total_chars += char_count;
-        eprintln!("  page {page_number}: {} line(s), {char_count} chars", regions.len());
+        eprintln!(
+            "  page {page_number}: {} line(s), {char_count} chars",
+            regions.len()
+        );
         pages.push(Page {
             page_number,
             width_pt: round1(w_px as f64 / scale),
@@ -182,7 +204,13 @@ fn round1(v: f64) -> f64 {
 }
 
 /// Render pages to PNG with pdftoppm; return the page images sorted by number.
-fn render_pages(pdf: &Path, out: &Path, dpi: u32, first: Option<u32>, last: Option<u32>) -> Result<Vec<PathBuf>> {
+fn render_pages(
+    pdf: &Path,
+    out: &Path,
+    dpi: u32,
+    first: Option<u32>,
+    last: Option<u32>,
+) -> Result<Vec<PathBuf>> {
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     let mut cmd = Command::new("pdftoppm");
     cmd.arg("-r").arg(dpi.to_string()).arg("-png");
@@ -193,7 +221,9 @@ fn render_pages(pdf: &Path, out: &Path, dpi: u32, first: Option<u32>, last: Opti
         cmd.arg("-l").arg(l.to_string());
     }
     cmd.arg(pdf).arg(out.join("pg"));
-    let status = cmd.status().context("running `pdftoppm` (install poppler-utils)")?;
+    let status = cmd
+        .status()
+        .context("running `pdftoppm` (install poppler-utils)")?;
     if !status.success() {
         bail!("pdftoppm failed to render {}", pdf.display());
     }
@@ -208,8 +238,16 @@ fn render_pages(pdf: &Path, out: &Path, dpi: u32, first: Option<u32>, last: Opti
 /// "5-9" | "5-" | "-9" | "5" -> (first, last) inclusive, either bound optional.
 fn parse_pages(s: &str) -> Result<(Option<u32>, Option<u32>)> {
     if let Some((a, b)) = s.split_once('-') {
-        let f = if a.is_empty() { None } else { Some(a.parse().context("--pages start")?) };
-        let l = if b.is_empty() { None } else { Some(b.parse().context("--pages end")?) };
+        let f = if a.is_empty() {
+            None
+        } else {
+            Some(a.parse().context("--pages start")?)
+        };
+        let l = if b.is_empty() {
+            None
+        } else {
+            Some(b.parse().context("--pages end")?)
+        };
         Ok((f, l))
     } else {
         let n: u32 = s.parse().context("--pages must be a number or A-B range")?;
