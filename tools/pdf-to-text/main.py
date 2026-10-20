@@ -101,12 +101,15 @@ def parse_pages(spec: str, n: int) -> list[int]:
         part = part.strip()
         if not part:
             continue
-        if "-" in part:
-            a, _, b = part.partition("-")
-            start = int(a) if a.strip() else 1
-            end = int(b) if b.strip() else n
-        else:
-            start = end = int(part)
+        try:
+            if "-" in part:
+                a, _, b = part.partition("-")
+                start = int(a) if a.strip() else 1
+                end = int(b) if b.strip() else n
+            else:
+                start = end = int(part)
+        except ValueError:
+            raise ValueError(f"bad page range: {part!r}") from None
         if start < 1 or end < start:
             raise ValueError(f"bad page range: {part!r}")
         out.update(range(start - 1, min(end, n)))  # clamp to last page
