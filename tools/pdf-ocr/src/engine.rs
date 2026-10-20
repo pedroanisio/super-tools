@@ -35,9 +35,47 @@ fn to_points(l: f64, t: f64, r: f64, b: f64, scale: f64, page_h_px: f64) -> [f64
     ]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    Cpu,
+    Cuda(i32),
+}
+
+impl std::str::FromStr for Device {
+    type Err = String;
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "cpu" => Ok(Self::Cpu),
+            "cuda" => Ok(Self::Cuda(0)),
+            _ => s
+                .strip_prefix("cuda:")
+                .filter(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+                .and_then(|id| id.parse::<i32>().ok())
+                .map(Self::Cuda)
+                .ok_or_else(|| format!("unknown --device '{s}' (cpu, cuda or cuda:N)")),
+        }
+    }
+}
+
 pub enum Engine {
     Tesseract { lang: String },
     Oar(Box<OAROCR>),
+}
+
+fn oar_session_config(device: Device) -> OrtSessionConfig {
+    let Device::Cuda(id) = device else {
+        return OrtSessionConfig::new().with_execution_providers(vec![OrtExecutionProvider::CPU]);
+    };
+    OrtSessionConfig::new().with_execution_providers(vec![
+        OrtExecutionProvider::CUDA {
+            device_id: Some(id),
+            gpu_mem_limit: None,
+            arena_extend_strategy: None,
+            cudnn_conv_algo_search: None,
+            cudnn_conv_use_max_workspace: None,
+        },
+        OrtExecutionProvider::CPU, // fallback
+    ])
 }
 
 impl Engine {
@@ -56,23 +94,14 @@ impl Engine {
 
     /// Build the PP-OCRv5 pipeline once (models auto-download to ~/.oar).
     /// `device` = "cpu" | "cuda" | "cuda:N"; CUDA needs a CUDA/cuDNN runtime.
-    pub fn oar(device: &str) -> Result<Self> {
+    pub fn oar(device: Device) -> Result<Self> {
         let mut b = OAROCRBuilder::new(
             "pp-ocrv5_mobile_det.onnx",
             "pp-ocrv5_mobile_rec.onnx",
             "ppocrv5_dict.txt",
         );
-        if device.starts_with("cuda") {
-            let cfg = OrtSessionConfig::new().with_execution_providers(vec![
-                OrtExecutionProvider::CUDA {
-                    device_id: Some(0),
-                    gpu_mem_limit: None,
-                    arena_extend_strategy: None,
-                    cudnn_conv_algo_search: None,
-                    cudnn_conv_use_max_workspace: None,
-                },
-                OrtExecutionProvider::CPU, // fallback
-            ]);
+        if matches!(device, Device::Cuda(_)) {
+            let cfg = oar_session_config(device);
             b = b.ort_session(cfg);
         }
         Ok(Engine::Oar(Box::new(
@@ -197,4 +226,62 @@ fn oar_page(
         }
     }
     Ok(regions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_device_parser() {
+        for (input, expected) in [
+            ("cpu", Device::Cpu),
+            ("cuda", Device::Cuda(0)),
+            ("cuda:3", Device::Cuda(3)),
+        ] {
+            assert_eq!(input.parse::<Device>().unwrap(), expected, "{input}");
+        }
+        for input in [
+            "cuda:",
+            "cuda:x",
+            "gpu",
+            "cudax",
+            "cuda:-1",
+            "cuda:2147483648",
+        ] {
+            assert_eq!(
+                input.parse::<Device>().unwrap_err(),
+                format!("unknown --device '{input}' (cpu, cuda or cuda:N)")
+            );
+        }
+    }
+
+    #[test]
+    fn test_cuda_device_three_provider() {
+        let config = oar_session_config("cuda:3".parse().unwrap());
+        match config.execution_providers.as_deref().unwrap() {
+            [OrtExecutionProvider::CUDA { device_id, .. }, OrtExecutionProvider::CPU] => {
+                assert_eq!(*device_id, Some(3))
+            }
+            _ => panic!("expected CUDA with CPU fallback"),
+        }
+    }
+
+    #[test]
+    fn test_points_scaled_bottom_left_origin() {
+        assert_eq!(
+            to_points(10.0, 20.0, 30.0, 50.0, 2.0, 200.0),
+            [5.0, 75.0, 15.0, 90.0]
+        );
+    }
+
+    #[test]
+    fn test_tesseract_constructor_and_name() {
+        let engine = Engine::tesseract("fra+eng");
+        assert_eq!(engine.name(), "tesseract");
+        match engine {
+            Engine::Tesseract { lang } => assert_eq!(lang, "fra+eng"),
+            _ => panic!("wrong engine"),
+        }
+    }
 }
