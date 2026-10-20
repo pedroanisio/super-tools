@@ -269,6 +269,7 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 | `gdrive-rw` | read and write Google Drive files (Drive API v3) from the CLI |
 | `gh-clone` | clone many GitHub repositories in parallel from a list file |
 | `govern` | run lanes of agent work (videos, software, ops, any process) through checked stages, with few tokens |
+| `jira-cli` | read and change Jira Cloud projects, issues, comments, transitions and links over REST API v3 |
 | `karaoke-subs` | word-level karaoke ASS subtitles from audio (faster-whisper) |
 | `lexicon-bundle` | merge many doc-envelope lexicons into one provenance-rich bundle |
 | `lexicon-html` | render a doc-envelope lexicon as a standalone HTML dashboard |

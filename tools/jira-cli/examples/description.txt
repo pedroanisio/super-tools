@@ -1,0 +1,7 @@
+Goal
+Replace this example with the intended outcome.
+
+Acceptance criteria
+1. The requested behavior works.
+2. Error cases are handled.
+3. The result is verified.

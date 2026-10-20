@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""jira-cli — read and change Jira Cloud issues, comments, transitions and links from the command line."""
+# MANPAGE >>>
+# NAME
+#     jira-cli — read and change Jira Cloud projects, issues, comments, transitions and links over REST API v3
+# SYNOPSIS
+#     jira-cli [GLOBAL OPTIONS] COMMAND [ARGS] [GLOBAL OPTIONS]
+#     jira-cli configure [--profile NAME] --url URL --email EMAIL [--project KEY] [--config FILE]
+#     jira-cli profiles | whoami
+#     jira-cli projects list [--limit N] | get KEY | types | fields --type TYPE
+#     jira-cli search JQL [--limit N] [--fields LIST]
+#     jira-cli fields [--contains TEXT]
+#     jira-cli users QUERY [--limit N]
+#     jira-cli issue get KEY [--fields LIST]
+#     jira-cli issue create [--type TYPE] [FIELD OPTIONS] [--apply | --dry-run]
+#     jira-cli issue edit KEY [FIELD OPTIONS] [--apply | --dry-run]
+#     jira-cli issue delete KEY [--subtasks] [--apply --yes | --dry-run]
+#     jira-cli issue transitions KEY
+#     jira-cli issue move KEY TRANSITION [--fields-file FILE] [--apply | --dry-run]
+#     jira-cli issue assign KEY (--account-id ID | --unassign) [--apply | --dry-run]
+#     jira-cli comments list KEY [--limit N]
+#     jira-cli comments add KEY (--body TEXT | --body-file FILE) [--apply | --dry-run]
+#     jira-cli comments edit KEY COMMENT_ID (--body TEXT | --body-file FILE) [--apply | --dry-run]
+#     jira-cli comments delete KEY COMMENT_ID [--apply --yes | --dry-run]
+#     jira-cli links types | list KEY
+#     jira-cli links create SOURCE TARGET [--type TYPE] [--apply | --dry-run]
+#     jira-cli links delete LINK_ID [--apply --yes | --dry-run]
+#     jira-cli api GET|POST|PUT|DELETE PATH [--data-file FILE] [--apply [--yes] | --dry-run]
+#     jira-cli --version
+# DESCRIPTION
+#     A Jira Cloud client with no dependencies beyond the Python standard library. Results are JSON on
+#     stdout (or a table with --format table); errors are one JSON object on stderr:
+#     {"error": ..., "http_status": ..., "write_outcome_uncertain": ...}.
+#
+#     Every write PREVIEWS by default: it prints the method, path and body it would send and changes
+#     nothing. --apply sends it. Deletions (issue delete, comments delete, links delete, api DELETE) need
+#     --apply and --yes. --dry-run selects the preview explicitly; it still authenticates and may read
+#     metadata (create screens, transitions, link types) to build the request. Jira notifications and
+#     automations run when a write is applied. A failed or timed-out write is never retried: inspect
+#     Jira before running it again, since it may have happened.
+#
+#     Creation checks the fields against the project's create screen for the issue type: a required
+#     field without a default that is not supplied, or a field that is not on the screen, stops it before
+#     any write. A legacy Epic Name field is filled from the summary. Edits send only the fields given and
+#     check them against the issue's edit screen; status changes go through issue move. Descriptions and
+#     comments are plain text, converted to Atlassian Document Format one paragraph per line (Markdown
+#     is not interpreted); give an ADF document in --fields-file or through api for rich text.
+#
+#     Reads that get 429, 502, 503 or 504 are retried up to 4 attempts, waiting Retry-After or 1, 2,
+#     4 s; a Retry-After above 60 s is reported instead of waited for. HTTPS is required, redirects are
+#     refused (so credentials never leave the configured host), and the token is redacted from error
+#     text. api paths stay relative to /rest/api/3 on the configured host.
+#
+#     Profiles keep url, email and default project in the config file; the token is never stored. It
+#     comes from JIRA_API_TOKEN or, on a terminal, a hidden prompt. Precedence: option, then environment
+#     variable, then profile.
+# COMMANDS
+#     configure           save --url, --email and --project into --profile (written immediately, mode 600)
+#     profiles            print the config file
+#     whoami              the authenticated account (GET /myself)
+#     projects list       accessible projects; --limit N (default 0 = all)
+#     projects get KEY    one project
+#     projects types      issue types creatable in the default project
+#     projects fields --type TYPE
+#                         the create-screen fields for TYPE (name or id) in the default project
+#     search JQL          issues matching JQL; --limit N (default 100, 0 = all pages);
+#                         --fields LIST (default summary,status,issuetype,assignee,parent,labels)
+#     fields              every field (system and custom) with its id; --contains TEXT filters by name
+#     users QUERY         account ids matching QUERY; --limit N (default 50). Nothing is picked for you.
+#     issue get KEY       one issue; --fields LIST (default *all)
+#     issue create        a new issue of --type TYPE (default Task) in the default project
+#     issue edit KEY      change only the fields given
+#     issue delete KEY    --subtasks also deletes its subtasks (Jira refuses otherwise when it has any)
+#     issue transitions KEY
+#                         the transitions available now, with their fields
+#     issue move KEY TRANSITION
+#                         run an available transition (name or id); its required fields come from
+#                         --fields-file
+#     issue assign KEY    --account-id ID (exact; never guessed from a name) or --unassign
+#     comments list KEY   --limit N (default 0 = all)
+#     comments add KEY | edit KEY COMMENT_ID
+#                         --body TEXT or --body-file FILE (- for stdin)
+#     comments delete KEY COMMENT_ID
+#     links types         the link types of the site
+#     links list KEY      the links of one issue
+#     links create SOURCE TARGET
+#                         SOURCE <outward description of --type> TARGET; --type (default Blocks) is a link
+#                         type name or id. The preview names the relationship, e.g. "A-1 blocks A-2".
+#     links delete LINK_ID
+#     api METHOD PATH     any JSON REST v3 request, PATH relative to /rest/api/3 (query string allowed);
+#                         --data-file FILE is the JSON body (not for GET). Not paginated.
+# OPTIONS
+#     Global options are accepted before the command, between its words, or at the end:
+#     --profile NAME      profile to use (default JIRA_PROFILE, else default)
+#     --config FILE       config file (default JIRA_CONFIG, else $XDG_CONFIG_HOME/jira-cli/config.json)
+#     --url URL           site base URL, e.g. https://example.atlassian.net; a scoped API token needs
+#                         https://api.atlassian.com/ex/jira/<cloudId>
+#     --email EMAIL       Atlassian account email (Basic auth user)
+#     --project KEY       default project for projects types/fields and issue create
+#     --format json|table output format (default json; table cuts cells at 100 characters)
+#     --timeout SECONDS   per-request timeout (default 45)
+#     --version           print the version and exit
+#
+#     Writes:
+#     --apply             send the write (default: preview only)
+#     --dry-run           preview only (the default, stated explicitly)
+#     --yes               required with --apply for any deletion
+#
+#     Field options (issue create, issue edit):
+#     --summary TEXT
+#     --description TEXT | --description-file FILE
+#                         plain text (FILE may be -); --description "" clears it
+#     --fields-file FILE  JSON object of raw fields (no "fields" wrapper); the options above override
+#                         the same keys
+#     --parent KEY        parent epic, or parent issue of a subtask
+#     --parent-field auto|parent|FIELD_ID
+#                         field that carries --parent (default auto: parent, else the one legacy Epic Link)
+#     --labels A,B | --clear-labels
+#                         replace the whole label list (labels may not contain whitespace)
+#     --priority NAME
+#
+#     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
+#     --body, --body-file, --fields-file (issue move) and --data-file, as listed under COMMANDS.
+# ENVIRONMENT
+#     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
+#                         required when stdin is not a terminal, including --body-file -
+#     JIRA_URL, JIRA_EMAIL, JIRA_PROJECT
+#                         override the profile's url, email and project
+#     JIRA_PROFILE        profile when --profile is not given
+#     JIRA_CONFIG         config file when --config is not given
+#     XDG_CONFIG_HOME     base of the default config path (default ~/.config)
+#     ST_ROOT, ST_VAR, ST_RUN_ID — set by the launcher; not used.
+# FILES
+#     $XDG_CONFIG_HOME/jira-cli/config.json
+#                         {"profiles": {"NAME": {"url": ..., "email": ..., "project": ...}}}
+#     tools/jira-cli/examples/
+#                         sample --fields-file, --description-file, --body-file and --data-file inputs
+# EXIT STATUS
+#     0 success or preview; 1 Jira API, network or validation error (JSON on stderr); 2 invalid
+#     arguments; 130 interrupted.
+# EXAMPLES
+#     jira-cli configure --url https://example.atlassian.net --email me@example.com --project KAN
+#     read -rsp 'Jira API token: ' JIRA_API_TOKEN && export JIRA_API_TOKEN
+#     jira-cli whoami
+#     jira-cli search 'project = KAN AND statusCategory != Done ORDER BY priority DESC' --format table
+#     jira-cli issue create --type Task --summary "Review the import" --parent KAN-4          # preview
+#     jira-cli issue create --type Task --summary "Review the import" --parent KAN-4 --apply  # create
+#     jira-cli issue move KAN-10 "Start work" --apply
+#     jira-cli links create KAN-10 KAN-11 --type Blocks --apply
+#     jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
+# KEYWORDS
+#     jira atlassian issue ticket tracker jql search epic comment transition workflow assign link api cli
+# SEE ALSO
+#     confluence-export - st-man - https://developer.atlassian.com/cloud/jira/platform/rest/v3/
+# MANPAGE <<<
+from __future__ import annotations
+
+from jira_cli.cli import main
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -1,0 +1,7 @@
+{
+  "fields": {
+    "project": {"key": "YOUR_PROJECT"},
+    "issuetype": {"name": "Task"},
+    "summary": "Example raw API creation — edit before applying"
+  }
+}

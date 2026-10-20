@@ -1,0 +1,129 @@
+---
+disclaimer:
+  notice: >-
+    No information within this document should be taken for granted.
+    Any statement or premise not backed by a real logical definition
+    or verifiable reference may be invalid, erroneous, or a hallucination.
+  generated_by: "Claude Opus 5.5 via Claude Code (port of jira-cli 0.1.0)"
+  date: "2026-10-20"
+---
+
+# jira-cli
+
+Part of [super-tools](../../README.md).
+
+## Disclaimer
+
+> No statement or premise not backed by a real logical definition or verifiable reference should be taken for granted.
+
+## What it does
+
+A command line for Jira Cloud over REST API v3. It covers:
+
+- profiles and identity;
+- projects, create screens and field discovery;
+- JQL search;
+- issue get, create, edit, delete, assign and workflow transitions;
+- comments;
+- issue links;
+- a raw `api` escape hatch for any other JSON endpoint.
+
+It uses only the Python standard library. Results are JSON on stdout, or a table with `--format table`. Errors are one JSON object on stderr. `jira-cli --help` prints the manpage, and `jira-cli COMMAND --help` prints that command's options.
+
+<!-- readme-example: cwd=repo -->
+```sh
+jira-cli --version
+jira-cli issue create --help
+```
+
+## Setup
+
+<!-- readme-example: skip: calls the Jira API (network and credentials) -->
+```sh
+jira-cli configure --url https://example.atlassian.net --email me@example.com --project KAN
+read -rsp 'Jira API token: ' JIRA_API_TOKEN && export JIRA_API_TOKEN; printf '\n'
+jira-cli whoami
+```
+
+The profile, stored in `~/.config/jira-cli/config.json`, keeps the URL, the email and the default project. The file honours `XDG_CONFIG_HOME`, and `--config` or `JIRA_CONFIG` override its path. The token is never stored. It comes from `JIRA_API_TOKEN`, or from a hidden prompt when stdin is a terminal. Get a token at <https://id.atlassian.com/manage-profile/security/api-tokens>. A scoped token needs the gateway URL `https://api.atlassian.com/ex/jira/<cloudId>` as `--url`.
+
+Settings resolve in this order: command option, then environment variable (`JIRA_URL`, `JIRA_EMAIL`, `JIRA_PROJECT`), then the profile selected by `--profile` or `JIRA_PROFILE`. Global options work before the command, between its words, or at the end.
+
+## Writes preview by default
+
+Every write prints the method, path and body it would send, and changes nothing. `--apply` sends it. Every deletion also needs `--yes`.
+
+<!-- readme-example: skip: calls the Jira API (network and credentials) -->
+```sh
+jira-cli issue create --type Task --summary "Review the import" --parent KAN-4           # preview
+jira-cli issue create --type Task --summary "Review the import" --parent KAN-4 --apply   # creates it
+jira-cli issue delete KAN-99 --apply --yes
+```
+
+`--dry-run` names the preview explicitly. It still authenticates, and it may read create screens, transitions or link types to build the request.
+
+A write that fails or times out is never retried, because it may already have happened. The error says `"write_outcome_uncertain": true` when that is possible. Each `issue create --apply` creates a new issue.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `configure`, `profiles`, `whoami` | Connection settings and identity |
+| `projects list/get/types/fields` | Projects, creatable issue types, create-screen fields |
+| `search JQL` | JQL search (`--limit 0` for every page) |
+| `fields --contains TEXT` | Find field ids, including custom fields |
+| `users QUERY` | Find account ids; nothing is picked for you |
+| `issue get/create/edit/delete` | Tasks, epics, bugs and other issue types |
+| `issue transitions/move` | Inspect and run workflow transitions |
+| `issue assign` | Assign an exact account id, or unassign |
+| `comments list/add/edit/delete` | Issue comments |
+| `links types/list/create/delete` | Dependencies and other link types |
+| `api METHOD PATH` | Any other JSON REST v3 request |
+
+<!-- readme-example: skip: calls the Jira API (network and credentials) -->
+```sh
+jira-cli search 'project = KAN AND statusCategory != Done ORDER BY priority DESC' --format table
+jira-cli projects fields --type Task
+jira-cli issue edit KAN-10 --labels backend,ready --description-file tools/jira-cli/examples/description.txt
+jira-cli issue create --type Task --fields-file tools/jira-cli/examples/task-fields.json
+jira-cli issue transitions KAN-10
+jira-cli issue move KAN-10 "Start work" --apply
+jira-cli comments add KAN-10 --body-file tools/jira-cli/examples/comment.txt --apply
+jira-cli links create KAN-10 KAN-11 --type Blocks --apply      # KAN-10 blocks KAN-11
+jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
+```
+
+`examples/` holds sample inputs for `--fields-file`, `--description-file`, `--body-file` and `--data-file`. A fields file is a bare fields object, with no `{"fields": ...}` wrapper. Explicit options override the same keys in the file.
+
+## Issue fields
+
+| What | How |
+|---|---|
+| Create | Fields are checked against the project's create screen. A required field without a default, or a field not on the screen, stops the command before any write. A legacy Epic Name field is filled from the summary. |
+| Edit | Sends only the fields given, checked against the issue's edit screen. Status changes go through `issue move`. |
+| Labels | `--labels` replaces the whole label list. `--clear-labels` empties it. |
+| Text | Descriptions and comments are plain text, one paragraph per line. Markdown is not interpreted. For rich text, put an ADF document in `--fields-file` or send it with `api`. |
+| Parent | `--parent` uses the `parent` field, or else the one legacy Epic Link field. Name another field with `--parent-field`. |
+
+## Reliability and security
+
+| What happens | What the tool does |
+|---|---|
+| A read gets 429, 502, 503 or 504 | Retries up to 4 attempts, waiting for `Retry-After` or 1, 2 and 4 s. A `Retry-After` above 60 s is reported instead of waited for. The JQL search POST counts as a read. |
+| A write fails | Not retried. The error marks the outcome as uncertain on a 5xx, 408, 409 or network failure. |
+| A redirect | Refused, so the credentials never reach another URL. |
+| A URL or `api` path | HTTPS only. Paths must be relative to `/rest/api/3`, with no host, traversal or fragment. |
+| An error body | The token and the Authorization header are redacted. |
+
+## Exit status
+
+| Code | Meaning |
+|---|---|
+| 0 | Success or preview |
+| 1 | API, network or validation error; JSON on stderr |
+| 2 | Invalid arguments |
+| 130 | Interrupted |
+
+## Tests
+
+`python3 test_jira_cli.py`, run from this directory, tests the commands against a fake client and the transport against a patched opener. It needs no network and no credentials. `make check` runs it.

@@ -1,0 +1,9 @@
+{
+  "summary": "Example task — review before applying",
+  "labels": ["example"],
+  "description": {
+    "type": "doc",
+    "version": 1,
+    "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Replace this with your requirements and acceptance criteria."}]}]
+  }
+}

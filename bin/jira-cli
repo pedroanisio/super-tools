@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Top-level help is the manpage. A help flag after a command word (jira-cli issue create --help)
+# reaches argparse, which prints that subcommand's own options.
+case "${1:-}" in -h|--help) exec "$ROOT/bin/st-man" jira-cli ;; esac
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+exec python3 "$ROOT/tools/jira-cli/main.py" "$@"
