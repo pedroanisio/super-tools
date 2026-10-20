@@ -57,7 +57,10 @@ async fn list_sends_bearer_and_query() {
     let client = client_for(&server);
     let mut params = ListParams::query("trashed = false");
     params.page_size = Some(7);
-    let page = client.list_files(&params).await.expect("list should succeed");
+    let page = client
+        .list_files(&params)
+        .await
+        .expect("list should succeed");
 
     assert_eq!(page.files.len(), 2);
     assert_eq!(page.files[0].id.as_deref(), Some("f1"));
@@ -167,8 +170,9 @@ impl Respond for ResumableScript {
         let expect_len = |lo: u64, hi: u64| (hi - lo + 1) as usize;
 
         match content_range.as_str() {
-            r if r == format!("bytes */{}", self.total) => ResponseTemplate::new(308)
-                .insert_header("Range", "bytes=0-262143"),
+            r if r == format!("bytes */{}", self.total) => {
+                ResponseTemplate::new(308).insert_header("Range", "bytes=0-262143")
+            }
             "bytes 0-262143/600000" => {
                 if request.body.len() != expect_len(0, 262_143) {
                     return ResponseTemplate::new(400).set_body_string("bad chunk 1 length");
@@ -213,10 +217,10 @@ async fn resumable_upload_recovers_from_interruption() {
         .and(header("x-upload-content-type", "application/octet-stream"))
         .and(header("x-upload-content-length", "600000"))
         .and(BodyContains(br#""name":"big.bin""#))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("Location", format!("{}/resumable-session", server.uri()).as_str()),
-        )
+        .respond_with(ResponseTemplate::new(200).insert_header(
+            "Location",
+            format!("{}/resumable-session", server.uri()).as_str(),
+        ))
         .expect(1)
         .mount(&server)
         .await;
