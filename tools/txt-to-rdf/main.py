@@ -2,6 +2,10 @@
 """
 txt-to-rdf — map free text into a validated RDF knowledge graph.
 
+ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+Absence of output verification is a design defect, not a runtime bug.
+All LLM output must be treated as untrusted and validated explicitly.
+
 Sibling to `extract-url` (a URL's readable text) and `nlp-extract` (POS + NER).
 Where nlp-extract gives you the *linguistic* structure of text, this gives you its
 *semantic* structure: a set of subject-predicate-object triples expressed as real
@@ -27,7 +31,7 @@ Exit codes
 ----------
     0    graph built
     2    no text could be obtained from the source
-    3    a dependency or the API key is missing (message says how to fix)
+    3    dependency, API, ontology, or model output validation failed
     4    the model declined the request (stop_reason == "refusal")
     130  interrupted
 """
@@ -81,7 +85,8 @@ from __future__ import annotations
 #     ANTHROPIC_API_KEY   Anthropic API key (required; falls back to repo .env).
 #     ST_LOG_LEVEL        debug | info (default) | warn | error
 # EXIT STATUS
-#     0 graph built; 2 no text; 3 missing dep/key; 4 model refusal; 130 interrupted.
+#     0 graph built; 2 no text; 3 missing dep/key, API error, bad ontology, or rejected
+#     model output; 4 model refusal; 130 interrupted.
 # KEYWORDS
 #     rdf triples knowledge graph turtle ntriples json-ld owl semantic web ontology
 #     subject predicate object linked data schema.org foaf dublin core extraction
@@ -97,6 +102,8 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import asdict, dataclass, fields
+from urllib.parse import urlsplit
 
 LOG = logging.getLogger("txt-to-rdf")
 
@@ -165,6 +172,122 @@ TRIPLE_SCHEMA = {
     },
     "required": ["namespaces", "triples"],
 }
+
+
+class ExtractionError(ValueError):
+    """Untrusted model output failed structural or semantic verification."""
+
+
+@dataclass(frozen=True)
+class Namespace:
+    prefix: str
+    iri: str
+
+
+@dataclass(frozen=True)
+class Triple:
+    subject: str
+    predicate: str
+    object: str
+    object_kind: str
+    datatype: str
+    language: str
+
+
+@dataclass(frozen=True)
+class Extraction:
+    namespaces: tuple[Namespace, ...]
+    triples: tuple[Triple, ...]
+
+
+def parse_extraction(raw: str) -> Extraction:
+    """Strict JSON decode and closed, typed parse matching TRIPLE_SCHEMA."""
+    def reject_constant(value):
+        raise ValueError(f"{value} is not a JSON value")
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate key {key!r}")
+            result[key] = value
+        return result
+
+    def closed(value, names, path):
+        if not isinstance(value, dict):
+            raise ExtractionError(f"{path}: expected object")
+        unknown = set(value) - set(names)
+        missing = set(names) - set(value)
+        if unknown:
+            raise ExtractionError(f"{path}: unknown fields {sorted(unknown)}")
+        if missing:
+            raise ExtractionError(f"{path}: missing fields {sorted(missing)}")
+
+    def records(value, cls, path):
+        if not isinstance(value, list):
+            raise ExtractionError(f"{path}: expected array")
+        names = [f.name for f in fields(cls)]
+        result = []
+        for i, item in enumerate(value):
+            loc = f"{path}[{i}]"
+            closed(item, names, loc)
+            for name in names:
+                if not isinstance(item[name], str):
+                    raise ExtractionError(f"{loc}.{name}: expected string")
+            if cls is Triple and item["object_kind"] not in {"iri", "literal"}:
+                raise ExtractionError(f"{loc}.object_kind: expected iri or literal")
+            result.append(cls(**item))
+        return tuple(result)
+
+    if not isinstance(raw, str):
+        raise ExtractionError("response text: expected string")
+    try:
+        value = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    except (ValueError, RecursionError) as exc:
+        raise ExtractionError(f"invalid JSON: {exc}") from None
+    closed(value, ("namespaces", "triples"), "reply")
+    return Extraction(records(value["namespaces"], Namespace, "namespaces"),
+                      records(value["triples"], Triple, "triples"))
+
+
+def validate_namespaces(data: Extraction, base: str) -> None:
+    """Reject invalid declarations and attempts to redefine trusted prefixes."""
+    known = dict(DEFAULT_NS, base=base)
+    for i, entry in enumerate(data.namespaces):
+        prefix, iri = entry.prefix.strip(), entry.iri.strip()
+        if not re.fullmatch(r"[A-Za-z][\w.-]*", prefix):
+            raise ExtractionError(f"namespaces[{i}].prefix: invalid prefix")
+        try:
+            absolute = bool(urlsplit(iri).scheme)
+        except ValueError:
+            absolute = False
+        if not absolute or re.search(r'[\s<>"{}|^`\\]', iri):
+            raise ExtractionError(f"namespaces[{i}].iri: expected absolute IRI")
+        if prefix in known and known[prefix] != iri:
+            raise ExtractionError(f"namespaces[{i}]: cannot shadow prefix {prefix!r}")
+        known[prefix] = iri
+
+
+def triple_problem(t: Triple) -> str | None:
+    """Return an explicit recovery reason for an unusable RDF statement."""
+    for name in ("subject", "predicate", "object"):
+        if not getattr(t, name).strip():
+            return f"{name}: must be non-empty"
+    dtype, lang = t.datatype.strip(), t.language.strip()
+    if dtype and lang:
+        return "datatype and language cannot both be set"
+    if t.object_kind != "literal" and (dtype or lang):
+        return "datatype/language require object_kind literal"
+    identifiers = [t.subject, t.predicate]
+    if t.object_kind == "iri":
+        identifiers.append(t.object)
+    if dtype:
+        identifiers.append(dtype)
+    if any(re.search(r'[<>"{}|^`\\\x00-\x1f]', value.strip()) for value in identifiers):
+        return "subject/predicate/IRI object/datatype must be IRI identifiers, not literals"
+    if lang and not re.fullmatch(r"[A-Za-z]+(?:-[A-Za-z0-9]+)*", lang):
+        return "language: invalid language tag"
+    return None
 
 SYSTEM_PROMPT = """\
 You are an information-extraction engine that turns prose into RDF triples for a \
@@ -261,14 +384,20 @@ def load_api_key() -> str:
     sys.exit(3)
 
 
-def extract_triples(text: str, model: str, base: str) -> dict:
+def extract_triples(text: str, model: str, base: str) -> Extraction:
+    """Make one bounded API call and verify its untrusted response.
+
+    ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly.
+    """
     try:
         import anthropic
     except ImportError:
         LOG.error("the 'anthropic' package is required (pip install anthropic)")
         sys.exit(3)
 
-    client = anthropic.Anthropic(api_key=load_api_key())
+    client = anthropic.Anthropic(api_key=load_api_key(), max_retries=0)
     user = (
         f"The predefined `base:` prefix maps to <{base}>.\n\n"
         f"Extract RDF triples from the following text:\n\n{text}"
@@ -299,12 +428,15 @@ def extract_triples(text: str, model: str, base: str) -> dict:
         LOG.error("model declined to process this text (stop_reason=refusal)")
         sys.exit(4)
 
-    raw = next((b.text for b in msg.content if b.type == "text"), "")
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as e:
-        LOG.error("model did not return valid JSON: %s", e)
-        sys.exit(3)
+    if msg.stop_reason == "max_tokens":
+        raise ExtractionError("model output truncated (max_tokens)")
+    if msg.stop_reason != "end_turn":
+        raise ExtractionError(f"unexpected stop_reason: {msg.stop_reason}")
+    texts = [b.text for b in msg.content if b.type == "text"]
+    if len(texts) != 1:
+        raise ExtractionError(f"expected exactly one text block, got {len(texts)}")
+    data = parse_extraction(texts[0])
+    validate_namespaces(data, base)
     u = getattr(msg, "usage", None)
     if u is not None:
         LOG.debug("tokens in=%s out=%s", getattr(u, "input_tokens", "?"),
@@ -312,18 +444,17 @@ def extract_triples(text: str, model: str, base: str) -> dict:
     return data
 
 
-def build_graph(data: dict, base: str):
-    from rdflib import Graph, Literal, Namespace, URIRef
+def build_graph(data: Extraction, base: str):
+    from rdflib import Graph, Literal, Namespace as RDFNamespace, URIRef
 
     g = Graph()
     nsmap = dict(DEFAULT_NS)
     nsmap["base"] = base
-    for entry in data.get("namespaces", []):
-        pfx, iri = entry.get("prefix", "").strip(), entry.get("iri", "").strip()
-        if pfx and iri and pfx not in DEFAULT_NS:  # never let the model shadow defaults
-            nsmap[pfx] = iri
+    validate_namespaces(data, base)
+    for entry in data.namespaces:
+        nsmap[entry.prefix.strip()] = entry.iri.strip()
     for pfx, iri in nsmap.items():
-        g.namespace_manager.bind(pfx, Namespace(iri), replace=True)
+        g.namespace_manager.bind(pfx, RDFNamespace(iri), replace=True)
 
     def to_iri(token: str) -> URIRef:
         token = (token or "").strip()
@@ -337,30 +468,26 @@ def build_graph(data: dict, base: str):
         return URIRef(nsmap["base"] + slug(token))
 
     kept, skipped = 0, 0
-    for t in data.get("triples", []):
-        try:
-            s = to_iri(t["subject"])
-            p = to_iri(t["predicate"])
-            if t.get("object_kind") == "literal":
-                dtype = (t.get("datatype") or "").strip()
-                lang = (t.get("language") or "").strip()
-                if dtype:
-                    o = Literal(t["object"], datatype=to_iri(dtype))
-                elif lang:
-                    o = Literal(t["object"], lang=lang)
-                else:
-                    o = Literal(t["object"])
-            else:
-                o = to_iri(t["object"])
-            g.add((s, p, o))
-            kept += 1
-        except (KeyError, Exception) as e:  # one bad triple shouldn't sink the graph
-            LOG.debug("skipping malformed triple %r: %s", t, e)
+    for i, t in enumerate(data.triples):
+        problem = triple_problem(t)
+        if problem:
+            LOG.warning("skipping triple[%d]: %s", i, problem)
             skipped += 1
-    if skipped:
-        LOG.warning("skipped %d malformed triple(s)", skipped)
-    LOG.info("built graph: %d triples, %d prefixes", kept, len(nsmap))
-    return g, nsmap, kept
+            continue
+        s = to_iri(t.subject)
+        p = to_iri(t.predicate)
+        if t.object_kind == "literal":
+            dtype, lang = t.datatype.strip(), t.language.strip()
+            o = Literal(t.object, datatype=to_iri(dtype) if dtype else None,
+                        lang=lang or None)
+        else:
+            o = to_iri(t.object)
+        g.add((s, p, o))
+        kept += 1
+    LOG.info("built graph: %d kept, %d skipped, %d prefixes", kept, skipped, len(nsmap))
+    if data.triples and not kept:
+        raise ExtractionError("no valid triples")
+    return g, nsmap, kept, skipped
 
 
 def main() -> None:
@@ -401,8 +528,12 @@ def main() -> None:
                     "cut are dropped)", len(text), args.max_chars)
         text = text[: args.max_chars]
 
-    data = extract_triples(text, args.model, base)
-    graph, nsmap, n_triples = build_graph(data, base)
+    try:
+        data = extract_triples(text, args.model, base)
+        graph, nsmap, n_kept, n_skipped = build_graph(data, base)
+    except ExtractionError as exc:
+        LOG.error("model output rejected: %s", exc)
+        sys.exit(3)
 
     # Optional: merge the OWL core ontology (TBox) and/or materialize entailments.
     ontology_path = args.ontology or (DEFAULT_ONTOLOGY if args.reason else None)
@@ -411,7 +542,13 @@ def main() -> None:
             LOG.error("ontology not found: %s", ontology_path)
             sys.exit(3)
         before = len(graph)
-        graph.parse(ontology_path, format="turtle")
+        from rdflib.exceptions import ParserError
+        from rdflib.plugins.parsers.notation3 import BadSyntax
+        try:
+            graph.parse(ontology_path, format="turtle")
+        except (OSError, ValueError, SyntaxError, ParserError, BadSyntax) as exc:
+            LOG.error("cannot load ontology %s: %s", ontology_path, exc)
+            sys.exit(3)
         LOG.info("merged ontology %s (+%d axioms)", os.path.basename(ontology_path),
                  len(graph) - before)
     if args.reason:
@@ -464,7 +601,7 @@ def main() -> None:
     with open(graph_path, "w", encoding="utf-8") as f:
         f.write(rdf_text if rdf_text.endswith("\n") else rdf_text + "\n")
     with open(os.path.join(out_dir, "triples.json"), "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        json.dump(asdict(data), f, ensure_ascii=False, indent=2)
     with open(os.path.join(out_dir, "source.txt"), "w", encoding="utf-8") as f:
         f.write(text)
     with open(os.path.join(out_dir, "meta.json"), "w", encoding="utf-8") as f:
@@ -476,6 +613,8 @@ def main() -> None:
             "run_id": run_id,
             "source_sha256": src_sha,
             "n_triples": n_triples,
+            "n_kept": n_kept,
+            "n_skipped": n_skipped,
             "n_namespaces": len(nsmap),
             "ontology": os.path.basename(ontology_path) if ontology_path else None,
             "reasoned": bool(args.reason),
