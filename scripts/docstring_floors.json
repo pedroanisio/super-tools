@@ -28,17 +28,17 @@
     "tools/pos-to-rdf": 62.5,
     "tools/psd-spec-fetch": 55.55,
     "tools/rdf-article-pdf": 51.72,
-    "tools/rdf-prose-pdf": 43.75,
+    "tools/rdf-prose-pdf": 47.05,
     "tools/rdf-to-prose": 33.33,
     "tools/snapshot": 25.0,
     "tools/spec-vendor": 67.85,
-    "tools/to-mp3": 33.33,
+    "tools/to-mp3": 100.0,
     "tools/transcribe": 60.0,
     "tools/tts-dialogue": 75.67,
-    "tools/txt-to-rdf": 30.76,
-    "tools/upscale-video": 42.85,
+    "tools/txt-to-rdf": 45.0,
+    "tools/upscale-video": 44.44,
     "tools/video-analyze": 67.88,
     "tools/video-rea": 100.0,
-    "tools/yt-channel-stats": 64.7
+    "tools/yt-channel-stats": 66.66
   }
 }

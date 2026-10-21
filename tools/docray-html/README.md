@@ -112,3 +112,7 @@ words and trimming whitespace.
 
 Covers shape detection, valid/invalid validation (including the `if/then`
 page CHECK and `additionalProperties`), and all three render formats.
+
+## Exit status
+
+0 success; 1 invalid bundle (`--validate`/`--strict`) or render error; 2 usage error (bad option, missing argument, invalid value); 3 unreadable, malformed or unrecognized input, or unavailable validation schemas.

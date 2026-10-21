@@ -44,6 +44,7 @@ The other flags:
 - `--tokenizer word|wordpunct|whitespace` picks the tokenizer (default `word`).
 
 Exit status is 0 on success and 1 on an input error.
+Usage errors (bad option, missing argument, invalid value) exit 2.
 
 The manpage is the `MANPAGE` block in [main.py](main.py). Read it with
 `doc-envelope --help` or `st-man doc-envelope`.

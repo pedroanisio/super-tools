@@ -60,6 +60,7 @@ from __future__ import annotations
 #     doc-envelope --self-test
 # EXIT STATUS
 #     0  ok / self-test passed     1  input error
+#     2  usage error (bad option, missing argument, invalid value)
 # ENVIRONMENT
 #     Reads stdin when no FILE is given; writes data to stdout, logs to stderr.
 # KEYWORDS

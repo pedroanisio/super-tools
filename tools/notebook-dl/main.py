@@ -117,9 +117,10 @@ so this works as an incremental backup you can cron.
 #        was exported (failures are counted in the manifest's stats.failed)
 #     1  notebooklm-py missing, no notebook selected, every notebook failed,
 #        or interrupted
-#     2  not authenticated or session rejected (run: notebook-dl --login),
-#        no signed-in browser found by --login, or bad usage
-#     With --login/--login-from: the exit status of `notebooklm login`.
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  not authenticated or session rejected (run: notebook-dl --login),
+#        no signed-in browser found by --login, or login child status 2
+#     With --login/--login-from: other `notebooklm login` statuses pass through.
 # ENVIRONMENT
 #     ST_ROOT, ST_VAR, ST_RUN_ID — exported by the launcher; ST_VAR and ST_RUN_ID
 #     set the default output directory. ST_LOG_LEVEL (debug|info|warn|error,
@@ -333,7 +334,8 @@ def login_from_browser(browser: str, account: str | None, profile: str | None) -
         cmd += ["--account", account]
     log.info("importing Google session from %s%s", browser,
              f" ({account})" if account else "")
-    return subprocess.run(cmd).returncode
+    code = subprocess.run(cmd).returncode
+    return 3 if code == 2 else code
 
 
 def no_session_anywhere() -> str:
@@ -362,7 +364,8 @@ def do_login(profile: str | None, from_browser: str | None, account: str | None)
     if not headless():
         cmd = nb_cmd(profile) + ["login"]
         log.info("launching browser login (%s)", " ".join(cmd))
-        return subprocess.run(cmd).returncode
+        code = subprocess.run(cmd).returncode
+        return 3 if code == 2 else code
 
     log.info("no $DISPLAY — looking for a browser with a signed-in Google account")
     for browser in installed_browsers():
@@ -376,7 +379,7 @@ def do_login(profile: str | None, from_browser: str | None, account: str | None)
         return login_from_browser(browser, account or (emails[0] if emails else None), profile)
 
     log.error(no_session_anywhere())
-    return 2
+    return 3
 
 
 def authenticated(profile: str | None) -> bool:
@@ -612,14 +615,14 @@ async def run(args) -> int:
         )
     except AuthError:
         log.error(LOGIN_HINT)
-        return 2
+        return 3
 
     async with ctx as client:
         try:
             notebooks = await client.notebooks.list()
         except AuthError:
             log.error("session rejected — %s", LOGIN_HINT)
-            return 2
+            return 3
 
         if args.list:
             targets = select(notebooks, args.notebooks)
@@ -755,7 +758,7 @@ def main() -> int:
 
     if not authenticated(args.profile):
         log.error(LOGIN_HINT)
-        return 2
+        return 3
 
     try:
         return asyncio.run(run(args))

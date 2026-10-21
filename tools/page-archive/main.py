@@ -219,8 +219,8 @@ async def _prepare_page(page: Page, cfg: ArchiveConfig) -> None:
                 "els => els.forEach(e => e.style.setProperty("
                 "'display','none','important'))",
             )
-        except Exception:
-            pass
+        except Exception as exc:  # Playwright raises its own error types here
+            log.warning("--hide %r not applied: %s", selector, exc)
 
     if cfg.extra_wait_ms > 0:
         await page.wait_for_timeout(cfg.extra_wait_ms)
@@ -255,20 +255,30 @@ def _data_uri(ctype: str, body: bytes) -> str:
     return f"data:{ct};base64," + base64.b64encode(body).decode("ascii")
 
 
+def _absolute_url(base: str, raw: str) -> str | None:
+    """Absolute URL for `raw`, or None when it cannot be parsed (left as written)."""
+    try:
+        return urljoin(base, raw)
+    except ValueError:
+        return None
+
+
 def _rewrite_css(text: str, css_url: str, ref: Ref) -> str:
     """Rewrite url(...) and @import targets in a stylesheet via `ref`."""
     def repl_url(m: re.Match) -> str:
         raw = m.group(2).strip()
         if not raw or raw.startswith("data:"):
             return m.group(0)
-        rep = ref(urljoin(css_url, raw))
+        target = _absolute_url(css_url, raw)
+        rep = ref(target) if target else None
         return f"url({rep})" if rep else m.group(0)
 
     def repl_import(m: re.Match) -> str:
         raw = m.group(2).strip()
         if raw.startswith("data:"):
             return m.group(0)
-        rep = ref(urljoin(css_url, raw))
+        target = _absolute_url(css_url, raw)
+        rep = ref(target) if target else None
         return f'@import "{rep}"' if rep else m.group(0)
 
     return _CSS_IMPORT_RE.sub(repl_import, _CSS_URL_RE.sub(repl_url, text))
@@ -287,7 +297,8 @@ def _rewrite_html(html: str, page_url: str, known: list[str], ref: Ref) -> str:
         raw = m.group(2).strip()
         if not raw or raw.startswith("data:") or raw.startswith("assets/"):
             return m.group(0)
-        rep = ref(urljoin(page_url, raw))
+        target = _absolute_url(page_url, raw)
+        rep = ref(target) if target else None
         return f"url({rep})" if rep else m.group(0)
 
     return _CSS_URL_RE.sub(repl, html)
@@ -329,16 +340,13 @@ def _write_directory(
         name = names[u]
         data = body
         if _is_css(u, ct):
-            try:
-                # In dir mode every asset is flat in assets/, so a CSS file refers
-                # to a sibling by bare filename.
-                rewritten = _rewrite_css(
-                    body.decode("utf-8", "replace"), u,
-                    lambda x: names.get(x),
-                )
-                data = rewritten.encode("utf-8")
-            except Exception:
-                data = body
+            # In dir mode every asset is flat in assets/, so a CSS file refers
+            # to a sibling by bare filename.
+            rewritten = _rewrite_css(
+                body.decode("utf-8", "replace"), u,
+                lambda x: names.get(x),
+            )
+            data = rewritten.encode("utf-8")
         (assets_dir / name).write_bytes(data)
         manifest.append({"url": u, "local": f"assets/{name}", "type": ct, "bytes": len(data)})
 
@@ -367,12 +375,9 @@ def _write_single_file(
             manifest.append({"url": u, "type": ct, "bytes": len(body), "inlined": True})
     for u, (body, ct) in assets.items():
         if _is_css(u, ct):
-            try:
-                rewritten = _rewrite_css(
-                    body.decode("utf-8", "replace"), u, lambda x: data_uris.get(x)
-                ).encode("utf-8")
-            except Exception:
-                rewritten = body
+            rewritten = _rewrite_css(
+                body.decode("utf-8", "replace"), u, lambda x: data_uris.get(x)
+            ).encode("utf-8")
             data_uris[u] = _data_uri("text/css", rewritten)
             manifest.append({"url": u, "type": ct, "bytes": len(rewritten), "inlined": True})
 

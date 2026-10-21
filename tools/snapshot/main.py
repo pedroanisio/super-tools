@@ -59,6 +59,7 @@ from __future__ import annotations
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
 #     0  saved      1  capture failed      130  interrupted
+#     2  usage error (bad option, missing argument, invalid value)
 # KEYWORDS
 #     screenshot webpage capture image png jpeg full-page playwright chromium
 #     headless render stitch retina url web thumbnail
@@ -83,12 +84,18 @@ try:
         Page,
         TimeoutError as PlaywrightTimeoutError,
     )
-except ImportError:  # pragma: no cover
-    sys.exit(
-        "Playwright is not installed.\n"
-        "  pip install playwright pillow\n"
-        "  playwright install chromium"
-    )
+except ImportError:  # usage errors must work without browser dependencies
+    async_playwright = None
+
+
+def _require_playwright() -> None:
+    """Report missing browser support after argument validation."""
+    if async_playwright is None:
+        sys.exit(
+            "Playwright is not installed.\n"
+            "  pip install playwright pillow\n"
+            "  playwright install chromium"
+        )
 
 ImageFormat = Literal["png", "jpeg"]
 WaitUntil = Literal["load", "domcontentloaded", "networkidle", "commit"]
@@ -192,14 +199,14 @@ async def _prepare_page(page: Page, cfg: SnapshotConfig) -> None:
                 "els => els.forEach(e => e.style.setProperty("
                 "'display','none','important'))",
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("--hide %r not applied: %s", selector, exc)
 
     if cfg.neutralize_fixed:
         try:
             await page.evaluate(_NEUTRALIZE_FIXED_JS)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("fixed-element neutralising not applied: %s", exc)
 
     if cfg.extra_wait_ms > 0:
         await page.wait_for_timeout(cfg.extra_wait_ms)
@@ -286,6 +293,7 @@ async def _capture_stitch(page: Page, cfg: SnapshotConfig) -> None:
 # Orchestration
 # --------------------------------------------------------------------------- #
 async def snapshot(cfg: SnapshotConfig) -> Path:
+    _require_playwright()
     cfg.output.parent.mkdir(parents=True, exist_ok=True)
 
     async with async_playwright() as p:
@@ -347,6 +355,38 @@ async def snapshot(cfg: SnapshotConfig) -> Path:
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
+def _bounded_integer(minimum: int, maximum: Optional[int] = None):
+    if maximum is not None:
+        requirement = f"an integer from {minimum} to {maximum}"
+    elif minimum == 0:
+        requirement = "a non-negative integer"
+    else:
+        requirement = "a positive integer"
+
+    def parse(value: str) -> int:
+        message = f"must be {requirement} (got: {value})"
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(message) from None
+        if number < minimum or (maximum is not None and number > maximum):
+            raise argparse.ArgumentTypeError(message)
+        return number
+
+    return parse
+
+
+def _positive_number(value: str) -> float:
+    message = f"must be a positive number (got: {value})"
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(message) from None
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError(message)
+    return number
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="snapshot",
@@ -359,11 +399,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Output image path. Defaults under var/out/snapshot/.",
     )
     p.add_argument(
-        "--width", type=int, default=1280,
+        "--width", type=_bounded_integer(1), default=1280,
         help="Viewport width in CSS pixels.",
     )
     p.add_argument(
-        "--scale", type=float, default=2.0,
+        "--scale", type=_positive_number, default=2.0,
         help="Device scale factor. 2 = retina/high-DPI, 3 = even sharper.",
     )
     p.add_argument(
@@ -371,7 +411,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="PNG is lossless (best for text); JPEG is smaller.",
     )
     p.add_argument(
-        "--jpeg-quality", type=int, default=90, help="JPEG quality (1-100).",
+        "--jpeg-quality", type=_bounded_integer(1, 100), default=90, help="JPEG quality (1-100).",
     )
     p.add_argument(
         "--viewport-only", action="store_true",
@@ -384,14 +424,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Navigation completion condition.",
     )
     p.add_argument(
-        "--extra-wait", type=int, default=600,
+        "--extra-wait", type=_bounded_integer(0), default=600,
         help="Extra settle time in ms after load (fonts, late JS).",
     )
     p.add_argument(
-        "--timeout", type=int, default=60_000, help="Navigation timeout in ms.",
+        "--timeout", type=_bounded_integer(1), default=60_000, help="Navigation timeout in ms.",
     )
     p.add_argument(
-        "--idle-timeout", type=int, default=12_000,
+        "--idle-timeout", type=_bounded_integer(0), default=12_000,
         help="Max ms to wait for 'load'/'networkidle' after the DOM is ready "
              "before proceeding anyway (avoids hanging on never-idle sites).",
     )
@@ -448,6 +488,7 @@ def _config_from_args(args: argparse.Namespace) -> SnapshotConfig:
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
+    _require_playwright()
     cfg = _config_from_args(args)
     log.info("capturing %s", cfg.url)
     try:

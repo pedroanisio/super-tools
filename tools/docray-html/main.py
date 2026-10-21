@@ -39,7 +39,8 @@
 #     --schemas DIR      override the schema directory
 # EXIT STATUS
 #     0  ok            1  invalid bundle (--validate/--strict) or render error
-#     2  bad usage / unreadable input
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  unreadable, malformed or unrecognized input; validation schemas unavailable
 # ENVIRONMENT
 #     ST_ROOT           repo root; used to find the live schema copies
 #     ST_VAR            output tree root (default $ST_ROOT/var)
@@ -81,7 +82,7 @@ def log(level: str, msg: str) -> None:
         sys.stderr.write(f"docray-html: {level}: {msg}\n")
 
 
-def die(msg: str, code: int = 2) -> NoReturn:
+def die(msg: str, code: int = 3) -> NoReturn:
     log("error", msg)
     raise SystemExit(code)
 
@@ -151,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
         contract = contract_mod.load_contract(args.schemas)
     except FileNotFoundError as exc:
         if args.validate:
-            die(str(exc), 2)
+            die(str(exc), 3)
         log("warn", f"{exc}; rendering without schema validation")
         contract = contract_mod.Contract(store={}, source_dir=None)
 

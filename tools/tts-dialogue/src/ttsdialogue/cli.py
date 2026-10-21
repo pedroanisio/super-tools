@@ -2,7 +2,7 @@
 
 All real work lives in the library; this module only parses arguments,
 configures logging, prints progress, and maps exceptions to exit codes
-(2: usage/configuration, 1: runtime failure).
+(2: usage/configuration, 1: runtime failure, 3: strict script warnings).
 """
 
 from __future__ import annotations
@@ -583,7 +583,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         print(f"wrote: {result.output}{dur_s}", file=sys.stderr)
         return 0
-    except (OptionsError, StrictWarningsError) as e:
+    except StrictWarningsError as e:
+        log.error("%s", e)
+        return 3
+    except OptionsError as e:
         log.error("%s", e)
         return 2
     except TTSDialogueError as e:

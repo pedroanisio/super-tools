@@ -93,7 +93,8 @@
 # EXIT STATUS
 #     0  report written
 #     1  the video could not be read or measured
-#     2  bad usage, missing ffmpeg/ffprobe, or --llm on without a usable key/model
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  missing ffmpeg/ffprobe or unusable model-stage key/model
 # ENVIRONMENT
 #     ANTROPIC_API_KEY  API key for the model stage (the name is intentional;
 #                       change it with --api-key-env). Read at run time only;
@@ -192,7 +193,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--grid", type=int, default=None, metavar="P")
     p.add_argument("--grid-samples", type=int, default=12)
     p.add_argument("--json", action="store_true")
-    return p.parse_args(argv)
+    ns = p.parse_args(argv)
+    if ns.grid is not None and ns.grid < 2:
+        p.error("--grid P must be at least 2")
+    return ns
 
 
 def _json_default(o):
@@ -473,7 +477,7 @@ def model_stage(ns: argparse.Namespace, a: dict, out: Path) -> int:
             plan = dry.build(a, transcript_text, screenplay_text)
         except llm.LLMUnavailable as e:
             LOG.error("%s", e)
-            return 2
+            return 3
         a["llm"] = {"dry_run": True, "model": cfg.model, "would_send": {
             "frames": plan["frames"], "near_duplicates_skipped": plan["near_duplicates_skipped"],
             "frame_max_edge": ns.frame_max_edge, "requests": 1, "batch": cfg.batch,
@@ -496,7 +500,7 @@ def model_stage(ns: argparse.Namespace, a: dict, out: Path) -> int:
     except llm.LLMUnavailable as e:
         if ns.llm == "on":
             LOG.error("model stage: %s", e)
-            return 2
+            return 3
         LOG.info("model stage skipped: %s", e)
         a["llm"] = {"skipped": str(e)}
         return 0
@@ -546,13 +550,10 @@ def main(argv: list[str] | None = None) -> int:
         media.require("ffmpeg", "ffprobe")
     except media.ToolMissing as e:
         LOG.error("%s", e)
-        return 2
-    if ns.grid is not None and ns.grid < 2:
-        LOG.error("--grid P must be at least 2")
-        return 2
+        return 3
     if ns.llm == "on" and not os.environ.get(ns.api_key_env, "").strip() and not ns.dry_run_llm:
         LOG.error("--llm on needs the API key in the environment variable %s", ns.api_key_env)
-        return 2
+        return 3
 
     out = ns.output or VAR / "out" / TOOL / RUN_ID
     out.mkdir(parents=True, exist_ok=True)

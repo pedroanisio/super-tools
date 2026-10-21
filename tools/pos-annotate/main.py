@@ -45,7 +45,7 @@ Dependencies
 Exit codes
 ----------
     0    annotated
-    2    no usable input document (bad JSON / no paragraphs with text)
+    4    no usable input document (bad JSON / no paragraphs with text)
     3    the spaCy model is not installed (message says how to get it)
     130  interrupted
 """
@@ -96,7 +96,12 @@ from __future__ import annotations
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  annotated   2  no usable input   3  model not installed   130  interrupted
+#     0    annotated
+#     1    dependency missing (spaCy missing)
+#     2    usage error (bad option, missing argument, invalid value)
+#     3    model not installed
+#     4    no usable input
+#     130  interrupted
 # KEYWORDS
 #     nlp spacy pos part-of-speech tagging ner named-entity noun-phrase noun-chunk
 #     key-phrase keyword lemma tokenize dependency dep head parse-tree syntax
@@ -551,13 +556,13 @@ def main(argv: list[str] | None = None) -> int:
         return 130
     except (FileNotFoundError, ValueError) as exc:
         log.error("%s", exc)
-        return 2
+        return 4
 
     paragraphs = extract_paragraphs(envelope)
     if not paragraphs:
         log.error("no paragraphs with text found (expected a doc-envelope object "
                   "with a 'paragraphs' array of {address, text})")
-        return 2
+        return 4
     log.info("loaded %d paragraphs from %s",
              len(paragraphs), source_meta.get("path") or source_meta.get("source"))
 

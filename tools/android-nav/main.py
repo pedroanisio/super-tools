@@ -68,6 +68,7 @@ from __future__ import annotations
 #     ADB                 path to the adb binary (default: adb on PATH)
 # EXIT STATUS
 #     0  explored      1  setup/run failed      130  interrupted
+#     2  usage error (bad option, missing argument, invalid value)
 # KEYWORDS
 #     android adb apk app emulator device uiautomator crawl explore navigation
 #     screens ui-hierarchy screenshot install monkey graph mobile capture
@@ -955,10 +956,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    args = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    args = parser.parse_args(argv)
     if not args.apk and not args.package:
-        log.error("nothing to explore: pass --apk FILE or --package NAME")
-        return 1
+        parser.error("nothing to explore: pass --apk FILE or --package NAME")
 
     started = datetime.now(timezone.utc)
     t0 = time.monotonic()

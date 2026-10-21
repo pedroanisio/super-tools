@@ -9,11 +9,14 @@ handling.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import urllib.error
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -21,6 +24,7 @@ import catalog as C  # noqa: E402
 import derive as D  # noqa: E402
 import fetch as F  # noqa: E402
 import vendor as V  # noqa: E402
+import main as M  # noqa: E402
 
 OK: list[tuple[str, bool]] = []
 
@@ -181,6 +185,44 @@ with tempfile.TemporaryDirectory() as _td:
     check("check: detects pristine drift", len(V.check_adapter(a_avro, dest)) == 1)
     _, errors4 = V.fetch_adapter(a_avro, dest, download=dl_dead)
     check("vendor: reports pristine drift instead of silent refetch", len(errors4) == 1)
+    # CLI usage must stop before catalog reads, downloads or output creation.
+    for label, args in (
+        ("unknown option", ["--catalog", str(cat), "--unknown"]),
+        ("missing catalog", []),
+        ("missing catalog value", ["--catalog"]),
+        ("invalid timeout", ["--catalog", str(cat), "--timeout", "bad"]),
+        ("conflicting modes", ["--catalog", str(cat), "--force", "--check"]),
+    ):
+        usage_dest = tmp / "unused"
+        with patch.object(M, "load_catalog") as load, \
+                patch.object(M, "fetch_adapter") as fetch, \
+                patch.object(M, "check_adapter") as verify, \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                rc = M.main(["--dest", str(usage_dest), *args])
+            except SystemExit as exc:
+                rc = exc.code
+        check(f"cli: {label} exits 2 without IO",
+              rc == 2 and not load.called and not fetch.called
+              and not verify.called and not usage_dest.exists())
+
+    with patch.object(M, "fetch_adapter") as fetch, \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        rc = M.main(["--catalog", str(cat), "--dest", str(dest), "--adapter", "avro", "--check"])
+    check("cli: check never downloads", not fetch.called)
+    check("cli: pristine drift exits 4", rc == 4)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        try:
+            rc = M.main(["--catalog", str(cat), "--dest", str(tmp / "unused"),
+                         "--adapter", "unknown"])
+        except SystemExit as exc:
+            rc = exc.code
+    check("cli: unknown adapter exits 2 without output", rc == 2 and not (tmp / "unused").exists())
+    with patch.object(M, "fetch_adapter") as fetch, contextlib.redirect_stderr(io.StringIO()):
+        rc = M.main(["--catalog", str(tmp / "bad.json"), "--dest", str(tmp / "unused")])
+    check("cli: invalid catalog stays 3 without download", rc == 3 and not fetch.called
+          and not (tmp / "unused").exists())
+
     # force overrides drift
     _, errors5 = V.fetch_adapter(a_avro, dest, force=True,
                                  download=make_dl({"https://ex/spec.html": (HTML, ctype)}))

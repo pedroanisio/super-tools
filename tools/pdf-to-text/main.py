@@ -44,8 +44,9 @@ from __future__ import annotations
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0  text extracted   2  a PDF yielded no text (scanned? try --ocr)
-#     1  bad input/usage   130  interrupted
+#     0  text extracted   1  bad input
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  a PDF yielded no text (scanned? try --ocr)   130  interrupted
 # KEYWORDS
 #     pdf text extract convert plaintext ocr scanned pages document mupdf
 #     pymupdf fitz layout json content parse pdftotext
@@ -101,12 +102,15 @@ def parse_pages(spec: str, n: int) -> list[int]:
         part = part.strip()
         if not part:
             continue
-        if "-" in part:
-            a, _, b = part.partition("-")
-            start = int(a) if a.strip() else 1
-            end = int(b) if b.strip() else n
-        else:
-            start = end = int(part)
+        try:
+            if "-" in part:
+                a, _, b = part.partition("-")
+                start = int(a) if a.strip() else 1
+                end = int(b) if b.strip() else n
+            else:
+                start = end = int(part)
+        except ValueError:
+            raise ValueError(f"bad page range: {part!r}") from None
         if start < 1 or end < start:
             raise ValueError(f"bad page range: {part!r}")
         out.update(range(start - 1, min(end, n)))  # clamp to last page
@@ -153,40 +157,42 @@ def sha256_file(path: Path) -> str:
 def process(path: Path, args) -> tuple[str, dict]:
     """Open one PDF, extract, return (output_string, manifest_entry)."""
     doc = fitz.open(path)
-    if doc.needs_pass:
-        if not doc.authenticate(args.password or ""):
-            raise PermissionError(f"{path.name} is password-protected; pass --password")
-    n = doc.page_count
-    pages = parse_pages(args.pages, n) if args.pages else list(range(n))
-    if not pages:
-        raise ValueError(f"page selection {args.pages!r} matched no pages (1-{n})")
+    try:
+        if doc.needs_pass:
+            if not doc.authenticate(args.password or ""):
+                raise PermissionError(f"{path.name} is password-protected; pass --password")
+        n = doc.page_count
+        pages = parse_pages(args.pages, n) if args.pages else list(range(n))
+        if not pages:
+            raise ValueError(f"page selection {args.pages!r} matched no pages (1-{n})")
 
-    per_page = extract_doc(doc, pages, args.layout, args.ocr, args.ocr_lang)
-    total_chars = sum(p["chars"] for p in per_page)
+        per_page = extract_doc(doc, pages, args.layout, args.ocr, args.ocr_lang)
+        total_chars = sum(p["chars"] for p in per_page)
 
-    if args.json:
-        output = json.dumps(per_page, ensure_ascii=False, indent=2)
-    else:
-        output = render_text(per_page, args.page_markers)
+        if args.json:
+            output = json.dumps(per_page, ensure_ascii=False, indent=2)
+        else:
+            output = render_text(per_page, args.page_markers)
 
-    meta = doc.metadata or {}
-    manifest = {
-        "source": str(path),
-        "source_abspath": str(path.resolve()),
-        "sha256": sha256_file(path),
-        "page_count": n,
-        "pages_extracted": [p["page"] for p in per_page],
-        "char_count": total_chars,
-        "mode": "json" if args.json else ("layout" if args.layout else "text"),
-        "ocr": bool(args.ocr),
-        "ocr_lang": args.ocr_lang if args.ocr else None,
-        "title": meta.get("title") or None,
-        "author": meta.get("author") or None,
-        "pymupdf_version": getattr(fitz, "__version__", getattr(fitz, "version", ["?"])[0]),
-        "run_id": RUN_ID,
-        "extracted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    }
-    doc.close()
+        meta = doc.metadata or {}
+        manifest = {
+            "source": str(path),
+            "source_abspath": str(path.resolve()),
+            "sha256": sha256_file(path),
+            "page_count": n,
+            "pages_extracted": [p["page"] for p in per_page],
+            "char_count": total_chars,
+            "mode": "json" if args.json else ("layout" if args.layout else "text"),
+            "ocr": bool(args.ocr),
+            "ocr_lang": args.ocr_lang if args.ocr else None,
+            "title": meta.get("title") or None,
+            "author": meta.get("author") or None,
+            "pymupdf_version": getattr(fitz, "__version__", getattr(fitz, "version", ["?"])[0]),
+            "run_id": RUN_ID,
+            "extracted_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+    finally:
+        doc.close()
     if total_chars == 0 and not args.ocr:
         log.warning("%s yielded no text — it may be scanned/image-only; try --ocr "
                     "(needs the Tesseract engine).", path.name)
@@ -270,7 +276,7 @@ def main() -> int:
 
     if rc:
         return rc
-    return 2 if any_empty else 0
+    return 3 if any_empty else 0
 
 
 if __name__ == "__main__":

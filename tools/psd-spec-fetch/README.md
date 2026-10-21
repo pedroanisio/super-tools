@@ -38,8 +38,10 @@ The other flags are `--url URL` and `--timeout S` (default 30).
 Exit status:
 
 - 0: ok;
-- 2: the source could not be retrieved;
-- 3: the content is not the expected spec.
+- 1: missing dependency;
+- 2: usage error (bad option, missing argument, invalid value);
+- 3: the content is not the expected spec;
+- 4: the source could not be retrieved.
 
 The Python dependencies are in [requirements.txt](requirements.txt). The
 manpage is the `MANPAGE` block in [main.py](main.py). Read it with

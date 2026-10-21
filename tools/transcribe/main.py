@@ -68,7 +68,11 @@ from __future__ import annotations
 #     --diarize-threshold X   force a fixed cosine cut instead of silhouette
 #     -h, --help              show this manpage
 # EXIT STATUS
-#     0  all ok      2  bad args / no inputs / some failed      130  interrupted
+#     0    all ok
+#     1    missing dependency
+#     2    usage error (bad option, missing argument, invalid value)
+#     3    no input files or one or more files failed
+#     130  interrupted
 # ENVIRONMENT
 #     ST_RUN_ID etc. set by the launcher; the launcher also adds the venv's
 #     bundled NVIDIA libs to LD_LIBRARY_PATH so CUDA works when present.
@@ -91,9 +95,10 @@ from pathlib import Path
 
 try:
     from faster_whisper import WhisperModel
-except ImportError:
-    print("Missing dependency. Install with:\n  pip install faster-whisper 'av>=11,<19'", file=sys.stderr)
-    sys.exit(1)
+except ImportError as _exc:
+    _MISSING_DEPENDENCY: ImportError | None = _exc
+else:
+    _MISSING_DEPENDENCY = None
 
 MEDIA_EXTS = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus", ".wma", ".aac",
               ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
@@ -732,13 +737,17 @@ def main() -> int:
               file=sys.stderr)
         return 2
 
+    if _MISSING_DEPENDENCY is not None:
+        print("Missing dependency. Install with:\n  pip install faster-whisper 'av>=11,<19'", file=sys.stderr)
+        return 1
+
     if not args.session_id:
         args.session_id = make_session_id()
 
     files = expand_inputs(args.inputs)
     if not files:
         print("no input files.", file=sys.stderr)
-        return 2
+        return 3
 
     print(f"session id: {args.session_id}", file=sys.stderr)
 
@@ -769,7 +778,7 @@ def main() -> int:
 
     if len(files) > 1:
         print(f"\ndone: {ok} ok, {failed} failed.", file=sys.stderr)
-    return 0 if failed == 0 else 2
+    return 0 if failed == 0 else 3
 
 
 if __name__ == "__main__":

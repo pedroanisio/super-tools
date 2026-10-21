@@ -45,7 +45,7 @@ The other flags:
 - `-o/--output FILE` (default stdout).
 
 Exit status is 0 on success. It is 1 on an input error: missing or invalid JSON,
-or no lexicon.
+or no lexicon. Usage errors (bad option, missing argument, invalid value) exit 2.
 
 The manpage is the `MANPAGE` block in [main.py](main.py). Read it with
 `lexicon-html --help` or `st-man lexicon-html`.

@@ -40,7 +40,9 @@ Dependencies
 Exit codes
 ----------
     0  success
-    2  could not retrieve the source from any URL
+    1  missing dependency
+    4  could not retrieve the source from any URL
+    2  usage error (bad option, missing argument, invalid value)
     3  retrieved content did not look like the expected specification
 """
 
@@ -67,7 +69,11 @@ from __future__ import annotations
 #     --timeout S        HTTP timeout in seconds (default 30)
 #     --allow-unverified emit output even if expected spec markers are absent
 # EXIT STATUS
-#     0  ok      2  could not retrieve source      3  not the expected spec
+#     0  ok
+#     1  missing dependency
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  not the expected spec
+#     4  could not retrieve source
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (see README).
 # KEYWORDS
@@ -82,6 +88,7 @@ import datetime as _dt
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -423,6 +430,17 @@ def render_markdown(blocks: list[Block], prov: Provenance) -> str:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
+def _positive_seconds(value: str) -> float:
+    """argparse type: a finite timeout greater than zero."""
+    try:
+        seconds = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid float value: '{value}'") from None
+    if not (math.isfinite(seconds) and seconds > 0):
+        raise argparse.ArgumentTypeError(f"must be a positive number of seconds (got: {value})")
+    return seconds
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog=TOOL,
@@ -438,7 +456,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                         help="also write the exact fetched bytes (source.html) beside the output")
     parser.add_argument("--json", action="store_true",
                         help="also write a JSON provenance sidecar (provenance.json) beside the output")
-    parser.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout (s)")
+    parser.add_argument("--timeout", type=_positive_seconds, default=30.0, help="HTTP timeout (s)")
     parser.add_argument("--allow-unverified", action="store_true",
                         help="emit output even if expected spec markers are absent")
     args = parser.parse_args(argv)
@@ -457,7 +475,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
     except Exception as exc:
         log.error("%s", exc)
-        return 2
+        return 4
 
     blocks, meta = parse_spec(raw)
     prov.spec_revision_label = meta.get("spec_revision_label", prov.spec_revision_label)

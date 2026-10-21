@@ -52,6 +52,7 @@ from __future__ import annotations
 #     annotate-html --self-test
 # EXIT STATUS
 #     0  ok / self-test passed     1  input error (missing/invalid JSON or no annotation)
+#     2  usage error (bad option, missing argument, invalid value)
 # ENVIRONMENT
 #     Reads stdin when no FILE is given; writes HTML to stdout, logs to stderr.
 # KEYWORDS

@@ -97,7 +97,11 @@ cd tools/bundled-pos-annotate && python3 -m venv .venv
 
 ## Exit codes
 
-`0` annotated · `2` no usable input · `3` model/parser missing · `130` interrupted
+`2` usage error (bad option, missing argument, invalid value).
+
+`1` dependency missing.
+
+`0` annotated · `4` no usable input · `3` model/parser missing · `130` interrupted
 
 ## See also
 

@@ -131,8 +131,9 @@ same code.
 
 `tts-dialogue --help` shows the manpage (`st-man tts-dialogue`), which lists
 every flag of the library CLI (`src/ttsdialogue/cli.py`). Exit status: `0` on
-success, `1` on a runtime failure, `2` on a usage or configuration error,
-`130` when interrupted.
+success, `1` on a runtime failure, `2` on a usage error (bad option, missing
+argument, invalid value), `3` on `--strict` script warnings or failure to import
+the ttsdialogue package, and `130` when interrupted.
 
 ## See also
 

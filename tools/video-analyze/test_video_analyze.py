@@ -310,7 +310,7 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
 
         with contextlib.redirect_stdout(io.StringIO()):
             check("main: missing video exits 2", M.main([str(tmp / "nope.mp4")]) == 2)
-            check("main: --llm on without a key exits 2", M.main([str(clip), "--llm", "on", "-o", str(tmp / "o2")]) == 2)
+            check("main: --llm on without a key exits 3", M.main([str(clip), "--llm", "on", "-o", str(tmp / "o2")]) == 3)
             bad = tmp / "bad.mp4"
             bad.write_bytes(b"not a video")
             check("main: unreadable video exits 1", M.main([str(bad), "--llm", "off", "-o", str(tmp / "o3")]) == 1)

@@ -65,7 +65,8 @@ Usage
 #     rdf-to-prose graph.ttl --by-subject --no-embed > prose.html
 #     pos-to-rdf annotated.json --stdout | rdf-to-prose /dev/stdin -f turtle -o prose.html
 # EXIT STATUS
-#     0  ok      non-zero  parse/IO error
+#     0  ok      1  parse/IO error
+#     2  usage error (bad option, missing argument, invalid value)
 # ENVIRONMENT
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher (unused for output;
 #     this tool writes only to -o or stdout).

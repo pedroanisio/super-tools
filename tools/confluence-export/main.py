@@ -52,9 +52,12 @@
 #     CONFLUENCE_SITE       the site when --site is not given
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
-#     0 everything exported; 1 exported with errors (see manifest.json); 2 configuration, credentials, or the
-#     space listing failed, so nothing useful was exported. Confluence Cloud answers credentials it does not
-#     accept with 404 rather than 401, so a 404 on the space listing is reported as a credentials problem.
+#     0 everything exported
+#     1 exported with errors (see manifest.json)
+#     2 usage error (bad option, missing argument, invalid value)
+#     3 configuration, credentials, or the space listing failed, so nothing useful was exported
+#     Confluence Cloud answers credentials it does not accept with 404 rather than 401, so a 404 on the space
+#     listing is reported as a credentials problem.
 # EXAMPLES
 #     export ATLASSIAN_EMAIL=me@example.com ATLASSIAN_API_TOKEN=...
 #     confluence-export --site https://gingapay.atlassian.net --out ~/exports/gingapay-confluence
@@ -590,7 +593,18 @@ def parse_args(argv: Optional[list]) -> argparse.Namespace:
     p.add_argument("--no-labels", action="store_true")
     p.add_argument("--max-items", type=int, default=None, metavar="N", help="per listing, for trial runs")
     p.add_argument("--env-file", type=Path, default=None, help="KEY=VALUE file for unset variables")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.site is not None:
+        try:
+            normalise_site(args.site)
+        except ConfigError as exc:
+            p.error(str(exc))
+    statuses = tuple(s.strip() for s in args.status.split(",") if s.strip())
+    if not statuses or any(s not in PAGE_STATUSES for s in statuses):
+        p.error(f"--status takes {', '.join(PAGE_STATUSES)}; got {args.status!r}")
+    if args.max_items is not None and args.max_items < 1:
+        p.error("--max-items must be at least 1")
+    return args
 
 
 def build(args: argparse.Namespace, sleep: Callable[[float], Any]) -> tuple:
@@ -610,11 +624,6 @@ def build(args: argparse.Namespace, sleep: Callable[[float], Any]) -> tuple:
     if not email or not token:
         raise ConfigError("set ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN (or name a file with --env-file)")
     statuses = tuple(s.strip() for s in args.status.split(",") if s.strip())
-    bad = [s for s in statuses if s not in PAGE_STATUSES]
-    if bad or not statuses:
-        raise ConfigError(f"--status takes {', '.join(PAGE_STATUSES)}; got {args.status!r}")
-    if args.max_items is not None and args.max_items < 1:
-        raise ConfigError("--max-items must be at least 1")
     opts = Options(spaces=tuple(args.space), statuses=statuses, body_format=args.body_format,
                    attachments=not args.no_attachments, download=not args.no_download,
                    comments=not args.no_comments, labels=not args.no_labels, max_items=args.max_items)
@@ -629,14 +638,14 @@ def main(argv: Optional[list] = None, sleep: Callable[[float], Any] = time.sleep
         client, opts, out = build(args, sleep)
     except ConfigError as e:
         print(f"confluence-export: {e}", file=sys.stderr)
-        return 2
+        return 3
     exporter = Exporter(client, opts, out)
     log.info("exporting %s into %s", client.site, out)
     try:
         code = exporter.run(now_iso())
     except ExportError as e:
         print(f"confluence-export: stopped: {e} (manifest: {out / 'manifest.json'})", file=sys.stderr)
-        return 2
+        return 3
     c = exporter.counts
     n = len(exporter.errors)
     print(f"confluence-export: {c.spaces} spaces, {c.pages} pages, {c.blogposts} blog posts, {c.comments} comments, "

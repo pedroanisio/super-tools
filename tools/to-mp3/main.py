@@ -19,7 +19,10 @@
 #     -f, --force            overwrite existing MP3s
 #     -h, --help             show this manpage
 # EXIT STATUS
-#     0  all converted     1  ffmpeg missing / no inputs     2  some failed
+#     0  all converted or skipped
+#     1  ffmpeg missing / no inputs
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  some failed or not found
 # ENVIRONMENT
 #     Requires ffmpeg on PATH.
 # KEYWORDS
@@ -30,6 +33,8 @@
 # MANPAGE <<<
 
 import argparse
+import collections
+import enum
 import shutil
 import subprocess
 import sys
@@ -41,10 +46,19 @@ SUPPORTED_EXTS = {
 }
 
 
-def convert(src: Path, dst: Path, bitrate: str, overwrite: bool) -> bool:
+class Outcome(enum.Enum):
+    """What happened to one input file."""
+
+    CONVERTED = "converted"
+    SKIPPED = "skipped"  # destination exists and --force was not given
+    FAILED = "failed"
+
+
+def convert(src: Path, dst: Path, bitrate: str, overwrite: bool) -> Outcome:
+    """Encode src to dst as MP3, skipping an existing dst unless overwrite."""
     if dst.exists() and not overwrite:
         print(f"skip (exists): {dst.name}")
-        return False
+        return Outcome.SKIPPED
     cmd = [
         "ffmpeg",
         "-y" if overwrite else "-n",
@@ -57,12 +71,13 @@ def convert(src: Path, dst: Path, bitrate: str, overwrite: bool) -> bool:
     result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     if result.returncode != 0:
         print(f"FAILED: {src.name}\n{result.stderr.decode(errors='replace')}", file=sys.stderr)
-        return False
+        return Outcome.FAILED
     print(f"ok: {src.name} -> {dst.name}")
-    return True
+    return Outcome.CONVERTED
 
 
 def main() -> int:
+    """Convert every input; return the documented exit status."""
     p = argparse.ArgumentParser(description="Convert audio/video files to MP3.")
     p.add_argument("inputs", nargs="+", help="Files or directories to convert.")
     p.add_argument("-o", "--output-dir", type=Path, help="Output directory (default: alongside source).")
@@ -76,6 +91,7 @@ def main() -> int:
         return 1
 
     targets: list[Path] = []
+    missing = 0
     for raw in args.inputs:
         path = Path(raw)
         if path.is_dir():
@@ -85,6 +101,7 @@ def main() -> int:
             targets.append(path)
         else:
             print(f"not found: {path}", file=sys.stderr)
+            missing += 1
 
     if not targets:
         print("nothing to convert.", file=sys.stderr)
@@ -93,15 +110,16 @@ def main() -> int:
     if args.output_dir:
         args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    ok = 0
+    counts = collections.Counter()
     for src in targets:
         dst_dir = args.output_dir if args.output_dir else src.parent
         dst = dst_dir / (src.stem + ".mp3")
-        if convert(src, dst, args.bitrate, args.force):
-            ok += 1
+        counts[convert(src, dst, args.bitrate, args.force)] += 1
 
-    print(f"\ndone: {ok}/{len(targets)} converted")
-    return 0 if ok == len(targets) else 2
+    skipped = counts[Outcome.SKIPPED]
+    print(f"\ndone: {counts[Outcome.CONVERTED]}/{len(targets)} converted"
+          + (f", {skipped} skipped" if skipped else ""))
+    return 3 if counts[Outcome.FAILED] or missing else 0
 
 
 if __name__ == "__main__":

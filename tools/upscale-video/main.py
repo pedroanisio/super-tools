@@ -67,14 +67,17 @@ from __future__ import annotations
 #                         realesr-animevideov3 (anime/cartoon), realesrgan-x4plus-anime
 #     --encoder ENC       auto (default) | nvenc | x264 | x265. auto uses NVENC
 #                         when an NVIDIA GPU is present, else libx264.
-#     --crf N             quality (lower = better/bigger). Default 18 (x264/x265)
+#     --crf N             quality 0-51 (lower = better/bigger). Default 18 (x264/x265)
 #                         or the NVENC cq equivalent.
 #     --force             allow the 8K target (refused otherwise)
 #     --keep-frames       keep the extracted/upscaled PNG frames (ai mode)
 #     --dry-run           print the ffmpeg/realesrgan commands and exit
 #     -h, --help          show this manpage
 # EXIT STATUS
-#     0  ok    1  bad input / missing dependency    2  a subprocess failed
+#     0  ok
+#     1  bad input / missing dependency
+#     2  usage error (bad option, missing argument, invalid value)
+#     3  a subprocess failed
 # ENVIRONMENT
 #     Requires ffmpeg + ffprobe on PATH. --mode ai also requires the
 #     realesrgan-ncnn-vulkan binary and a Vulkan-capable GPU. ST_VAR, if set,
@@ -217,8 +220,22 @@ class Probe:
     has_audio: bool
 
 
+class ProbeError(RuntimeError):
+    """ffprobe failed or reported no usable video stream."""
+
+
+_RATIONAL = re.compile(r"\d+/\d+")
+
+
+def _positive_dimension(stream: dict, key: str) -> int:
+    value = stream.get(key)
+    if type(value) is not int or value < 1:
+        raise ProbeError(f"video stream has no valid {key} (got: {value!r})")
+    return value
+
+
 def probe(path: Path) -> Probe:
-    """Read width/height/fps/audio via ffprobe (JSON), raising on failure."""
+    """Read width/height/fps/audio via ffprobe (JSON), raising ProbeError on failure."""
     proc = subprocess.run(
         [
             "ffprobe", "-v", "error", "-print_format", "json",
@@ -227,16 +244,22 @@ def probe(path: Path) -> Probe:
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or "ffprobe failed")
+        raise ProbeError(proc.stderr.strip() or "ffprobe failed")
     data = json.loads(proc.stdout)
-    v = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    streams = data.get("streams", []) if isinstance(data, dict) else None
+    if not isinstance(streams, list) or not all(isinstance(s, dict) for s in streams):
+        raise ProbeError("unexpected ffprobe output: no stream list")
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
     if v is None:
-        raise RuntimeError("no video stream found")
-    has_audio = any(s.get("codec_type") == "audio" for s in data.get("streams", []))
+        raise ProbeError("no video stream found")
+    width, height = _positive_dimension(v, "width"), _positive_dimension(v, "height")
+    has_audio = any(s.get("codec_type") == "audio" for s in streams)
     fps = v.get("r_frame_rate") or v.get("avg_frame_rate") or "30/1"
+    if not isinstance(fps, str) or not _RATIONAL.fullmatch(fps):
+        raise ProbeError(f"video stream has no valid frame rate (got: {fps!r})")
     if fps in ("0/0", "0/1"):
         fps = "30/1"
-    return Probe(int(v["width"]), int(v["height"]), fps, has_audio)
+    return Probe(width, height, fps, has_audio)
 
 
 def video_encoder_args(encoder: str, crf: int) -> list[str]:
@@ -291,7 +314,7 @@ def run_fast(src: Path, out: Path, target_h: int, enc_args: list[str],
         str(out),
     ]
     rc = run(cmd, dry_run)
-    return 0 if rc == 0 else 2
+    return 0 if rc == 0 else 3
 
 
 # --------------------------------------------------------------------------- #
@@ -330,7 +353,7 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
             str(frames_in / "%08d.png"),
         ], dry_run)
         if rc != 0:
-            return 2
+            return 3
 
         # 2) super-resolve every frame at the model's native scale (×4)
         sr_cmd = [
@@ -345,7 +368,7 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
             sr_cmd += ["-m", str(models_dir)]  # use the vendored models, not CWD
         rc = run(sr_cmd, dry_run)
         if rc != 0:
-            return 2
+            return 3
 
         # 3) reassemble: upscaled frames as video, original file as audio source.
         #    A final Lanczos scale trims the ×4 output to the EXACT target height.
@@ -369,7 +392,7 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
             str(out),
         ]
         rc = run(cmd, dry_run)
-        return 0 if rc == 0 else 2
+        return 0 if rc == 0 else 3
     finally:
         if keep_frames or dry_run:
             if not dry_run:
@@ -380,6 +403,21 @@ def run_ai(src: Path, out: Path, target_h: int, model: str, native_scale: int,
 
 # --------------------------------------------------------------------------- #
 
+def _bounded_int(low: int, high: int | None = None):
+    """argparse type: an int in [low, high] (no upper bound when high is None)."""
+    def parse(value: str) -> int:
+        try:
+            n = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"invalid int value: '{value}'") from None
+        if n < low or (high is not None and n > high):
+            raise argparse.ArgumentTypeError(
+                f"must be a positive integer (got: {n})" if high is None
+                else f"must be an integer from {low} to {high} (got: {n})")
+        return n
+    return parse
+
+
 def main() -> int:
     p = argparse.ArgumentParser(add_help=False, description=__doc__.splitlines()[0])
     p.add_argument("input", type=Path, help="Source video file.")
@@ -388,7 +426,7 @@ def main() -> int:
                    help="fast = ffmpeg Lanczos (default); ai = Real-ESRGAN.")
     p.add_argument("--scale", choices=tuple(PRESETS), default="4k",
                    help="Target height preset (default: 4k).")
-    p.add_argument("--height", type=int,
+    p.add_argument("--height", type=_bounded_int(1),
                    help="Exact target height in px (overrides --scale).")
     p.add_argument("--start", metavar="T",
                    help="Start offset (SS[.ms], MM:SS, HH:MM:SS). Process only "
@@ -399,7 +437,7 @@ def main() -> int:
                    help="Real-ESRGAN model for --mode ai.")
     p.add_argument("--encoder", choices=("auto", "nvenc", "x264", "x265"),
                    default="auto", help="Video encoder (default: auto).")
-    p.add_argument("--crf", type=int, default=18,
+    p.add_argument("--crf", type=_bounded_int(0, 51), default=18,
                    help="Quality; lower = better/bigger (default: 18).")
     p.add_argument("--force", action="store_true",
                    help="Allow the 8K target (refused without this).")
@@ -434,7 +472,7 @@ def main() -> int:
 
     try:
         info = probe(args.input)
-    except (RuntimeError, json.JSONDecodeError) as e:
+    except (ProbeError, json.JSONDecodeError) as e:
         return die(f"could not probe {args.input}: {e}")
 
     if target_h <= info.height:

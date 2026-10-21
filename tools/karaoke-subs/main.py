@@ -64,6 +64,37 @@ except ImportError:
     sys.exit(1)
 
 
+class CacheError(ValueError):
+    """The word-timing cache is not the JSON this tool writes."""
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def load_cache(path: Path) -> list[SimpleNamespace]:
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise CacheError(f"not valid JSON ({exc})") from None
+    segments = data.get("segments") if isinstance(data, dict) else None
+    if not isinstance(segments, list):
+        raise CacheError("missing a 'segments' list")
+    materialized = []
+    for i, seg in enumerate(segments):
+        if not (isinstance(seg, dict) and isinstance(seg.get("text"), str)
+                and _is_number(seg.get("end")) and isinstance(seg.get("words"), list)):
+            raise CacheError(f"segment {i} needs text (string), end (number) and words (list)")
+        words = []
+        for j, w in enumerate(seg["words"]):
+            if not (isinstance(w, dict) and isinstance(w.get("word"), str)
+                    and _is_number(w.get("start")) and _is_number(w.get("end"))):
+                raise CacheError(f"segment {i} word {j} needs word (string), start and end (numbers)")
+            words.append(SimpleNamespace(word=w["word"], start=w["start"], end=w["end"]))
+        materialized.append(SimpleNamespace(text=seg["text"], end=seg["end"], words=words))
+    return materialized
+
+
 def ass_ts(seconds: float) -> str:
     if seconds < 0:
         seconds = 0
@@ -73,6 +104,8 @@ def ass_ts(seconds: float) -> str:
     if cs == 100:
         cs = 0
         s = int(s) + 1
+        h, rem = divmod(h * 3600 + m * 60 + s, 3600)
+        m, s = divmod(rem, 60)
     return f"{int(h)}:{int(m):02d}:{int(s):02d}.{cs:02d}"
 
 
@@ -174,15 +207,12 @@ def main() -> int:
 
     if cache_path.is_file() and not args.no_cache:
         print(f"loading cached word timings: {cache_path.name}", file=sys.stderr)
-        data = json.loads(cache_path.read_text())
-        materialized = [
-            SimpleNamespace(
-                text=seg["text"],
-                end=seg["end"],
-                words=[SimpleNamespace(**w) for w in seg["words"]],
-            )
-            for seg in data["segments"]
-        ]
+        try:
+            materialized = load_cache(cache_path)
+        except CacheError as exc:
+            print(f"invalid word-timing cache {cache_path}: {exc}; "
+                  "delete it or re-run with --no-cache", file=sys.stderr)
+            return 1
     else:
         print(f"loading model: {args.model} ({args.device}, {args.compute_type})", file=sys.stderr)
         model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)

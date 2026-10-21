@@ -92,9 +92,13 @@ requires `playwright` (`pip install playwright && playwright install chromium`).
 
 ## Exit codes
 
+`2` usage error (bad option, missing argument, invalid value).
+
+`1` dependency missing.
+
 | code | meaning |
 | --- | --- |
 | `0` | analyzed |
-| `2` | no text could be obtained from the source |
+| `4` | no text could be obtained from the source |
 | `3` | the spaCy model is not installed (message says how to get it) |
 | `130` | interrupted |

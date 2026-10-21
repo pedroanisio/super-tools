@@ -57,7 +57,8 @@ from __future__ import annotations
 #     0    extracted
 #     1    a dependency from requirements.txt is missing, or an unexpected
 #          error (e.g. the output file cannot be written)
-#     2    nothing could be extracted, or bad usage
+#     2    usage error (bad option, missing argument, invalid value)
+#     3    nothing could be extracted
 #     130  interrupted
 # KEYWORDS
 #     extract article text readable content scrape url web fetch trafilatura
@@ -475,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
     if not text:
         log.error("no content could be extracted (tried: %s)",
                   " -> ".join(meta.get("fallbacks_tried", []) or ["nothing"]))
-        return 2
+        return 3
 
     if not args.no_header:
         text = build_provenance(args.url, text, meta) + "\n\n" + text

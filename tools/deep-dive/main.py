@@ -113,7 +113,7 @@ Lengths: --length long (default; samples 40–65 min) | standard (21) |
 #     0  ok
 #     1  missing key/sources, unreadable PDF, source budget exceeded, no
 #        parseable plan, Anthropic API error, or --evidence-strict gate failed
-#     2  argument error
+#     2  usage error (bad option, missing argument, invalid value)
 # KEYWORDS
 #     podcast audio overview deep dive notebooklm tts script two-host dialogue
 #     narration episode series novelty llm anthropic claude extract plan spec

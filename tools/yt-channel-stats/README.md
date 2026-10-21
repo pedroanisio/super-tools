@@ -23,3 +23,7 @@ Each run writes `<tab>.json` (raw listing), `videos.csv`, `stats.json`,
 The listing only carries what the channel page shows: rounded view counts,
 approximate dates beyond a few weeks, and no date or duration for Shorts.
 `--deep N` costs one request per video and YouTube may rate-limit large values.
+
+## Exit status
+
+0 every channel reported; 1 one or more channels could not be fetched; 2 usage error (bad option, missing argument, invalid value); 3 yt-dlp unavailable.

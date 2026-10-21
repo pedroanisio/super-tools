@@ -43,7 +43,9 @@ GRAPH is required; the PDF is written to prose.pdf beside it unless -o is given.
 #     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by the launcher.
 # EXIT STATUS
 #     0  PDF written
-#     2  usage error: GRAPH missing, or not an existing file ("graph not found")
+#     1  unreadable/malformed graph or output not writable
+#     2  usage error (bad option, missing argument, invalid value; GRAPH missing or not an
+#        existing file: "graph not found")
 # KEYWORDS
 #     rdf turtle pos-to-rdf prose pdf reportlab statement reified glossary
 #     relation-index paragraph deterministic offline cherry-pick
@@ -54,11 +56,13 @@ GRAPH is required; the PDF is written to prose.pdf beside it unless -o is given.
 from __future__ import annotations
 
 import re
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 from rdflib import RDF, RDFS, Graph, Namespace
+from rdflib.exceptions import ParserError
 from rdflib.term import Literal, URIRef
 
 from reportlab.lib import colors
@@ -84,6 +88,10 @@ SKOS = Namespace("http://www.w3.org/2004/02/skos/core#")
 # --------------------------------------------------------------------------- #
 # Extraction
 # --------------------------------------------------------------------------- #
+
+class GraphError(ValueError):
+    """The source graph cannot be parsed or contains invalid statement data."""
+
 
 @dataclass
 class Statement:
@@ -137,13 +145,27 @@ def load_statements(g: Graph) -> list[Statement]:
         parts = occurs.split("/")
         paragraph = parts[1] if len(parts) >= 2 else "0000"
         token = parts[2] if len(parts) >= 3 else "0000"
+        try:
+            int(paragraph)
+            int(token)
+        except ValueError as exc:
+            raise GraphError(
+                f"statement {s}: prop:occursAt must have integer "
+                f"paragraph/token parts (got: {occurs!r})"
+            ) from exc
+        try:
+            sequence = int(str(seq)) if seq is not None else 0
+        except ValueError as exc:
+            raise GraphError(
+                f"statement {s}: prop:seq must be an integer (got: {str(seq)!r})"
+            ) from exc
         out.append(Statement(
             subject=label(subj),
             predicate=label(pred),
             obj=label(obj),
             paragraph=paragraph,
             token=token,
-            seq=int(seq) if seq is not None else 0,
+            seq=sequence,
         ))
     out.sort(key=lambda st: (st.paragraph, st.seq, st.token))
     return out
@@ -318,21 +340,29 @@ def main() -> int:
     graph_path: Path = args.graph
     out_path: Path = args.output or graph_path.with_name("prose.pdf")
 
-    g = Graph()
-    g.parse(graph_path, format="turtle")
-    meta = header_metadata(graph_path)
+    try:
+        g = Graph()
+        try:
+            g.parse(graph_path, format="turtle")
+        except (SyntaxError, ParserError, UnicodeError) as exc:
+            raise GraphError(f"cannot parse {graph_path} as Turtle: {exc}") from exc
+        meta = header_metadata(graph_path)
 
-    statements = load_statements(g)
-    by_paragraph: dict[str, list[Statement]] = defaultdict(list)
-    for st in statements:
-        by_paragraph[st.paragraph].append(st)
+        statements = load_statements(g)
+        by_paragraph: dict[str, list[Statement]] = defaultdict(list)
+        for st in statements:
+            by_paragraph[st.paragraph].append(st)
 
-    concepts = dictionary(g, SKOS.Concept)
-    predicates = dictionary(g, RDF.Property)
+        concepts = dictionary(g, SKOS.Concept)
+        predicates = dictionary(g, RDF.Property)
 
-    title = args.title or f"Extended Prose — {graph_path.parent.name}"
-    render_pdf(out_path, title, meta, dict(by_paragraph),
-               concepts, predicates, len(statements))
+        title = args.title or f"Extended Prose — {graph_path.parent.name}"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        render_pdf(out_path, title, meta, dict(by_paragraph),
+                   concepts, predicates, len(statements))
+    except (GraphError, OSError) as exc:
+        print(f"rdf-prose-pdf: error: {exc}", file=sys.stderr)
+        return 1
 
     print(out_path)
     print(f"statements: {len(statements)} · paragraphs: {len(by_paragraph)} "

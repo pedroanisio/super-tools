@@ -64,7 +64,8 @@ Run it again with the same `--out` to resume or refresh an export:
 |---|---|
 | 429, 5xx or a network failure | Retries up to 6 attempts. It waits for `Retry-After` (capped at 60 s), or else 2, 4, 8, 16 and 32 s. |
 | An error on one item | Recorded in `manifest.json` and in the item's own `export.errors`. The run continues and exits 1. |
-| Bad credentials (401) or a failed space listing | The run stops and exits 2. |
+| Usage error (bad option, missing argument, invalid value) | Exits 2 before exporting. |
+| Configuration failure, bad credentials (401) or a failed space listing | The run stops and exits 3. |
 | A listing that repeats its cursor | The run stops with an error instead of looping. |
 | A redirect to another host (attachment downloads go to Atlassian's media host) | Followed without the credentials. |
 
@@ -80,4 +81,4 @@ A scoped token has to go through Atlassian's API gateway. Pass the gateway URL a
 
 ## Tests
 
-`python3 -m unittest test_confluence_export` runs the tests against a local fake API. They need no network and no credentials.
+`python3 -m unittest test_confluence_export` runs the tests against an in-memory fake API. They need no network and no credentials.
