@@ -27,6 +27,10 @@ Series tooling:
 Lengths: --length long (default; samples 40–65 min) | standard (21) |
          brief (6) | --minutes N exact. Episodes >=40 min are planned in
          3–4 acts with fresh-phrased micro-recap beats at act boundaries.
+
+ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+Absence of output verification is a design defect, not a runtime bug.
+All LLM output must be treated as untrusted and validated explicitly.
 """
 
 # MANPAGE >>>
@@ -123,11 +127,14 @@ Lengths: --length long (default; samples 40–65 min) | standard (21) |
 
 from __future__ import annotations
 import argparse, hashlib, json, logging, os, random, re, sys, time, urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, asdict, fields, is_dataclass, replace
+from typing import get_args, get_origin, get_type_hints
+import math
 from datetime import datetime
 from pathlib import Path
 
 import structlog
+import evidence_layer as EV
 from structlog.contextvars import (
     bind_contextvars, bound_contextvars, clear_contextvars, merge_contextvars,
 )
@@ -646,7 +653,8 @@ Dialogue only.
 # ---------------------------------------------------------------------------
 
 class LLM:
-    def complete(self, system, user, temperature, max_tokens): raise NotImplementedError
+    def complete(self, system, user, temperature, max_tokens):
+        raise NotImplementedError
 
 class AnthropicLLM(LLM):
     PRICING = {  # USD per 1M tokens (input, output); matched by substring
@@ -728,6 +736,8 @@ class AnthropicLLM(LLM):
                  out_chars=len(text), stop=stop, latency_ms=dt,
                  truncated=(stop == "max_tokens"),
                  cum_cost_usd=round(self.cost_usd(), 4))
+            if stop == "max_tokens":
+                raise ModelOutputError("truncated at max_tokens")
             return text
 
 class DryRunLLM(LLM):
@@ -741,8 +751,10 @@ class DryRunLLM(LLM):
         log.debug("llm.dryrun", call=self.n, file=p.name,
                   temp=temperature, max_tokens=max_tokens)
         if "adversarial plan judge" in system:
-            return json.dumps({"scores": [{"candidate": 1, "total": 41}],
-                               "pick": 1, "why": "dry pick"})
+            return json.dumps({"scores": [dict(candidate=int(n), hook=8, analogy=8,
+                leitmotif=8, thesis=8, architecture=8, total=40)
+                for n in re.findall(r"CANDIDATE (\d+):", user)],
+                "pick": 1, "why": "dry pick"})
         if "beat critic" in system:
             return json.dumps({"pass": self.n % 5 != 0,
                                "directives": ["dry directive"]})
@@ -756,16 +768,22 @@ class DryRunLLM(LLM):
             lab = "A" if "Host A" in system else "B"
             return f"{lab}: Dry live turn {self.n}, reacting to you and the sources, right?"
         if '"thesis"' in system:
-            return json.dumps({"format": "dry", "thesis": f"DRY thesis {self.n}",
-                "hook_function": HOOK_FUNCTIONS[self.n % len(HOOK_FUNCTIONS)],
+            target = int(re.search(r"word_budget sum within 10% of (\d+)", system).group(1))
+            count = max(1, round(target / 550))
+            if "FORMAT: brief" in user:
+                count = max(1, (target + 249) // 250)
+            available = [h for h in HOOK_FUNCTIONS if h not in user.split("NOVELTY CONSTRAINTS", 1)[-1]]
+            return json.dumps({"format": re.search(r"FORMAT: (\w+)", user).group(1), "thesis": f"DRY thesis {self.n}",
+                "hook_function": available[self.n % len(available)],
                 "cold_open_image": f"DRY open {self.n}",
                 "central_metaphor": f"metaphor-{self.n}", "document_image": "a dossier",
-                "mission_statement": "", "dramatized_detail": "",
-                "editorial_verdict": "", "signoff_line": f"dry sign-off {self.n}",
-                "beats": [{"id": 1, "title": "Cold open", "goal": "", "fact_ids": "",
-                           "word_budget": 100, "recap": False},
-                          {"id": 2, "title": "Close", "goal": "", "fact_ids": "",
-                           "word_budget": 100, "recap": True}],
+                "mission_statement": "",
+                "dramatized_detail": "" if "SANITIZED" in system else "dry detail",
+                "editorial_verdict": "" if "SANITIZED" in system else "dry verdict", "signoff_line": f"dry sign-off {self.n}",
+                "consequence_leitmotif": "" if "SANITIZED" in system else "32 slots",
+                "beats": [dict(id=i + 1, title="Cold open" if i == 0 else "Close",
+                    goal="", fact_ids="", word_budget=target // count + int(i < target % count),
+                    recap=False) for i in range(count)],
                 "callback": f"metaphor-{self.n}", "closing_question": "DRY?",
                 "tone_notes": ""})
         if "extraction stage" in system or "consolidate PARTIAL" in system:
@@ -832,10 +850,10 @@ class Ledger:
             for i in range(len(pw) - 5):
                 if " ".join(pw[i:i+6]) in opening:
                     collide.append(" ".join(pw[i:i+6])); break
-        met = (plan.get("central_metaphor") or "").lower()
+        met = (plan.central_metaphor or "").lower()
         met_coll = [m for m in self._recent("central_metaphor")
                     if met and _similar(met, m.lower())]
-        sig = (plan.get("signoff_line") or "").lower()
+        sig = (plan.signoff_line or "").lower()
         sig_coll = [s for s in self._recent("signoff_line") if sig and sig == s.lower()]
         return {"fingerprint_hits": hits or "none",
                 "opening_6gram_collisions": collide or "none",
@@ -846,11 +864,11 @@ class Ledger:
     def record(self, plan, script, minutes, seed):
         self.data["episodes"].append({
             "minutes": minutes, "seed": seed,
-            "hook_function": plan.get("hook_function", ""),
-            "central_metaphor": plan.get("central_metaphor", ""),
-            "document_image": plan.get("document_image", ""),
-            "signoff_line": plan.get("signoff_line", ""),
-            "thesis": plan.get("thesis", ""),
+            "hook_function": plan.hook_function,
+            "central_metaphor": plan.central_metaphor,
+            "document_image": plan.document_image,
+            "signoff_line": plan.signoff_line,
+            "thesis": plan.thesis,
             "opening_words": " ".join(re.findall(r"[\wÀ-ú']+", script)[:30]),
         })
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -926,7 +944,12 @@ def extract_fact_sheet(llm, sources, cfg) -> str:
 
     Truncation NEVER happens silently: --max-source-chars=0 (default) means
     unlimited; a positive budget aborts when exceeded unless --allow-truncate,
-    which truncates AND stamps a provenance warning into the fact sheet."""
+    which truncates AND stamps a provenance warning into the fact sheet.
+
+    ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly.
+    """
     total = sum(len(load_document(p)) for p in sources)
     provenance = ""
     if cfg.max_source_chars and total > cfg.max_source_chars:
@@ -952,6 +975,7 @@ def extract_fact_sheet(llm, sources, cfg) -> str:
             PROMPTS["extract_user"].format(
                 sources=f'<document title="{name}">\n{text}\n</document>'),
             0.2, 12000)
+        _parse_fact_sheet(sheet, "single part")
         return provenance + sheet
     log.info("extract.chunked", chars=total, parts=len(parts))
     # max_tokens sized so a dense chunk's fact sheet isn't clipped mid-extraction
@@ -959,23 +983,291 @@ def extract_fact_sheet(llm, sources, cfg) -> str:
     partials = []
     for name, i, n, text in parts:
         block = (f'<document title="{name}" part="{i}/{n}">\n{text}\n</document>')
-        partials.append(llm.complete(PROMPTS["extract_system"],
-            PROMPTS["extract_user"].format(sources=block), 0.2, 12000))
+        partial = llm.complete(PROMPTS["extract_system"],
+            PROMPTS["extract_user"].format(sources=block), 0.2, 12000)
+        _parse_fact_sheet(partial, f"{name} part {i}/{n}")
+        partials.append(partial)
         log.info("extract.part", name=name, part=i, of=n)
     merged = llm.complete(PROMPTS["merge_system"],
         PROMPTS["merge_user"].format(partials="\n\n=== PARTIAL ===\n\n".join(partials)),
         0.2, 16000)
+    _parse_fact_sheet(merged, "merged part")
     return provenance + merged
 
-def parse_json_lenient(raw: str):
-    raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.M).strip()
+class ModelOutputError(ValueError):
+    """Untrusted model output failed verification at a named path or part."""
+
+
+@dataclass(frozen=True)
+class DialogueTurn:
+    speaker: str
+    text: str
+
+
+def parse_dialogue(raw: str, speakers=("A", "B")) -> tuple[DialogueTurn, ...]:
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
+    if not isinstance(raw, str):
+        raise ModelOutputError("dialogue: expected response text")
+    turns = []
+    for number, line in enumerate(raw.splitlines(), 1):
+        if not line.strip():
+            continue
+        speaker, sep, text = line.strip().partition(":")
+        if not sep or speaker not in speakers or not text.strip():
+            raise ModelOutputError(f"dialogue line {number}: expected allowed speaker and non-empty text")
+        turns.append(DialogueTurn(speaker, text.strip()))
+    if not turns:
+        raise ModelOutputError("dialogue: empty reply")
+    return tuple(turns)
+
+
+@dataclass(frozen=True)
+class HostBrief:
+    host: str
+    text: str
+
+
+def _parse_brief(raw: str, host: str) -> HostBrief:
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ModelOutputError(f"brief host {host}: empty reply")
+    return HostBrief(host, raw.strip())
+
+
+def _parse_fact_sheet(raw: str, part: str) -> tuple[EV.Claim, ...]:
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
+    if not isinstance(raw, str):
+        raise ModelOutputError(f"fact sheet {part}: expected text")
+    claims = tuple(EV.parse_fact_sheet(raw))
+    if not claims:
+        raise ModelOutputError(f"fact sheet {part}: zero claims")
+    return claims
+
+
+def _render_dialogue(turns: tuple[DialogueTurn, ...]) -> list[str]:
+    return [f"{turn.speaker}: {turn.text}" for turn in turns]
+
+
+@dataclass(frozen=True)
+class Beat:
+    id: int
+    title: str
+    goal: str
+    fact_ids: str
+    word_budget: int
+    recap: bool
+
+
+@dataclass(frozen=True)
+class Plan:
+    format: str
+    thesis: str
+    hook_function: str
+    cold_open_image: str
+    central_metaphor: str
+    document_image: str
+    mission_statement: str
+    dramatized_detail: str
+    editorial_verdict: str
+    consequence_leitmotif: str
+    signoff_line: str
+    beats: tuple[Beat, ...]
+    callback: str
+    closing_question: str
+    tone_notes: str
+
+
+@dataclass(frozen=True)
+class CandidateScore:
+    candidate: int
+    hook: float
+    analogy: float
+    leitmotif: float
+    thesis: float
+    architecture: float
+    total: float
+
+
+@dataclass(frozen=True)
+class JudgeVerdict:
+    scores: tuple[CandidateScore, ...]
+    pick: int
+    why: str
+
+
+@dataclass(frozen=True)
+class CriticVerdict:
+    passed: bool
+    directives: tuple[str, ...]
+
+
+class _ObjectPairs(list):
+    """Preserve duplicate keys until their full path is known."""
+
+
+class _Constant(str):
+    """Preserve illegal constants until their full path is known."""
+
+
+def _decode_model(raw):
+    if not isinstance(raw, str):
+        raise ModelOutputError("$: expected response text")
+    text = raw.strip()
+    fence = re.fullmatch(r"```json\r?\n(.*?)\r?\n```", text, re.S)
+    if fence:
+        text = fence.group(1)
     try:
-        return json.loads(raw)
-    except Exception:
-        m = re.search(r"\{.*\}", raw, re.S)
-        if m:
-            return json.loads(re.sub(r",\s*([}\]])", r"\1", m.group(0)))
-        raise ValueError("unparseable JSON from model: " + raw[:150])
+        data = json.loads(text, object_pairs_hook=_ObjectPairs, parse_constant=_Constant)
+    except (ValueError, RecursionError) as exc:
+        raise ModelOutputError(f"$: invalid JSON: {exc}") from None
+
+    def unpack(value, path):
+        if isinstance(value, _Constant):
+            raise ModelOutputError(f"{path}: invalid JSON constant {value}")
+        if isinstance(value, _ObjectPairs):
+            out = {}
+            for key, item in value:
+                loc = f"{path}.{key}"
+                if key in out:
+                    raise ModelOutputError(f"{loc}: duplicate key")
+                out[key] = unpack(item, loc)
+            return out
+        if isinstance(value, list):
+            return [unpack(v, f"{path}[{i}]") for i, v in enumerate(value)]
+        return value
+    try:
+        data = unpack(data, "$")
+    except RecursionError:
+        raise ModelOutputError("$: JSON nesting too deep") from None
+    if not isinstance(data, dict):
+        raise ModelOutputError("$: expected one JSON object")
+    return data
+
+
+def _typed(tp, value, path="$"):
+    if is_dataclass(tp):
+        if not isinstance(value, dict):
+            raise ModelOutputError(f"{path}: expected object")
+        hints = get_type_hints(tp)
+        for key in value:
+            if key not in hints:
+                raise ModelOutputError(f"{path}.{key}: unknown field")
+        result = {}
+        for field in fields(tp):
+            loc = f"{path}.{field.name}"
+            if field.name not in value:
+                raise ModelOutputError(f"{loc}: missing field")
+            result[field.name] = _typed(hints[field.name], value[field.name], loc)
+        return tp(**result)
+    if get_origin(tp) is tuple:
+        if not isinstance(value, list):
+            raise ModelOutputError(f"{path}: expected array")
+        return tuple(_typed(get_args(tp)[0], v, f"{path}[{i}]") for i, v in enumerate(value))
+    if tp is float:
+        if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+            raise ModelOutputError(f"{path}: expected finite number")
+    elif type(value) is not tp:
+        raise ModelOutputError(f"{path}: expected {tp.__name__}")
+    return value
+
+
+def parse_plan(raw: str, *, total_words=None, minutes=0, fidelity=None, fmt=None,
+               beat_lo=None, beat_hi=None, cooldown=()) -> Plan:
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
+    plan = _typed(Plan, _decode_model(raw))
+    if not plan.beats:
+        raise ModelOutputError("$.beats: at least one beat required")
+    seen = set()
+    for i, beat in enumerate(plan.beats):
+        path = f"$.beats[{i}]"
+        if beat.id <= 0 or beat.id in seen:
+            raise ModelOutputError(f"{path}.id: expected unique positive integer")
+        seen.add(beat.id)
+        if beat.word_budget <= 0:
+            raise ModelOutputError(f"{path}.word_budget: expected positive budget")
+        if not beat.title.strip():
+            raise ModelOutputError(f"{path}.title: expected non-empty title")
+        if minutes >= 40 and not 450 <= beat.word_budget <= 650:
+            raise ModelOutputError(f"{path}.word_budget: long-form beats require 450–650 words")
+        if minutes >= 40 and beat.recap:
+            raise ModelOutputError(f"{path}.recap: explicit recap segments forbidden")
+        if fmt == "brief" and beat.word_budget >= 300:
+            raise ModelOutputError(f"{path}.word_budget: brief beats must be below 300 words")
+    if plan.beats[0].id != 1:
+        raise ModelOutputError("$.beats[0].id: cold open must be beat 1")
+    if total_words is not None and abs(sum(b.word_budget for b in plan.beats) - total_words) > total_words * 0.1:
+        raise ModelOutputError("$.beats: budget sum must be within 10% of target")
+    if minutes >= 40 and beat_lo is not None and not beat_lo <= len(plan.beats) <= beat_hi:
+        raise ModelOutputError("$.beats: long-form beat count outside requested range")
+    if plan.format not in FORMAT_SPECS:
+        raise ModelOutputError("$.format: unknown show format")
+    if plan.hook_function not in HOOK_FUNCTIONS or plan.hook_function in cooldown:
+        raise ModelOutputError("$.hook_function: unknown or cooling-down hook")
+    if fmt is not None and plan.format != fmt:
+        raise ModelOutputError("$.format: does not match requested format")
+    for name in ("consequence_leitmotif", "dramatized_detail", "editorial_verdict"):
+        value = getattr(plan, name)
+        if fidelity == "sanitized" and value:
+            raise ModelOutputError(f"$.{name}: must be empty in sanitized mode")
+        if fidelity == "uncanny" and not value.strip():
+            raise ModelOutputError(f"$.{name}: must be populated in uncanny mode")
+    return plan
+
+
+def parse_judge(raw: str, candidate_count: int) -> JudgeVerdict:
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
+    verdict = _typed(JudgeVerdict, _decode_model(raw))
+    if not 1 <= verdict.pick <= candidate_count:
+        raise ModelOutputError("$.pick: outside candidate range")
+    if not verdict.why.strip():
+        raise ModelOutputError("$.why: expected non-empty reason")
+    if len(verdict.scores) != candidate_count:
+        raise ModelOutputError("$.scores: expected one score per candidate")
+    seen = set()
+    for i, score in enumerate(verdict.scores):
+        path = f"$.scores[{i}]"
+        if not 1 <= score.candidate <= candidate_count or score.candidate in seen:
+            raise ModelOutputError(f"{path}.candidate: invalid or duplicate candidate")
+        seen.add(score.candidate)
+        names = ("hook", "analogy", "leitmotif", "thesis", "architecture")
+        for name in names:
+            if not 0 <= getattr(score, name) <= 10:
+                raise ModelOutputError(f"{path}.{name}: expected score 0–10")
+        if not 0 <= score.total <= 50 or not math.isclose(
+                score.total, sum(getattr(score, n) for n in names), abs_tol=1e-6):
+            raise ModelOutputError(f"{path}.total: must equal sum of five scores")
+    return verdict
+
+
+def parse_critic(raw: str) -> CriticVerdict:
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
+    data = _decode_model(raw)
+    # `pass` is a Python keyword: validate wire names before mapping it.
+    for key in data:
+        if key not in ("pass", "directives"):
+            raise ModelOutputError(f"$.{key}: unknown field")
+    for key in ("pass", "directives"):
+        if key not in data:
+            raise ModelOutputError(f"$.{key}: missing field")
+    return CriticVerdict(_typed(bool, data["pass"], "$.pass"),
+                         _typed(tuple[str, ...], data["directives"], "$.directives"))
+
+
+def _model_json(value, **kwargs):
+    return json.dumps(value, default=lambda v: asdict(v), **kwargs)
+
 
 def chunks(seq, n):
     for i in range(0, len(seq), n):
@@ -1032,10 +1324,11 @@ def _evidence_pass(run_dir: Path, fact_sheet: str, script: str,
     fact sheet. Writes evidence.json (+ rtm.md, + evidence_selection.json when
     the claim count is small enough for the submodular planner). Hallucination
     gates (orphan numbers, fabricated IDs, planned-coverage) are logged as
-    warnings; returns (summary | None, strict_fail: bool)."""
+    warnings; returns (summary | None, strict_fail: bool).
+    """
     bind_contextvars(stage="evidence")
     try:
-        import evidence_layer as EV          # sidecar, imported only when asked
+        import evidence_layer as EV          # sidecar shared with extraction
     except Exception as e:
         log.warning("evidence.unavailable", err=str(e))
         return None, False
@@ -1077,6 +1370,9 @@ def _evidence_pass(run_dir: Path, fact_sheet: str, script: str,
     return summary, bool(strict and fails)
 
 def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
     rng = random.Random(ep_seed)
     seed = {"opener": rng.choice(["A", "B"]),
             "analyst_energy": rng.choice(ANALYST_ENERGIES),
@@ -1122,7 +1418,10 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
         log.info("extract.supplied", path=cfg.fact_sheet_path, chars=len(fact_sheet))
     else:
         log.info("extract.start", sources=len(sources))
-        fact_sheet = extract_fact_sheet(llm, sources, cfg)
+        try:
+            fact_sheet = extract_fact_sheet(llm, sources, cfg)
+        except ModelOutputError as exc:
+            raise SystemExit(f"pass 1 EXTRACT: {exc}") from None
     _artifact(run_dir, "fact_sheet.md", fact_sheet, arts, pass_="extract")
     terms = coined_terms(fact_sheet)
     if terms:
@@ -1140,43 +1439,51 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
         .replace("{total_words}", str(total_words)))
     cands = []
     for k in range(max(cfg.plan_candidates, 1)):
-        raw = llm.complete(plan_sys, PROMPTS["plan_user"].format(
-            fact_sheet=fact_sheet, minutes=minutes, total_words=total_words,
-            fmt=cfg.fmt, focus=cfg.focus, language_name=loc["language_name"],
-            novelty=ledger.novelty_block()), 1.0, 8000)
         try:
-            cands.append(parse_json_lenient(raw))
-        except Exception as e:
+            raw = llm.complete(plan_sys, PROMPTS["plan_user"].format(
+                fact_sheet=fact_sheet, minutes=minutes, total_words=total_words,
+                fmt=cfg.fmt, focus=cfg.focus, language_name=loc["language_name"],
+                novelty=ledger.novelty_block()), 1.0, 8000)
+            cands.append(parse_plan(raw, total_words=total_words, minutes=minutes,
+                                    fidelity=cfg.fidelity, fmt=cfg.fmt,
+                                    beat_lo=beat_lo, beat_hi=beat_hi,
+                                    cooldown=ledger._recent("hook_function", 3)))
+        except ModelOutputError as e:
             log.warning("plan.candidate_unparseable", candidate=k + 1,
                         err=str(e)[:120])
     if not cands:
         sys.exit("pass 2 PLAN: all candidates failed to parse (try re-running)")
-    # Persist ALL candidates, not just the winner — the discarded ones were
-    # previously lost between the plan and script passes.
+    # Persist every validated candidate, including those the judge does not pick.
     _artifact(run_dir, "plan_candidates.json",
-              json.dumps(cands, indent=2, ensure_ascii=False), arts,
+              _model_json(cands, indent=2, ensure_ascii=False), arts,
               pass_="plan", n=len(cands))
     if len(cands) > 1:
         blob = "\n\n".join(f"CANDIDATE {i+1}:\n" +
-                             json.dumps(c, indent=2, ensure_ascii=False)
+                             _model_json(c, indent=2, ensure_ascii=False)
                              for i, c in enumerate(cands))
-        vraw = llm.complete(PROMPTS["judge_system"],
-            PROMPTS["judge_user"].format(fact_sheet=fact_sheet, cands=blob),
-            0.3, 900)
-        verdict = parse_json_lenient(vraw)
-        plan = cands[max(0, min(len(cands) - 1, int(verdict.get("pick", 1)) - 1))]
-        _artifact(run_dir, "plan_scores.json",
-                  json.dumps(verdict, indent=2, ensure_ascii=False), arts,
-                  pass_="plan")
-        log.info("plan.judged", pick=verdict.get("pick"),
-                 why=str(verdict.get("why", ""))[:120])
+        try:
+            vraw = llm.complete(PROMPTS["judge_system"],
+                PROMPTS["judge_user"].format(fact_sheet=fact_sheet, cands=blob),
+                0.3, 900)
+            verdict = parse_judge(vraw, len(cands))
+        except ModelOutputError as exc:
+            plan = cands[0]
+            log.warning("plan.judge_invalid", err=str(exc), fallback_candidate=1)
+            _artifact(run_dir, "plan_scores.json",
+                      json.dumps({"error": str(exc), "fallback_candidate": 1}), arts,
+                      pass_="plan")
+        else:
+            plan = cands[verdict.pick - 1]
+            _artifact(run_dir, "plan_scores.json", _model_json(verdict, indent=2),
+                      arts, pass_="plan")
+            log.info("plan.judged", pick=verdict.pick, why=verdict.why)
     else:
         plan = cands[0]
-    _artifact(run_dir, "plan.json", json.dumps(plan, indent=2, ensure_ascii=False),
-              arts, pass_="plan", beats=len(plan["beats"]))
+    _artifact(run_dir, "plan.json", _model_json(plan, indent=2, ensure_ascii=False),
+              arts, pass_="plan", beats=len(plan.beats))
 
     bind_contextvars(stage="script")
-    log.info("script.start", beats=len(plan["beats"]), room=cfg.room)
+    log.info("script.start", beats=len(plan.beats), room=cfg.room)
     sys_prompt = PROMPTS["script_system"].format(
         style_contract=style, fidelity=fid["contract_extra"])
     agendas = _agendas(seed, plan)
@@ -1193,16 +1500,22 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
         # never loses completed script work. Removed once script.txt is final.
         (run_dir / "script.partial.txt").write_text("\n".join(lines))
 
-    beats = plan["beats"]
+    def write_beat(beat):
+        try:
+            return _write_beat(llm, cfg, plan, fact_sheet, beat, lines, **ctx)
+        except ModelOutputError as exc:
+            raise SystemExit(f"pass 3 SCRIPT beat {beat.id} ({beat.title}): {exc}") from None
+
+    beats = plan.beats
     body, outro = (beats[:-1], beats[-1]) if len(beats) > 1 else (beats, None)
     for bn, beat in enumerate(body, 1):
-        with bound_contextvars(beat=beat["id"]):
-            log.info("beat.start", n=bn, of=len(body), title=beat.get("title", ""),
-                     word_budget=beat.get("word_budget"))
-            bl = _write_beat(llm, cfg, plan, fact_sheet, beat, lines, **ctx)
+        with bound_contextvars(beat=beat.id):
+            log.info("beat.start", n=bn, of=len(body), title=beat.title,
+                     word_budget=beat.word_budget)
+            bl = write_beat(beat)
             lines += bl
             _checkpoint()
-            log.info("beat.done", beat=beat["id"], words=_script_word_count(bl),
+            log.info("beat.done", beat=beat.id, words=_script_word_count(bl),
                      running_words=_script_word_count(lines))
 
     # LENGTH FLOOR: never ship short. If the body (plus the reserved outro
@@ -1211,32 +1524,32 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
     # the floor or the safety cap trips. The outro is written LAST so the recap
     # and sign-off stay at the very end.
     floor_words = int(floor_min * WPM)
-    outro_budget = outro.get("word_budget", 0) if outro else 0
-    ext_id = max((b.get("id", 0) for b in beats), default=0) + 1
+    outro_budget = outro.word_budget if outro else 0
+    ext_id = max((b.id for b in beats), default=0) + 1
     ext_n = 0
     while (_script_word_count(lines) + outro_budget < floor_words
            and ext_n < MAX_EXTENSION_BEATS):
         ext_n += 1
         deficit = floor_words - outro_budget - _script_word_count(lines)
-        ext_beat = {"id": ext_id, "title": f"Deep-exploration act {ext_n}",
-                    "goal": ("ADDITIVE deep-exploration beat: open ONE substantive "
+        ext_beat = Beat(id=ext_id, title=f"Deep-exploration act {ext_n}",
+                    goal=("ADDITIVE deep-exploration beat: open ONE substantive "
                              "subtopic from the fact sheet NOT yet covered above "
                              "(new mechanism, tier, threshold, scenario, or tension). "
                              "Sustain the central metaphor; NO recap, NO closing or "
                              "sign-off language — the episode continues after this."),
-                    "fact_ids": "", "word_budget": max(320, min(650, deficit)),
-                    "recap": False}
+                    fact_ids="", word_budget=max(320, min(650, deficit)),
+                    recap=False)
         log.info("script.extend", ext_beat=ext_n, have_words=_script_word_count(lines),
-                 need_words=floor_words - outro_budget, budget=ext_beat["word_budget"])
-        with bound_contextvars(beat=ext_beat["id"]):
-            lines += _write_beat(llm, cfg, plan, fact_sheet, ext_beat, lines, **ctx)
+                 need_words=floor_words - outro_budget, budget=ext_beat.word_budget)
+        with bound_contextvars(beat=ext_beat.id):
+            lines += write_beat(ext_beat)
             _checkpoint()
         ext_id += 1
     if outro:
-        with bound_contextvars(beat=outro["id"]):
-            log.info("beat.start", title=outro.get("title", ""), outro=True,
-                     word_budget=outro.get("word_budget"))
-            lines += _write_beat(llm, cfg, plan, fact_sheet, outro, lines, **ctx)
+        with bound_contextvars(beat=outro.id):
+            log.info("beat.start", title=outro.title, outro=True,
+                     word_budget=outro.word_budget)
+            lines += write_beat(outro)
             _checkpoint()
     if _script_word_count(lines) < floor_words:
         log.warning("script.under_floor", words=_script_word_count(lines),
@@ -1248,12 +1561,19 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
                  chunks=(len(lines) + CHUNK_TURNS - 1) // CHUNK_TURNS)
         revised = []
         for ch in chunks(lines, CHUNK_TURNS):
-            out = llm.complete(PROMPTS["critique_system"].format(
-                style_contract=style, fidelity=fid["contract_extra"]),
-                PROMPTS["critique_user"].format(fact_sheet=fact_sheet,
-                    plan=json.dumps(plan, indent=2, ensure_ascii=False),
-                    script="\n".join(ch)), 0.4, len(ch) * 60 + 800)
-            revised += [l for l in out.splitlines() if re.match(r"^[AB]: ", l)]
+            try:
+                out = llm.complete(PROMPTS["critique_system"].format(
+                    style_contract=style, fidelity=fid["contract_extra"]),
+                    PROMPTS["critique_user"].format(fact_sheet=fact_sheet,
+                        plan=_model_json(plan, indent=2, ensure_ascii=False),
+                        script="\n".join(ch)), 0.4, len(ch) * 60 + 800)
+                kept = _render_dialogue(parse_dialogue(out))
+                if len(kept) < PERFORM_RETENTION_MIN * len(ch):
+                    raise ModelOutputError("critique: under retention")
+            except ModelOutputError as exc:
+                log.warning("critique.kept_original", err=str(exc), in_turns=len(ch))
+                kept = ch
+            revised += kept
         lines = revised
     script = "\n".join(lines)
     _artifact(run_dir, "script.txt", script, arts, pass_="script",
@@ -1265,19 +1585,19 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
              chunks=(len(lines) + PERFORM_CHUNK - 1) // PERFORM_CHUNK)
     performed, abridged = [], 0
     for ch in chunks(lines, PERFORM_CHUNK):
-        out = llm.complete(PROMPTS["perform_system"],
-            PROMPTS["perform_user"].format(script="\n".join(ch)), 0.7,
-            len(ch) * 70 + 800)
-        kept = [l for l in out.splitlines() if re.match(r"^[AB]:", l)]
-        # The perform layer must RE-EMIT, not summarize. If it dropped turns,
-        # keep the original chunk verbatim so the TTS bundle never loses content.
-        if len(kept) < PERFORM_RETENTION_MIN * len(ch):
+        try:
+            out = llm.complete(PROMPTS["perform_system"],
+                PROMPTS["perform_user"].format(script="\n".join(ch)), 0.7,
+                len(ch) * 70 + 800)
+            kept = _render_dialogue(parse_dialogue(out))
+            if len(kept) < PERFORM_RETENTION_MIN * len(ch):
+                raise ModelOutputError("perform: under retention")
+        except ModelOutputError as exc:
             abridged += 1
-            log.warning("perform.abridged", in_turns=len(ch),
-                        out_turns=len(kept), action="kept_original")
-            performed.append("\n".join(ch))
-        else:
-            performed.append(out)
+            log.warning("perform.abridged", in_turns=len(ch), err=str(exc),
+                        action="kept_original")
+            kept = ch
+        performed.append("\n".join(kept))
     if abridged:
         log.warning("perform.retention_guard", chunks_kept_original=abridged)
     performed_text = "\n".join(performed)
@@ -1318,7 +1638,7 @@ def run_episode(sources, cfg: Config, llm: LLM, ledger: Ledger, ep_seed: int):
                    "fidelity": cfg.fidelity, "lang": cfg.lang,
                    "plan_candidates": cfg.plan_candidates, **seed},
         "result": {"words": words_final, "est_min": est_min,
-                   "beats": len(plan["beats"])},
+                   "beats": len(plan.beats)},
         "artifacts": arts,
     }
     if ev_summary:
@@ -1350,27 +1670,25 @@ def _tts_export(performed_text, outdir, plan, seed):
     """Dialogue-TTS hand-off using [S1]/[S2] speaker tags and (nonverbal)
     parentheticals — the convention consumed by Dia / MOSS-TTSD-class models —
     plus a voice_direction.json for instruction-following TTS (CosyVoice2
-    class), per PodAgent's LLM-guided-style finding."""
+    class), per PodAgent's LLM-guided-style finding.
+    """
     lines = []
-    for l in performed_text.splitlines():
-        m = re.match(r"^([AB]): ?(.*)", l)
-        if not m:
-            continue
-        tag = "[S1]" if m.group(1) == "A" else "[S2]"
-        lines.append(f"{tag} " + m.group(2).replace("<pause>", "(pause)"))
+    for turn in parse_dialogue(performed_text):
+        tag = "[S1]" if turn.speaker == "A" else "[S2]"
+        lines.append(f"{tag} " + turn.text.replace("<pause>", "(pause)"))
     (outdir / "tts_script.txt").write_text("\n".join(lines))
     direction = {
         "S1": {"host": "A", "role": "framer/guide",
                "style": "warm, curious, conversational; carries questions"},
         "S2": {"host": "B", "role": "expert/analyst",
                "style": f"{seed['analyst_energy']}; precise, savoring detail"},
-        "episode_tone": plan.get("tone_notes", ""),
+        "episode_tone": plan.tone_notes,
         "nonverbal_convention": "(laughs) (pause) (sighs) inline, Dia-style",
-        "beats": [{"id": b["id"], "title": b["title"],
+        "beats": [{"id": b.id, "title": b.title,
                    "style_hint": ("build energy" if i == 0 else
-                                  "reflective, landing" if i == len(plan["beats"]) - 1
+                                  "reflective, landing" if i == len(plan.beats) - 1
                                   else "engaged, driving")}
-                  for i, b in enumerate(plan["beats"])],
+                  for i, b in enumerate(plan.beats)],
     }
     (outdir / "voice_direction.json").write_text(
         json.dumps(direction, indent=2, ensure_ascii=False))
@@ -1390,72 +1708,93 @@ def _agendas(seed, plan):
         "per act mount a devil's-advocate pushback before being convinced by "
         "a named rationale. Almost never ask questions. React to your "
         "partner's actual words.")}
-    if plan.get("tone_notes"):
+    if plan.tone_notes:
         for h in ag:
-            ag[h] += " Episode tension: " + str(plan["tone_notes"])
+            ag[h] += " Episode tension: " + str(plan.tone_notes)
     return ag
 
 def _duo_beat(llm, plan, fact_sheet, beat, lines, host_sys, seed):
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
     beat_lines, words = [], 0
     speaker = seed["opener"] if not lines else (
         "B" if lines[-1].startswith("A") else "A")
-    cap = max(6, beat["word_budget"] // 12)
+    cap = max(6, beat.word_budget // 12)
     for _ in range(cap):
-        remaining = beat["word_budget"] - words
+        remaining = beat.word_budget - words
         if remaining < 25:
             break
         tail = "\n".join((lines + beat_lines)[-16:]) or "(episode start)"
-        out = llm.complete(host_sys[speaker], PROMPTS["host_user"].format(
-            plan=json.dumps(plan, indent=2, ensure_ascii=False),
-            fact_sheet=fact_sheet, beat_id=beat["id"],
-            beat_title=beat["title"], beat_goal=beat.get("goal", ""),
-            remaining=remaining, tail=tail), 0.9, 260)
-        turn = next((l for l in out.splitlines()
-                     if re.match(rf"^{speaker}: ", l)), None)
-        if not turn:
-            words_ = out.strip().splitlines()[0].split()
-            turn = f"{speaker}: " + " ".join(words_[:40])
+        for attempt in range(2):
+            try:
+                out = llm.complete(host_sys[speaker], PROMPTS["host_user"].format(
+                    plan=_model_json(plan, indent=2, ensure_ascii=False),
+                    fact_sheet=fact_sheet, beat_id=beat.id,
+                    beat_title=beat.title, beat_goal=beat.goal,
+                    remaining=remaining, tail=tail), 0.9, 260)
+                turns = parse_dialogue(out, speakers=(speaker,))
+                if len(turns) != 1:
+                    raise ModelOutputError("duo: expected exactly one turn")
+                turn = _render_dialogue(turns)[0]
+                break
+            except ModelOutputError as exc:
+                log.warning("duo.turn_invalid", speaker=speaker, attempt=attempt + 1, err=str(exc))
+                if attempt == 1:
+                    raise
         beat_lines.append(turn)
         words += len(turn.split()) - 1
         speaker = "B" if speaker == "A" else "A"
+    if not beat_lines:
+        raise ModelOutputError("duo: empty beat (budget below minimum turn size)")
     return beat_lines
 
 def _podagent_beat(llm, plan, fact_sheet, beat, lines, agendas, style, fid, spec):
     """Host-Guest-Writer pattern (PodAgent, ACL 2025): each host drafts a
-    private brief for the beat; a Writer agent weaves them into dialogue."""
+    private brief for the beat; a Writer agent weaves them into dialogue.
+
+    ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly.
+    """
     tail = "\n".join(lines[-14:]) or "(episode start)"
     briefs = {}
     for h in "AB":
-        briefs[h] = llm.complete(
+        raw = llm.complete(
             PROMPTS["brief_system"].format(label=h, agenda=agendas[h]),
             PROMPTS["brief_user"].format(
-                plan=json.dumps(plan, indent=2, ensure_ascii=False),
-                fact_sheet=fact_sheet, beat_id=beat["id"],
-                beat_title=beat["title"], beat_goal=beat.get("goal", ""),
-                word_budget=beat["word_budget"], tail=tail), 0.9, 350)
+                plan=_model_json(plan, indent=2, ensure_ascii=False),
+                fact_sheet=fact_sheet, beat_id=beat.id,
+                beat_title=beat.title, beat_goal=beat.goal,
+                word_budget=beat.word_budget, tail=tail), 0.9, 350)
+        briefs[h] = _parse_brief(raw, h)
     out = llm.complete(
         PROMPTS["weaver_system"].format(style_contract=style,
             fidelity=fid["contract_extra"],
             script_delta=spec.get("script_delta", "")),
         PROMPTS["weaver_user"].format(
-            plan=json.dumps(plan, indent=2, ensure_ascii=False),
-            fact_sheet=fact_sheet, tail=tail, beat_id=beat["id"],
-            beat_title=beat["title"], word_budget=beat["word_budget"],
-            brief_a=briefs["A"], brief_b=briefs["B"]),
-        0.85, min(8000, int(beat["word_budget"] * 2.2) + 400))
-    return [l for l in out.splitlines() if re.match(r"^[AB]: ", l)]
+            plan=_model_json(plan, indent=2, ensure_ascii=False),
+            fact_sheet=fact_sheet, tail=tail, beat_id=beat.id,
+            beat_title=beat.title, word_budget=beat.word_budget,
+            brief_a=briefs["A"].text, brief_b=briefs["B"].text),
+        0.85, min(8000, int(beat.word_budget * 2.2) + 400))
+    return _render_dialogue(parse_dialogue(out))
 
 def _beat_critic(llm, plan, fact_sheet, beat, beat_lines):
-    raw = llm.complete(PROMPTS["beat_critic_system"],
-        PROMPTS["beat_critic_user"].format(
-            plan=json.dumps(plan, indent=2, ensure_ascii=False),
-            fact_sheet=fact_sheet, beat_id=beat["id"],
-            beat="\n".join(beat_lines)), 0.3, 700)
+    """ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly."""
     try:
-        v = parse_json_lenient(raw)
-        return bool(v.get("pass")), [str(d) for d in v.get("directives", [])][:5]
-    except Exception:
-        return True, []
+        raw = llm.complete(PROMPTS["beat_critic_system"],
+            PROMPTS["beat_critic_user"].format(
+                plan=_model_json(plan, indent=2, ensure_ascii=False),
+                fact_sheet=fact_sheet, beat_id=beat.id,
+                beat="\n".join(beat_lines)), 0.3, 700)
+        verdict = parse_critic(raw)
+    except ModelOutputError as exc:
+        log.warning("beat.critic_invalid", err=str(exc), action="failed_critique")
+        return False, []
+    return verdict.passed, list(verdict.directives)
 
 def _script_word_count(lines):
     """Spoken words only (speaker labels excluded) — the basis for runtime≈words/WPM."""
@@ -1465,33 +1804,48 @@ def _script_word_count(lines):
 def _write_beat(llm, cfg, plan, fact_sheet, beat, lines, *, host_sys, agendas,
                 style, fid, spec, seed, sys_prompt):
     """Generate one beat via the configured room, gated by up to 2 critic passes.
-    Returns the beat's dialogue lines (does not mutate `lines`)."""
-    beat_lines = []
+    Returns the beat's dialogue lines (does not mutate `lines`).
+
+    ARCHITECTURAL REQUIREMENT: LLMs will always produce some form of error.
+    Absence of output verification is a design defect, not a runtime bug.
+    All LLM output must be treated as untrusted and validated explicitly.
+    """
     for attempt in range(2):
-        if cfg.room == "duo":
-            beat_lines = _duo_beat(llm, plan, fact_sheet, beat, lines, host_sys, seed)
-        elif cfg.room == "podagent":
-            beat_lines = _podagent_beat(llm, plan, fact_sheet, beat, lines,
-                                        agendas, style, fid, spec)
+        try:
+            if cfg.room == "duo":
+                beat_lines = _duo_beat(llm, plan, fact_sheet, beat, lines, host_sys, seed)
+            elif cfg.room == "podagent":
+                beat_lines = _podagent_beat(llm, plan, fact_sheet, beat, lines,
+                                            agendas, style, fid, spec)
+            else:
+                tail = "\n".join(lines[-12:]) or "(episode start)"
+                out = llm.complete(sys_prompt, PROMPTS["script_user"].format(
+                    plan=_model_json(plan, indent=2, ensure_ascii=False),
+                    fact_sheet=fact_sheet, tail=tail, beat_id=beat.id,
+                    beat_title=beat.title, word_budget=beat.word_budget) +
+                    f"\nBEAT GOAL: {beat.goal}",
+                    0.9, min(8000, int(beat.word_budget * 2.2) + 400))
+                beat_lines = _render_dialogue(parse_dialogue(out))
+        except ModelOutputError as exc:
+            log.warning("beat.output_invalid", beat=beat.id, attempt=attempt + 1,
+                        err=str(exc), action="failed_critique")
+            # Duo already retried the failing turn; do not multiply that bound.
+            if attempt == 1 or cfg.room == "duo":
+                raise
+            directives = [str(exc)]
         else:
-            tail = "\n".join(lines[-12:]) or "(episode start)"
-            out = llm.complete(sys_prompt, PROMPTS["script_user"].format(
-                plan=json.dumps(plan, indent=2, ensure_ascii=False),
-                fact_sheet=fact_sheet, tail=tail, beat_id=beat["id"],
-                beat_title=beat["title"], word_budget=beat["word_budget"]),
-                0.9, min(8000, int(beat["word_budget"] * 2.2) + 400))
-            beat_lines = [l for l in out.splitlines() if re.match(r"^[AB]: ", l)]
-        ok, directives = _beat_critic(llm, plan, fact_sheet, beat, beat_lines)
-        if ok or attempt == 1:
-            if not ok:
-                log.warning("beat.ship_with_open_notes", beat=beat["id"],
-                            directives=directives[:3])
-            return beat_lines
-        log.info("beat.critic_fail", beat=beat["id"], attempt=attempt + 1,
-                 directives=directives[:3])
-        beat = dict(beat, goal=beat.get("goal", "") +
-                    " | CRITIC DIRECTIVES: " + "; ".join(directives))
-    return beat_lines
+            ok, directives = _beat_critic(llm, plan, fact_sheet, beat, beat_lines)
+            if ok or attempt == 1:
+                if not ok:
+                    log.warning("beat.ship_with_open_notes", beat=beat.id,
+                                directives=directives[:3])
+                return beat_lines
+            log.info("beat.critic_fail", beat=beat.id, attempt=attempt + 1,
+                     directives=directives[:3])
+        if directives:
+            beat = replace(beat, goal=beat.goal +
+                        " | CRITIC DIRECTIVES: " + "; ".join(directives))
+    raise ModelOutputError("beat: no valid dialogue")
 
 # ---------------------------------------------------------------------------
 # Style lint (per-episode)
@@ -1542,7 +1896,7 @@ def _question_asymmetry(turns):
 def lint_script(script, minutes, fmt, plan=None, terms=None,
                 fidelity="sanitized", loc=None):
     loc = loc or LOCALES["en"]
-    turns = [l for l in script.splitlines() if re.match(r"^[AB]: ", l)]
+    turns = _render_dialogue(parse_dialogue(script))
     n = max(len(turns), 1)
     short = sum(1 for t in turns
                 if len(re.findall(r"[\w'À-ú]+", t.split(":", 1)[1])) <= 4)
@@ -1568,8 +1922,8 @@ def lint_script(script, minutes, fmt, plan=None, terms=None,
     if terms:
         r["coined_terms"] = {t: ("present" if re.search(re.escape(t), script, re.I)
                                  else "MISSING") for t in terms}
-    if plan and plan.get("central_metaphor"):
-        words = re.findall(r"[\wÀ-ú]+", plan["central_metaphor"])
+    if plan and plan.central_metaphor:
+        words = re.findall(r"[\wÀ-ú]+", plan.central_metaphor)
         key = max(words, key=len) if words else ""
         r["metaphor_callback"] = bool(key) and bool(
             re.search(re.escape(key), "\n".join(turns[-10:]), re.I))
@@ -1583,7 +1937,7 @@ def lint_script(script, minutes, fmt, plan=None, terms=None,
             r" (?:compounding )?(?:error|flaw|mistake|problem|erro|falha)",
             script, re.I)))
     if fidelity == "uncanny":
-        lm = (plan or {}).get("consequence_leitmotif", "")
+        lm = plan.consequence_leitmotif if plan else ""
         toks = re.findall(r"\$?[\d,]+|\w{7,}", lm)
         key = max(toks, key=len) if toks else ""
         head = "\n".join(turns[: max(3, n // 5)])
