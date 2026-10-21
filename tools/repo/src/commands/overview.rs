@@ -72,7 +72,9 @@ pub fn ensure_repo_dirs(repo_root: &std::path::Path) {
     }
 
     let keep = storage_dir.join(".keep");
-    if !keep.exists() && let Err(e) = std::fs::write(&keep, "") {
+    if !keep.exists()
+        && let Err(e) = std::fs::write(&keep, "")
+    {
         eprintln!("Warning: could not write {}: {e}", keep.display());
     }
 }

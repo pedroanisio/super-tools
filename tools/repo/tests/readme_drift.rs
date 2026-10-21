@@ -218,7 +218,12 @@ fn undeclared_config_keys_finds_misspelled_keys_and_tables() {
         undeclared_config_keys(example),
         ["plugin", "plugins.extra_pathz"]
     );
-    assert!(undeclared_config_keys("[hooks]\nenabled = true\ntimeout = 5\nskip_in_ci = false\n[check]\nfail_on = \"warn\"\n").is_empty());
+    assert_eq!(
+        undeclared_config_keys(
+            "[hooks]\nenabled = true\ntimeout = 5\nskip_in_ci = false\n[check]\nfail_on = \"warn\"\n"
+        ),
+        [] as [String; 0]
+    );
 }
 
 #[test]

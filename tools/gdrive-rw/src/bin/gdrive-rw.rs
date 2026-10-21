@@ -51,7 +51,8 @@ fn rt(e: DriveError) -> Fail {
 }
 
 fn need(it: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, Fail> {
-    it.next().ok_or_else(|| Fail::Usage(format!("{flag} needs a value")))
+    it.next()
+        .ok_or_else(|| Fail::Usage(format!("{flag} needs a value")))
 }
 
 fn print_json<T: serde::Serialize>(v: &T) -> Result<(), Fail> {
@@ -94,7 +95,9 @@ async fn build_client() -> Result<DriveClient, Fail> {
         std::env::var("GDRIVE_REFRESH_TOKEN"),
     ) {
         eprintln!("gdrive-rw: auth via refresh token");
-        return Ok(DriveClient::new(Authenticator::refresh_token(id, secret, token)));
+        return Ok(DriveClient::new(Authenticator::refresh_token(
+            id, secret, token,
+        )));
     }
     if let Ok(token) = std::env::var("GDRIVE_TOKEN") {
         eprintln!("gdrive-rw: auth via static token");
@@ -167,7 +170,11 @@ async fn cmd_download(args: Vec<String>) -> Result<ExitCode, Fail> {
         }
     }
     let id = one_positional(&pos, "download", "<file-id>")?;
-    let bytes = build_client().await?.download_bytes(&id).await.map_err(rt)?;
+    let bytes = build_client()
+        .await?
+        .download_bytes(&id)
+        .await
+        .map_err(rt)?;
     emit_bytes(bytes.as_ref(), out.as_deref())?;
     Ok(ExitCode::SUCCESS)
 }

@@ -133,11 +133,7 @@ pub fn to_xml(r: &Resource) -> Result<String, quick_xml::Error> {
     Ok(String::from_utf8(bytes).expect("writer produced valid UTF-8"))
 }
 
-fn simple(
-    w: &mut Writer<Cursor<Vec<u8>>>,
-    name: &str,
-    text: &str,
-) -> Result<(), quick_xml::Error> {
+fn simple(w: &mut Writer<Cursor<Vec<u8>>>, name: &str, text: &str) -> Result<(), quick_xml::Error> {
     w.write_event(Event::Start(BytesStart::new(name)))?;
     w.write_event(Event::Text(BytesText::new(text)))?;
     w.write_event(Event::End(BytesEnd::new(name)))?;

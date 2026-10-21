@@ -596,7 +596,7 @@ mod tests {
         assert_eq!(defaults.len(), DEFAULTS.len());
         for p in &defaults {
             assert!(p.builtin, "all defaults must be builtin");
-            assert!(!p.name.is_empty());
+            assert_ne!(p.name, "");
         }
     }
 

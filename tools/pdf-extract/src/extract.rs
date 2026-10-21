@@ -49,7 +49,9 @@ pub fn gather(doc: &Document, scan_pages: usize) -> Evidence {
 fn decode_pdf_string(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_be_bytes([c[0], c[1]]))
             .collect();
         return String::from_utf16_lossy(&units);
@@ -75,13 +77,19 @@ fn dict_string(dict: &lopdf::Dictionary, key: &[u8]) -> Option<String> {
 
 /// LaTeX/hyperref and template boilerplate that must not be taken as metadata.
 fn is_junk_meta(v: &str) -> bool {
-    matches!(v.trim().to_ascii_lowercase().as_str(),
-        "author" | "title" | "untitled" | "unknown" | "admin" | "user" | "()" )
+    matches!(
+        v.trim().to_ascii_lowercase().as_str(),
+        "author" | "title" | "untitled" | "unknown" | "admin" | "user" | "()"
+    )
 }
 
 fn from_docinfo(doc: &Document, ev: &mut Evidence) {
-    let Some(info_obj) = doc.trailer.get(b"Info").ok() else { return };
-    let Ok(dict) = resolve_dict(doc, info_obj) else { return };
+    let Some(info_obj) = doc.trailer.get(b"Info").ok() else {
+        return;
+    };
+    let Ok(dict) = resolve_dict(doc, info_obj) else {
+        return;
+    };
 
     if let Some(t) = dict_string(dict, b"Title").filter(|t| !is_junk_meta(t)) {
         ev.title.push((t, Source::Docinfo, 0.8));
@@ -182,8 +190,8 @@ fn from_xmp(doc: &Document, ev: &mut Evidence) {
             }
         }
     }
-    if let Some(v) = xmp_simple(&xml, "prism:publicationDate")
-        .or_else(|| xmp_simple(&xml, "xmp:CreateDate"))
+    if let Some(v) =
+        xmp_simple(&xml, "prism:publicationDate").or_else(|| xmp_simple(&xml, "xmp:CreateDate"))
     {
         if v.len() >= 4 && v[..4].chars().all(|c| c.is_ascii_digit()) {
             ev.year.push((v[..4].to_string(), Source::Xmp, 0.85));
@@ -212,10 +220,15 @@ fn xmp_packet(doc: &Document) -> Option<String> {
 
 /// First value(s) inside <tag> … rdf:li items; or the tag's own text.
 fn xmp_alt_or_seq(xml: &str, tag: &str) -> Vec<String> {
-    let block = Regex::new(&format!(r"(?s)<{tag}[^>]*>(.*?)</{tag}>", tag = regex::escape(tag)))
-        .ok()
-        .and_then(|re| re.captures(xml).map(|c| c[1].to_string()));
-    let Some(block) = block else { return Vec::new() };
+    let block = Regex::new(&format!(
+        r"(?s)<{tag}[^>]*>(.*?)</{tag}>",
+        tag = regex::escape(tag)
+    ))
+    .ok()
+    .and_then(|re| re.captures(xml).map(|c| c[1].to_string()));
+    let Some(block) = block else {
+        return Vec::new();
+    };
 
     let li_re = Regex::new(r"(?s)<rdf:li[^>]*>(.*?)</rdf:li>").unwrap();
     let items: Vec<String> = li_re
@@ -266,7 +279,9 @@ fn from_text(doc: &Document, scan_pages: usize, ev: &mut Evidence) {
     if pages.is_empty() {
         return;
     }
-    let Ok(text) = doc.extract_text(&pages) else { return };
+    let Ok(text) = doc.extract_text(&pages) else {
+        return;
+    };
     // The document's own DOI lives in the front matter; DOIs on later pages
     // are overwhelmingly citations. Scan only the first 2 pages for DOI.
     let front: Vec<u32> = pages.iter().copied().take(2).collect();
@@ -289,7 +304,8 @@ fn from_text(doc: &Document, scan_pages: usize, ev: &mut Evidence) {
     for c in isbn_re.captures_iter(&text) {
         let compact: String = c[1].chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         if compact.len() == 10 || compact.len() == 13 {
-            ev.isbn.push((compact.to_uppercase(), Source::TextScan, 0.8));
+            ev.isbn
+                .push((compact.to_uppercase(), Source::TextScan, 0.8));
         }
     }
 }
@@ -324,4 +340,15 @@ pub fn best(candidates: &[(String, Source, f32)]) -> Option<(&str, Source, f32)>
 
 pub fn prov(field: &str, v: &str, s: Source, c: f32) -> FieldProvenance {
     FieldProvenance::new(field, v, s, c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_pdf_string;
+
+    #[test]
+    fn decode_pdf_string_utf16be_odd_length_drops_trailing_byte() {
+        assert_eq!(decode_pdf_string(&[0xFE, 0xFF, 0x00, 0x41, 0xFF]), "A");
+        assert_eq!(decode_pdf_string(&[0xFE, 0xFF, 0xFF]), "");
+    }
 }

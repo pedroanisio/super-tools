@@ -79,7 +79,11 @@ fn is_enabled() -> bool {
     )
 }
 
-fn is_enabled_inner(plain_output: bool, is_terminal: bool, term_var: Option<&std::ffi::OsStr>) -> bool {
+fn is_enabled_inner(
+    plain_output: bool,
+    is_terminal: bool,
+    term_var: Option<&std::ffi::OsStr>,
+) -> bool {
     !plain_output && is_terminal && term_var != Some(std::ffi::OsStr::new("dumb"))
 }
 
@@ -118,22 +122,38 @@ mod tests {
 
     #[test]
     fn is_enabled_inner_all_conditions_met() {
-        assert!(is_enabled_inner(false, true, Some(std::ffi::OsStr::new("xterm"))));
+        assert!(is_enabled_inner(
+            false,
+            true,
+            Some(std::ffi::OsStr::new("xterm"))
+        ));
     }
 
     #[test]
     fn is_enabled_inner_plain_output_disables() {
-        assert!(!is_enabled_inner(true, true, Some(std::ffi::OsStr::new("xterm"))));
+        assert!(!is_enabled_inner(
+            true,
+            true,
+            Some(std::ffi::OsStr::new("xterm"))
+        ));
     }
 
     #[test]
     fn is_enabled_inner_not_terminal_disables() {
-        assert!(!is_enabled_inner(false, false, Some(std::ffi::OsStr::new("xterm"))));
+        assert!(!is_enabled_inner(
+            false,
+            false,
+            Some(std::ffi::OsStr::new("xterm"))
+        ));
     }
 
     #[test]
     fn is_enabled_inner_dumb_term_disables() {
-        assert!(!is_enabled_inner(false, true, Some(std::ffi::OsStr::new("dumb"))));
+        assert!(!is_enabled_inner(
+            false,
+            true,
+            Some(std::ffi::OsStr::new("dumb"))
+        ));
     }
 
     #[test]
@@ -143,17 +163,29 @@ mod tests {
 
     #[test]
     fn is_enabled_inner_all_disabled() {
-        assert!(!is_enabled_inner(true, false, Some(std::ffi::OsStr::new("dumb"))));
+        assert!(!is_enabled_inner(
+            true,
+            false,
+            Some(std::ffi::OsStr::new("dumb"))
+        ));
     }
 
     #[test]
     fn is_enabled_inner_plain_and_dumb() {
-        assert!(!is_enabled_inner(true, true, Some(std::ffi::OsStr::new("dumb"))));
+        assert!(!is_enabled_inner(
+            true,
+            true,
+            Some(std::ffi::OsStr::new("dumb"))
+        ));
     }
 
     #[test]
     fn is_enabled_inner_not_terminal_and_dumb() {
-        assert!(!is_enabled_inner(false, false, Some(std::ffi::OsStr::new("dumb"))));
+        assert!(!is_enabled_inner(
+            false,
+            false,
+            Some(std::ffi::OsStr::new("dumb"))
+        ));
     }
 
     #[test]

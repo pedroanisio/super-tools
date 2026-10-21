@@ -46,10 +46,16 @@ pub struct Identifier {
 
 impl Identifier {
     pub fn doi(value: impl Into<String>) -> Self {
-        Self { value: value.into(), identifier_type: "DOI" }
+        Self {
+            value: value.into(),
+            identifier_type: "DOI",
+        }
     }
     pub fn missing() -> Self {
-        Self { value: UNAV.into(), identifier_type: "DOI" }
+        Self {
+            value: UNAV.into(),
+            identifier_type: "DOI",
+        }
     }
 }
 
@@ -82,7 +88,12 @@ impl Creator {
         }
     }
     pub fn unknown() -> Self {
-        Self { name: UNAV.into(), name_type: None, given_name: None, family_name: None }
+        Self {
+            name: UNAV.into(),
+            name_type: None,
+            given_name: None,
+            family_name: None,
+        }
     }
 }
 

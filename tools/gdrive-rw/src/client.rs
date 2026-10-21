@@ -3,7 +3,9 @@ use crate::error::{DriveError, Result};
 use crate::models::{ApiErrorEnvelope, DriveFile, FileList};
 use bytes::Bytes;
 use futures_util::StreamExt;
-use reqwest::header::{HeaderValue, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, LOCATION, RANGE, RETRY_AFTER};
+use reqwest::header::{
+    HeaderValue, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, LOCATION, RANGE, RETRY_AFTER,
+};
 use serde::Serialize;
 use std::io::SeekFrom;
 use std::path::Path;
@@ -319,9 +321,7 @@ impl DriveClient {
             "fields",
             params.fields.clone().unwrap_or_else(default_list_fields),
         ));
-        let resp = self
-            .send_with_retry(|c| c.get(&url).query(&query))
-            .await?;
+        let resp = self.send_with_retry(|c| c.get(&url).query(&query)).await?;
         Ok(Self::check(resp).await?.json().await?)
     }
 
@@ -349,9 +349,7 @@ impl DriveClient {
         let url = format!("{}/files/{}", self.api_base, file_id);
         let mut query = self.common_params(false);
         query.push(("fields", FILE_FIELDS.to_string()));
-        let resp = self
-            .send_with_retry(|c| c.get(&url).query(&query))
-            .await?;
+        let resp = self.send_with_retry(|c| c.get(&url).query(&query)).await?;
         Ok(Self::check(resp).await?.json().await?)
     }
 
@@ -383,9 +381,7 @@ impl DriveClient {
         let url = format!("{}/files/{}", self.api_base, file_id);
         let mut query = self.common_params(false);
         query.push(("alt", "media".to_string()));
-        let resp = self
-            .send_with_retry(|c| c.get(&url).query(&query))
-            .await?;
+        let resp = self.send_with_retry(|c| c.get(&url).query(&query)).await?;
         Self::check(resp).await
     }
 
@@ -394,9 +390,7 @@ impl DriveClient {
     pub async fn export_bytes(&self, file_id: &str, mime_type: &str) -> Result<Bytes> {
         let url = format!("{}/files/{}/export", self.api_base, file_id);
         let query = [("mimeType", mime_type.to_string())];
-        let resp = self
-            .send_with_retry(|c| c.get(&url).query(&query))
-            .await?;
+        let resp = self.send_with_retry(|c| c.get(&url).query(&query)).await?;
         Ok(Self::check(resp).await?.bytes().await?)
     }
 

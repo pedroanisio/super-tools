@@ -40,6 +40,13 @@ struct HealthExportReport<'a> {
     content: &'a str,
 }
 
+fn print_pretty<T: Serialize>(report: &T) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(report).unwrap_or_else(|_| "{}".to_string())
+    );
+}
+
 // ── Public entry point ──────────────────────────────────────────────
 
 #[must_use]
@@ -155,10 +162,7 @@ fn cmd_export(repo_root: &Path, json: bool) -> i32 {
             path: &path_str,
             content: &content,
         };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
-        );
+        print_pretty(&report);
     } else {
         println!("  {} wrote .repo/health.toml", green("ok"));
         println!();
@@ -197,10 +201,7 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
                     failed: 0,
                     checks: Vec::new(),
                 };
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
-                );
+                print_pretty(&report);
             } else {
                 println!("  No custom checks with fix_cmd found in .repo/health.toml");
             }
@@ -257,7 +258,11 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
                     detail: msg,
                 });
                 if !json {
-                    println!("  {} {name}: {}", green("ok"), records.last().unwrap().detail);
+                    println!(
+                        "  {} {name}: {}",
+                        green("ok"),
+                        records.last().unwrap().detail
+                    );
                 }
             }
             Err(err) => {
@@ -282,10 +287,7 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
             failed,
             checks: records,
         };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
-        );
+        print_pretty(&report);
     } else if fixed == 0 && failed == 0 {
         println!("  Nothing to fix — all checks pass or have no fix_cmd.");
     } else {
@@ -306,7 +308,11 @@ fn run_builtin_fix(repo_root: &Path, arg: &str) -> Result<String, RepoError> {
             let content = match *filename {
                 "CLAUDE.md" => include_str!("../../../defaults/docs/CLAUDE.md"),
                 "DISCLAIMER.md" => include_str!("../../../defaults/docs/DISCLAIMER.md"),
-                other => return Err(RepoError::NotFound(format!("unknown built-in doc: {other}"))),
+                other => {
+                    return Err(RepoError::NotFound(format!(
+                        "unknown built-in doc: {other}"
+                    )));
+                }
             };
             let target = repo_root.join(filename);
             if target.exists() {
@@ -315,7 +321,9 @@ fn run_builtin_fix(repo_root: &Path, arg: &str) -> Result<String, RepoError> {
             std::fs::write(&target, content).map_err(|e| RepoError::io("write", &target, e))?;
             Ok(format!("wrote {filename}"))
         }
-        Some(other) => Err(RepoError::NotFound(format!("unknown builtin command: {other}"))),
+        Some(other) => Err(RepoError::NotFound(format!(
+            "unknown builtin command: {other}"
+        ))),
         None => Err(RepoError::Command("empty builtin command".to_string())),
     }
 }
@@ -345,10 +353,7 @@ fn cmd_check(repo_root: &Path, verbose: bool, check_updates: bool, json: bool) -
     let report = build_report(repo_root, verbose, check_updates);
 
     if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".to_string())
-        );
+        print_pretty(&report);
     } else {
         print_report(&report);
     }
@@ -405,7 +410,10 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
                             status: "warning".into(),
                             summary: format!("{version} (update available: {latest})"),
                             details: Vec::new(),
-                            recommendation: Some(format!("update {} to {latest} if this repo depends on the newer release", check.name)),
+                            recommendation: Some(format!(
+                                "update {} to {latest} if this repo depends on the newer release",
+                                check.name
+                            )),
                         });
                         warn += 1;
                     } else {
@@ -469,12 +477,10 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
             }
             // Custom tool from config — probe it.
             let cmd = req.command.as_deref().unwrap_or(name.as_str());
-            let args: Vec<&str> = req
-                .version_args
-                .as_ref()
-                .map_or_else(|| vec!["--version"], |a| {
-                    a.iter().map(String::as_str).collect()
-                });
+            let args: Vec<&str> = req.version_args.as_ref().map_or_else(
+                || vec!["--version"],
+                |a| a.iter().map(String::as_str).collect(),
+            );
 
             let custom_check = Check::tool(cmd, &args, parse_first_line).display_name(name);
             let result = custom_check.execute();
@@ -574,7 +580,9 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
             status: "error".into(),
             summary: "not a git repository".into(),
             details: Vec::new(),
-            recommendation: Some("run inside a Git checkout or initialize one with `git init`".into()),
+            recommendation: Some(
+                "run inside a Git checkout or initialize one with `git init`".into(),
+            ),
         });
         fail += 1;
     }
@@ -595,7 +603,9 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
             status: "warning".into(),
             summary: "no .repo/config.toml".into(),
             details: Vec::new(),
-            recommendation: Some("create `.repo/config.toml` if this repo uses repo metadata and hooks".into()),
+            recommendation: Some(
+                "create `.repo/config.toml` if this repo uses repo metadata and hooks".into(),
+            ),
         });
         warn += 1;
     }
@@ -616,7 +626,9 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
             status: "info".into(),
             summary: "no .repo/health.toml (run `repo health init`)".into(),
             details: Vec::new(),
-            recommendation: Some("run `repo health init` to create a baseline health policy for this repo".into()),
+            recommendation: Some(
+                "run `repo health init` to create a baseline health policy for this repo".into(),
+            ),
         });
     }
 
@@ -641,7 +653,10 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
             status: "warning".into(),
             summary: "not found".into(),
             details: Vec::new(),
-            recommendation: Some("create `_docs/` if this repo tracks designs, ADRs, or references with `repo docs`".into()),
+            recommendation: Some(
+                "create `_docs/` if this repo tracks designs, ADRs, or references with `repo docs`"
+                    .into(),
+            ),
         });
         warn += 1;
     }
@@ -803,10 +818,10 @@ fn build_report(repo_root: &Path, verbose: bool, check_updates: bool) -> HealthR
     {
         for (name, check) in &cfg.checks {
             let output = Command::new("sh")
-            .arg("-c")
-            .arg(&check.command)
-            .current_dir(repo_root)
-            .output();
+                .arg("-c")
+                .arg(&check.command)
+                .current_dir(repo_root)
+                .output();
 
             match output {
                 Ok(out) if out.status.success() => {
@@ -1218,7 +1233,9 @@ fn check_virtualenv(checks: &mut Vec<HealthCheckRecord>, pass: &mut u32, warn: &
             status: "warning".into(),
             summary: "found but not activated".into(),
             details: Vec::new(),
-            recommendation: Some("activate the virtual environment before running Python tasks".into()),
+            recommendation: Some(
+                "activate the virtual environment before running Python tasks".into(),
+            ),
         });
         *warn += 1;
     }
@@ -1557,7 +1574,10 @@ mod tests {
                 "pip 24.0 (python 3.12)"
             );
             assert_eq!(parse_go("go version go1.22.1 linux/amd64"), "go1.22.1");
-            assert_eq!(parse_bash("GNU bash, version 5.2.0"), "GNU bash, version 5.2.0");
+            assert_eq!(
+                parse_bash("GNU bash, version 5.2.0"),
+                "GNU bash, version 5.2.0"
+            );
             assert_eq!(cage_name(&Cage::Host), "host");
         }
     }
@@ -1586,7 +1606,7 @@ mod tests {
                     recommendation: None,
                 }],
             }]);
-            assert!(collect_next_steps(&report).is_empty());
+            assert_eq!(collect_next_steps(&report), [] as [String; 0]);
         }
 
         #[test]
@@ -1628,7 +1648,7 @@ mod tests {
                     recommendation: None,
                 }],
             }]);
-            assert!(collect_next_steps(&report).is_empty());
+            assert_eq!(collect_next_steps(&report), [] as [String; 0]);
         }
 
         #[test]
@@ -1714,7 +1734,9 @@ mod tests {
                     command: None,
                     version_args: None,
                     url: Some("https://rustup.rs".into()),
-                    install: Some("curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh".into()),
+                    install: Some(
+                        "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh".into(),
+                    ),
                     latest_cmd: None,
                     latest_args: None,
                 },
@@ -1730,7 +1752,7 @@ mod tests {
         fn append_tool_hint_details_noop_without_config() {
             let mut details = Vec::new();
             append_tool_hint_details(&mut details, "cargo", None);
-            assert!(details.is_empty());
+            assert_eq!(details, [] as [String; 0]);
         }
 
         #[test]
@@ -1820,7 +1842,7 @@ mod tests {
             // Just verify it does not panic and returns a valid cage.
             let cage = detect_cage();
             let name = cage_name(&cage);
-            assert!(!name.is_empty());
+            assert_ne!(name, "");
         }
     }
 
@@ -1891,7 +1913,7 @@ mod tests {
         #[test]
         fn returns_a_non_empty_string() {
             let p = detect_privilege();
-            assert!(!p.is_empty());
+            assert_ne!(p, "");
         }
     }
 
@@ -1961,7 +1983,12 @@ mod tests {
 
             let result = run_builtin_fix(&dir, "copy-doc UNKNOWN.md");
             assert!(result.is_err());
-            assert!(result.unwrap_err().to_string().contains("unknown built-in doc"));
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unknown built-in doc")
+            );
 
             fs::remove_dir_all(dir).ok();
         }
@@ -1999,7 +2026,12 @@ mod tests {
 
             let result = run_builtin_fix(&dir, "copy-doc");
             assert!(result.is_err());
-            assert!(result.unwrap_err().to_string().contains("requires a filename"));
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("requires a filename")
+            );
 
             fs::remove_dir_all(dir).ok();
         }
@@ -2177,12 +2209,24 @@ mod tests {
 
             let report = build_report(&dir, false, false);
 
-            let repo_section = report.sections.iter().find(|s| s.name == "Repository").unwrap();
+            let repo_section = report
+                .sections
+                .iter()
+                .find(|s| s.name == "Repository")
+                .unwrap();
 
-            let config_check = repo_section.checks.iter().find(|c| c.name == "config").unwrap();
+            let config_check = repo_section
+                .checks
+                .iter()
+                .find(|c| c.name == "config")
+                .unwrap();
             assert_eq!(config_check.status, "ok");
 
-            let health_check = repo_section.checks.iter().find(|c| c.name == "health").unwrap();
+            let health_check = repo_section
+                .checks
+                .iter()
+                .find(|c| c.name == "health")
+                .unwrap();
             assert_eq!(health_check.status, "ok");
 
             fs::remove_dir_all(dir).ok();
@@ -2197,8 +2241,16 @@ mod tests {
 
             let report = build_report(&dir, false, false);
 
-            let repo_section = report.sections.iter().find(|s| s.name == "Repository").unwrap();
-            let docs_check = repo_section.checks.iter().find(|c| c.name == "_docs").unwrap();
+            let repo_section = report
+                .sections
+                .iter()
+                .find(|s| s.name == "Repository")
+                .unwrap();
+            let docs_check = repo_section
+                .checks
+                .iter()
+                .find(|c| c.name == "_docs")
+                .unwrap();
             assert_eq!(docs_check.status, "ok");
             assert!(docs_check.summary.contains("plans"));
             assert!(docs_check.summary.contains("adrs"));
@@ -2215,8 +2267,18 @@ mod tests {
             let report_verbose = build_report(&dir, true, false);
             let report_normal = build_report(&dir, false, false);
 
-            let tools_verbose = &report_verbose.sections.iter().find(|s| s.name == "Tools").unwrap().checks;
-            let tools_normal = &report_normal.sections.iter().find(|s| s.name == "Tools").unwrap().checks;
+            let tools_verbose = &report_verbose
+                .sections
+                .iter()
+                .find(|s| s.name == "Tools")
+                .unwrap()
+                .checks;
+            let tools_normal = &report_normal
+                .sections
+                .iter()
+                .find(|s| s.name == "Tools")
+                .unwrap()
+                .checks;
 
             let info_count_verbose = tools_verbose.iter().filter(|c| c.status == "info").count();
             let info_count_normal = tools_normal.iter().filter(|c| c.status == "info").count();
@@ -2257,7 +2319,10 @@ hint = "this is expected"
             let report = build_report(&dir, false, false);
 
             let custom = report.sections.iter().find(|s| s.name == "Checks");
-            assert!(custom.is_some(), "expected Checks section for custom checks");
+            assert!(
+                custom.is_some(),
+                "expected Checks section for custom checks"
+            );
             let checks = &custom.unwrap().checks;
 
             let pass_check = checks.iter().find(|c| c.name == "always_pass");
@@ -2354,8 +2419,16 @@ allowed_runtimes = ["definitely-not-this-runtime"]
 
             let report = build_report(&dir, false, false);
 
-            let env_section = report.sections.iter().find(|s| s.name == "Environment").unwrap();
-            let runtime = env_section.checks.iter().find(|c| c.name == "runtime").unwrap();
+            let env_section = report
+                .sections
+                .iter()
+                .find(|s| s.name == "Environment")
+                .unwrap();
+            let runtime = env_section
+                .checks
+                .iter()
+                .find(|c| c.name == "runtime")
+                .unwrap();
             assert_eq!(runtime.status, "error");
 
             fs::remove_dir_all(dir).ok();
@@ -2695,15 +2768,15 @@ fix_cmd = "exit 1"
                 Check::tool("/bin/sh", &["-c", "exit 3"], parse_first_line).display_name("tool");
 
             match check.execute() {
-                CheckResult::Error(message) => assert!(!message.is_empty()),
+                CheckResult::Error(message) => assert_ne!(message, ""),
                 _ => panic!("expected error"),
             }
         }
 
         #[test]
         fn returns_missing_when_command_does_not_exist() {
-            let check = Check::tool("definitely-not-a-command", &[], parse_first_line)
-                .display_name("tool");
+            let check =
+                Check::tool("definitely-not-a-command", &[], parse_first_line).display_name("tool");
 
             match check.execute() {
                 CheckResult::Missing => {}
@@ -2739,9 +2812,17 @@ version_args = ["-c", "echo 1.2.3"]
 
             let report = build_report(&dir, false, false);
 
-            let tools = &report.sections.iter().find(|s| s.name == "Tools").unwrap().checks;
+            let tools = &report
+                .sections
+                .iter()
+                .find(|s| s.name == "Tools")
+                .unwrap()
+                .checks;
             let custom = tools.iter().find(|c| c.name == "my-custom-tool");
-            assert!(custom.is_some(), "custom tool should appear in Tools section");
+            assert!(
+                custom.is_some(),
+                "custom tool should appear in Tools section"
+            );
             assert_eq!(custom.unwrap().status, "ok");
 
             fs::remove_dir_all(dir).ok();
@@ -2765,7 +2846,12 @@ required = true
 
             let report = build_report(&dir, false, false);
 
-            let tools = &report.sections.iter().find(|s| s.name == "Tools").unwrap().checks;
+            let tools = &report
+                .sections
+                .iter()
+                .find(|s| s.name == "Tools")
+                .unwrap()
+                .checks;
             let custom = tools.iter().find(|c| c.name == "nonexistent-tool-xyz");
             assert!(custom.is_some());
             assert_eq!(custom.unwrap().status, "error");
@@ -2793,16 +2879,36 @@ required = false
             let report_normal = build_report(&dir, false, false);
             let report_verbose = build_report(&dir, true, false);
 
-            let tools_normal = &report_normal.sections.iter().find(|s| s.name == "Tools").unwrap().checks;
-            let tools_verbose = &report_verbose.sections.iter().find(|s| s.name == "Tools").unwrap().checks;
+            let tools_normal = &report_normal
+                .sections
+                .iter()
+                .find(|s| s.name == "Tools")
+                .unwrap()
+                .checks;
+            let tools_verbose = &report_verbose
+                .sections
+                .iter()
+                .find(|s| s.name == "Tools")
+                .unwrap()
+                .checks;
 
-            let in_normal = tools_normal.iter().any(|c| c.name == "nonexistent-optional-xyz");
-            let in_verbose = tools_verbose.iter().any(|c| c.name == "nonexistent-optional-xyz");
+            let in_normal = tools_normal
+                .iter()
+                .any(|c| c.name == "nonexistent-optional-xyz");
+            let in_verbose = tools_verbose
+                .iter()
+                .any(|c| c.name == "nonexistent-optional-xyz");
 
             // In normal mode, optional missing tool should not appear.
-            assert!(!in_normal, "optional missing tool should be hidden in normal mode");
+            assert!(
+                !in_normal,
+                "optional missing tool should be hidden in normal mode"
+            );
             // In verbose mode, it should appear as info.
-            assert!(in_verbose, "optional missing tool should appear in verbose mode");
+            assert!(
+                in_verbose,
+                "optional missing tool should appear in verbose mode"
+            );
 
             fs::remove_dir_all(dir).ok();
         }
@@ -2830,7 +2936,12 @@ min_version = "99.0.0"
 
             let report = build_report(&dir, false, false);
 
-            let tools = &report.sections.iter().find(|s| s.name == "Tools").unwrap().checks;
+            let tools = &report
+                .sections
+                .iter()
+                .find(|s| s.name == "Tools")
+                .unwrap()
+                .checks;
             let check = tools.iter().find(|c| c.name == "my-ver-tool");
             assert!(check.is_some());
             assert_eq!(check.unwrap().status, "error");
@@ -2862,10 +2973,22 @@ privilege = "definitely-not-real-tool"
 
             let report = build_report(&dir, false, false);
 
-            let env_section = report.sections.iter().find(|s| s.name == "Environment").unwrap();
-            let priv_check = env_section.checks.iter().find(|c| c.name == "privilege").unwrap();
+            let env_section = report
+                .sections
+                .iter()
+                .find(|s| s.name == "Environment")
+                .unwrap();
+            let priv_check = env_section
+                .checks
+                .iter()
+                .find(|c| c.name == "privilege")
+                .unwrap();
             assert_eq!(priv_check.status, "error");
-            assert!(priv_check.summary.contains("expected definitely-not-real-tool"));
+            assert!(
+                priv_check
+                    .summary
+                    .contains("expected definitely-not-real-tool")
+            );
 
             fs::remove_dir_all(dir).ok();
         }
@@ -2885,8 +3008,16 @@ privilege = "auto"
 
             let report = build_report(&dir, false, false);
 
-            let env_section = report.sections.iter().find(|s| s.name == "Environment").unwrap();
-            let priv_check = env_section.checks.iter().find(|c| c.name == "privilege").unwrap();
+            let env_section = report
+                .sections
+                .iter()
+                .find(|s| s.name == "Environment")
+                .unwrap();
+            let priv_check = env_section
+                .checks
+                .iter()
+                .find(|c| c.name == "privilege")
+                .unwrap();
             assert_eq!(priv_check.status, "ok");
 
             fs::remove_dir_all(dir).ok();
@@ -2915,7 +3046,11 @@ required_shell = "definitely-not-a-shell-xyz"
 
             let report = build_report(&dir, false, false);
 
-            let env_section = report.sections.iter().find(|s| s.name == "Environment").unwrap();
+            let env_section = report
+                .sections
+                .iter()
+                .find(|s| s.name == "Environment")
+                .unwrap();
             let shell_check = env_section.checks.iter().find(|c| c.name == "shells");
             // If /etc/shells exists and has content, the shell check should error
             // because "definitely-not-a-shell-xyz" won't be in it.
@@ -3146,7 +3281,11 @@ hint = "fix it by doing X"
             let report = build_report(&dir, false, false);
 
             let custom = report.sections.iter().find(|s| s.name == "Checks").unwrap();
-            let check = custom.checks.iter().find(|c| c.name == "must_fail").unwrap();
+            let check = custom
+                .checks
+                .iter()
+                .find(|c| c.name == "must_fail")
+                .unwrap();
             assert_eq!(check.status, "error");
             assert!(check.details.iter().any(|d| d.contains("hint:")));
             assert!(report.errors > 0);
@@ -3175,7 +3314,11 @@ severity = "warning"
             let report = build_report(&dir, false, false);
 
             let custom = report.sections.iter().find(|s| s.name == "Checks").unwrap();
-            let check = custom.checks.iter().find(|c| c.name == "stderr_check").unwrap();
+            let check = custom
+                .checks
+                .iter()
+                .find(|c| c.name == "stderr_check")
+                .unwrap();
             assert_eq!(check.status, "warning");
             assert!(check.details.iter().any(|d| d.contains("error detail")));
 
@@ -3203,7 +3346,11 @@ severity = "warning"
             let report = build_report(&dir, false, false);
 
             let custom = report.sections.iter().find(|s| s.name == "Checks").unwrap();
-            let check = custom.checks.iter().find(|c| c.name == "stdout_check").unwrap();
+            let check = custom
+                .checks
+                .iter()
+                .find(|c| c.name == "stdout_check")
+                .unwrap();
             assert_eq!(check.status, "warning");
             assert!(check.details.iter().any(|d| d.contains("stdout info")));
 
@@ -3290,10 +3437,7 @@ severity = "warning"
 
         #[test]
         fn handles_trailing_non_numeric() {
-            assert_eq!(
-                extract_version_number("tool 3.14.159-beta"),
-                "3.14.159"
-            );
+            assert_eq!(extract_version_number("tool 3.14.159-beta"), "3.14.159");
         }
     }
 }

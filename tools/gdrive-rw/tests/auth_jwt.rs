@@ -52,9 +52,7 @@ async fn service_account_signs_valid_jwt_and_caches_token() {
     Mock::given(method("GET"))
         .and(path("/drive/v3/files"))
         .and(header("authorization", "Bearer at-123"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "files": [] })),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "files": [] })))
         .expect(2)
         .mount(&server)
         .await;
@@ -147,10 +145,7 @@ async fn token_endpoint_error_is_reported_as_auth_error() {
         .api_base(format!("{}/drive/v3", server.uri()))
         .build();
 
-    let err = client
-        .list_files(&ListParams::default())
-        .await
-        .unwrap_err();
+    let err = client.list_files(&ListParams::default()).await.unwrap_err();
     match err {
         gdrive_rw::DriveError::Auth(msg) => {
             assert!(msg.contains("400"), "status surfaced: {msg}");

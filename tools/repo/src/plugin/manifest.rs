@@ -109,7 +109,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("therepo-manifest-{label}-{nanos}-{unique}.toml"));
+        let path =
+            std::env::temp_dir().join(format!("therepo-manifest-{label}-{nanos}-{unique}.toml"));
         fs::write(&path, content).unwrap();
         path
     }
@@ -146,7 +147,10 @@ mod tests {
             assert_eq!(manifest.plugin.name, "my-linter");
             assert_eq!(manifest.plugin.version, "0.3.0");
             assert_eq!(manifest.plugin.description, "Run custom lint checks");
-            assert_eq!(manifest.plugin.command_path.as_deref(), Some("bin/my-linter"));
+            assert_eq!(
+                manifest.plugin.command_path.as_deref(),
+                Some("bin/my-linter")
+            );
             assert_eq!(manifest.plugin.provides, ["command", "validation"]);
 
             let command = manifest.command.expect("expected command section");

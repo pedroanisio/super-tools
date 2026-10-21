@@ -169,14 +169,20 @@ fn health_export_writes_current_environment_snapshot() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let health_toml = repo.path().join(".repo").join("health.toml");
-    assert!(health_toml.is_file(), "expected .repo/health.toml to be written");
+    assert!(
+        health_toml.is_file(),
+        "expected .repo/health.toml to be written"
+    );
     let content = std::fs::read_to_string(&health_toml).unwrap();
     assert!(
         content.contains("repo health export"),
         "expected header comment in exported file: {content}"
     );
     let out = stdout(&output);
-    assert!(out.contains("wrote .repo/health.toml"), "expected success message: {out}");
+    assert!(
+        out.contains("wrote .repo/health.toml"),
+        "expected success message: {out}"
+    );
 }
 
 #[test]
@@ -209,7 +215,10 @@ fn health_json_emits_machine_readable_report() {
     assert!(value["passed"].is_number());
     assert!(value["warnings"].is_number());
     assert!(value["errors"].is_number());
-    assert!(value["sections"][0]["checks"][0]["recommendation"].is_null() || value["sections"][0]["checks"][0]["recommendation"].is_string());
+    assert!(
+        value["sections"][0]["checks"][0]["recommendation"].is_null()
+            || value["sections"][0]["checks"][0]["recommendation"].is_string()
+    );
 }
 
 #[test]
@@ -224,10 +233,22 @@ fn health_human_output_includes_next_steps_for_warnings() {
     let output = run_health(repo.path(), &[]);
 
     let text = stdout(&output);
-    assert!(text.contains("Next steps"), "expected next steps block in: {text}");
-    assert!(text.contains("Repository config"), "expected config guidance in: {text}");
-    assert!(text.contains("Repository _docs"), "expected _docs guidance in: {text}");
-    assert!(text.contains("Environment venv"), "expected venv guidance in: {text}");
+    assert!(
+        text.contains("Next steps"),
+        "expected next steps block in: {text}"
+    );
+    assert!(
+        text.contains("Repository config"),
+        "expected config guidance in: {text}"
+    );
+    assert!(
+        text.contains("Repository _docs"),
+        "expected _docs guidance in: {text}"
+    );
+    assert!(
+        text.contains("Environment venv"),
+        "expected venv guidance in: {text}"
+    );
 }
 
 #[test]
@@ -265,7 +286,10 @@ fn health_check_with_passing_custom_check_shows_ok() {
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
     let sections = value["sections"].as_array().unwrap();
     let custom_section = sections.iter().find(|s| s["name"] == "Checks");
-    assert!(custom_section.is_some(), "expected 'Checks' section in: {text}");
+    assert!(
+        custom_section.is_some(),
+        "expected 'Checks' section in: {text}"
+    );
     let checks = custom_section.unwrap()["checks"].as_array().unwrap();
     let check = checks.iter().find(|c| c["name"] == "always-pass");
     assert!(check.is_some(), "expected always-pass check: {text}");
@@ -304,10 +328,16 @@ fn health_check_with_error_severity_custom_check_exits_nonzero() {
 
     let output = run_health(repo.path(), &["--json"]);
 
-    assert!(!output.status.success(), "expected non-zero exit for error severity");
+    assert!(
+        !output.status.success(),
+        "expected non-zero exit for error severity"
+    );
     let text = stdout(&output);
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert!(value["errors"].as_u64().unwrap_or(0) > 0, "expected errors > 0 in: {text}");
+    assert!(
+        value["errors"].as_u64().unwrap_or(0) > 0,
+        "expected errors > 0 in: {text}"
+    );
 }
 
 #[test]

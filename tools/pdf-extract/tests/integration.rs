@@ -44,10 +44,7 @@ fn build_fixture() -> Document {
             lopdf::content::Operation::new("ET", vec![]),
         ],
     };
-    let content_id = doc.add_object(Stream::new(
-        dictionary! {},
-        content.encode().unwrap(),
-    ));
+    let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
     let page_id = doc.add_object(dictionary! {
         "Type" => "Page",
         "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
@@ -193,7 +190,10 @@ fn ingest_bundle_matches_content_contract() {
     assert_eq!(b.document.mime_type, "application/pdf");
     assert_eq!(b.document.content_sha256.len(), 64);
     assert_eq!(b.document.text_sha256.len(), 64);
-    assert_eq!(b.document.char_count as usize, b.content.full_text.chars().count());
+    assert_eq!(
+        b.document.char_count as usize,
+        b.content.full_text.chars().count()
+    );
 
     let p = &b.pages[0];
     assert_eq!(p.page_number, 1);
@@ -255,7 +255,11 @@ fn slicing_produces_loadable_independent_pages() {
         "Type" => "Pages", "Kids" => kids, "Count" => 2,
     });
     for pid in &page_ids {
-        doc.get_object_mut(*pid).unwrap().as_dict_mut().unwrap().set("Parent", pages_id);
+        doc.get_object_mut(*pid)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Parent", pages_id);
     }
     let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", cat);
@@ -287,9 +291,15 @@ fn word_spans_slice_invariant() {
     let chars: Vec<char> = b.content.full_text.chars().collect();
     for w in &b.word_spans {
         assert!(w.char_end > w.char_start, "empty span for {:?}", w.text);
-        let got: String = chars[w.char_start as usize..w.char_end as usize].iter().collect();
+        let got: String = chars[w.char_start as usize..w.char_end as usize]
+            .iter()
+            .collect();
         assert_eq!(got, w.text, "offset slice must reproduce the word");
-        let page = b.pages.iter().find(|p| p.page_number == w.page_number).unwrap();
+        let page = b
+            .pages
+            .iter()
+            .find(|p| p.page_number == w.page_number)
+            .unwrap();
         assert!(w.char_start >= page.char_start && w.char_end <= page.char_end);
     }
 }
@@ -308,11 +318,17 @@ fn geometry_runs_and_word_boxes() {
     for r in &b.layout_runs {
         assert!(r.char_end >= r.char_start);
         assert!(r.bbox_x1 >= r.bbox_x0 && r.bbox_y1 >= r.bbox_y0);
-        let got: String = chars[r.char_start as usize..r.char_end as usize].iter().collect();
+        let got: String = chars[r.char_start as usize..r.char_end as usize]
+            .iter()
+            .collect();
         assert_eq!(got, r.text, "run slice must reproduce run text");
     }
     // At least one word carries a bbox, and boxed words are geometrically sane.
-    let boxed: Vec<_> = b.word_spans.iter().filter(|w| w.bbox_x0.is_some()).collect();
+    let boxed: Vec<_> = b
+        .word_spans
+        .iter()
+        .filter(|w| w.bbox_x0.is_some())
+        .collect();
     assert!(!boxed.is_empty());
     for w in boxed {
         assert!(w.bbox_x1.unwrap() >= w.bbox_x0.unwrap());
@@ -327,7 +343,9 @@ fn batch_processes_resumes_and_records_failures() {
     let input = root.join("in/sub");
     std::fs::create_dir_all(&input).unwrap();
     for i in 0..3 {
-        build_fixture().save(input.join(format!("doc{i}.pdf"))).unwrap();
+        build_fixture()
+            .save(input.join(format!("doc{i}.pdf")))
+            .unwrap();
     }
     std::fs::write(input.join("corrupt.pdf"), b"not a pdf at all").unwrap();
 
@@ -360,7 +378,10 @@ fn batch_processes_resumes_and_records_failures() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(rows.len(), 4);
-    let corrupt = rows.iter().find(|r| r["path"].as_str().unwrap().contains("corrupt")).unwrap();
+    let corrupt = rows
+        .iter()
+        .find(|r| r["path"].as_str().unwrap().contains("corrupt"))
+        .unwrap();
     assert_eq!(corrupt["status"], "failed");
     assert!(!corrupt["err"].as_str().unwrap_or("").is_empty());
 
@@ -393,7 +414,14 @@ fn build_image_only_doc(pages: usize) -> Document {
                 lopdf::content::Operation::new("q", vec![]),
                 lopdf::content::Operation::new(
                     "cm",
-                    vec![100.into(), 0.into(), 0.into(), 100.into(), 0.into(), 0.into()],
+                    vec![
+                        100.into(),
+                        0.into(),
+                        0.into(),
+                        100.into(),
+                        0.into(),
+                        0.into(),
+                    ],
                 ),
                 lopdf::content::Operation::new("Do", vec!["Im0".into()]),
                 lopdf::content::Operation::new("Q", vec![]),
@@ -413,7 +441,11 @@ fn build_image_only_doc(pages: usize) -> Document {
         "Type" => "Pages", "Kids" => kids, "Count" => pages as i64,
     });
     for pid in &pids {
-        doc.get_object_mut(*pid).unwrap().as_dict_mut().unwrap().set("Parent", pages_id);
+        doc.get_object_mut(*pid)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Parent", pages_id);
     }
     let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", cat);
@@ -441,7 +473,10 @@ fn build_mixed_doc() -> Document {
             lopdf::content::Operation::new("BT", vec![]),
             lopdf::content::Operation::new("Tf", vec!["F1".into(), 12.into()]),
             lopdf::content::Operation::new("Td", vec![72.into(), 720.into()]),
-            lopdf::content::Operation::new("Tj", vec![Object::string_literal("Born-digital page with real text.")]),
+            lopdf::content::Operation::new(
+                "Tj",
+                vec![Object::string_literal("Born-digital page with real text.")],
+            ),
             lopdf::content::Operation::new("ET", vec![]),
         ],
     };
@@ -454,7 +489,17 @@ fn build_mixed_doc() -> Document {
     let ic = lopdf::content::Content {
         operations: vec![
             lopdf::content::Operation::new("q", vec![]),
-            lopdf::content::Operation::new("cm", vec![100.into(), 0.into(), 0.into(), 100.into(), 0.into(), 0.into()]),
+            lopdf::content::Operation::new(
+                "cm",
+                vec![
+                    100.into(),
+                    0.into(),
+                    0.into(),
+                    100.into(),
+                    0.into(),
+                    0.into(),
+                ],
+            ),
             lopdf::content::Operation::new("Do", vec!["Im0".into()]),
             lopdf::content::Operation::new("Q", vec![]),
         ],
@@ -469,7 +514,11 @@ fn build_mixed_doc() -> Document {
         "Type" => "Pages", "Kids" => vec![text_pid.into(), img_pid.into()], "Count" => 2,
     });
     for pid in [text_pid, img_pid] {
-        doc.get_object_mut(pid).unwrap().as_dict_mut().unwrap().set("Parent", pages_id);
+        doc.get_object_mut(pid)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Parent", pages_id);
     }
     let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", cat);
@@ -493,7 +542,10 @@ fn image_only_pdf_scores_one() {
 
     let b = pdf_extract::extract_ingest(&path, 3).unwrap();
     assert_eq!(b.document.page_count, 3);
-    assert_eq!(b.document.scan_score, 1.0, "3 image-only pages is a pure scan");
+    assert_eq!(
+        b.document.scan_score, 1.0,
+        "3 image-only pages is a pure scan"
+    );
     assert!(b.pages.iter().all(|p| !p.has_text));
     // The images were still inventoried — the score is about *text*, not images.
     assert!(!b.images.is_empty());
@@ -545,7 +597,9 @@ fn batch_manifest_surfaces_scan_score() {
     let input = root.join("in");
     std::fs::create_dir_all(&input).unwrap();
     build_fixture().save(input.join("text.pdf")).unwrap();
-    build_image_only_doc(2).save(input.join("scan.pdf")).unwrap();
+    build_image_only_doc(2)
+        .save(input.join("scan.pdf"))
+        .unwrap();
 
     let cfg = pdf_extract::batch::BatchConfig {
         worker_exe: std::path::PathBuf::from(env!("CARGO_BIN_EXE_pdf-extract")),
@@ -561,8 +615,16 @@ fn batch_manifest_surfaces_scan_score() {
     assert_eq!((s.ok, s.failed), (2, 0));
 
     let manifest = std::fs::read_to_string(root.join("out/manifest.ndjson")).unwrap();
-    let rows: Vec<serde_json::Value> = manifest.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-    let row = |needle: &str| rows.iter().find(|r| r["path"].as_str().unwrap().contains(needle)).unwrap().clone();
+    let rows: Vec<serde_json::Value> = manifest
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let row = |needle: &str| {
+        rows.iter()
+            .find(|r| r["path"].as_str().unwrap().contains(needle))
+            .unwrap()
+            .clone()
+    };
 
     let text = row("text.pdf");
     assert_eq!(text["scan_score"], serde_json::json!(0.0));

@@ -45,9 +45,7 @@ const BUILTIN_SKILLS: &[DefaultAsset] = &[
     },
     DefaultAsset {
         filename: "01KM1BVKWT984AB0A4WPZRWWGX-review-plan.md",
-        content: include_str!(
-            "../../../defaults/skills/01KM1BVKWT984AB0A4WPZRWWGX-review-plan.md"
-        ),
+        content: include_str!("../../../defaults/skills/01KM1BVKWT984AB0A4WPZRWWGX-review-plan.md"),
     },
     DefaultAsset {
         filename: "01KM1YWRFYBBT98WV14WXDKJM4-prompt-builder.md",
@@ -63,9 +61,7 @@ const BUILTIN_SKILLS: &[DefaultAsset] = &[
     },
     DefaultAsset {
         filename: "01KM23VWVQWH62NBFF0TTFWVXR-doc-hygiene.md",
-        content: include_str!(
-            "../../../defaults/skills/01KM23VWVQWH62NBFF0TTFWVXR-doc-hygiene.md"
-        ),
+        content: include_str!("../../../defaults/skills/01KM23VWVQWH62NBFF0TTFWVXR-doc-hygiene.md"),
     },
 ];
 
@@ -123,11 +119,15 @@ const BUILTIN_REFERENCES: &[DefaultAsset] = &[
 const BUILTIN_SCHEMAS: &[DefaultAsset] = &[
     DefaultAsset {
         filename: "01KM18ZD23GC3TDVN7W0GX2000-plan-schema.ts",
-        content: include_str!("../../../defaults/schemas/01KM18ZD23GC3TDVN7W0GX2000-plan-schema.ts"),
+        content: include_str!(
+            "../../../defaults/schemas/01KM18ZD23GC3TDVN7W0GX2000-plan-schema.ts"
+        ),
     },
     DefaultAsset {
         filename: "01KM1YWRFYBBT98WV14WXDKJM4-prompt-schema.ts",
-        content: include_str!("../../../defaults/schemas/01KM1YWRFYBBT98WV14WXDKJM4-prompt-schema.ts"),
+        content: include_str!(
+            "../../../defaults/schemas/01KM1YWRFYBBT98WV14WXDKJM4-prompt-schema.ts"
+        ),
     },
 ];
 
@@ -155,9 +155,7 @@ const BUILTIN_SKILL_ZIPS: &[BinaryAsset] = &[
     },
     BinaryAsset {
         filename: "conceptual-codebase-analysis.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/conceptual-codebase-analysis.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/conceptual-codebase-analysis.skill"),
     },
     BinaryAsset {
         filename: "codebase-requirements.skill",
@@ -173,15 +171,11 @@ const BUILTIN_SKILL_ZIPS: &[BinaryAsset] = &[
     },
     BinaryAsset {
         filename: "arch-decision-analysis.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/arch-decision-analysis.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/arch-decision-analysis.skill"),
     },
     BinaryAsset {
         filename: "agent-task-coordination.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/agent-task-coordination.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/agent-task-coordination.skill"),
     },
     BinaryAsset {
         filename: "advanced-dataviz.skill",
@@ -230,9 +224,7 @@ const BUILTIN_SKILL_ZIPS: &[BinaryAsset] = &[
     },
     BinaryAsset {
         filename: "formal-completeness-checker.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/formal-completeness-checker.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/formal-completeness-checker.skill"),
     },
     BinaryAsset {
         filename: "gdrive-storage.skill",
@@ -252,9 +244,7 @@ const BUILTIN_SKILL_ZIPS: &[BinaryAsset] = &[
     },
     BinaryAsset {
         filename: "multi-agent-deliberation.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/multi-agent-deliberation.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/multi-agent-deliberation.skill"),
     },
     BinaryAsset {
         filename: "naming-conventions.skill",
@@ -270,9 +260,7 @@ const BUILTIN_SKILL_ZIPS: &[BinaryAsset] = &[
     },
     BinaryAsset {
         filename: "problem-space-exploration.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/problem-space-exploration.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/problem-space-exploration.skill"),
     },
     BinaryAsset {
         filename: "product-briefing.skill",
@@ -280,9 +268,7 @@ const BUILTIN_SKILL_ZIPS: &[BinaryAsset] = &[
     },
     BinaryAsset {
         filename: "redaction-reconciliation.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/redaction-reconciliation.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/redaction-reconciliation.skill"),
     },
     BinaryAsset {
         filename: "research-kb.skill",
@@ -294,15 +280,11 @@ const BUILTIN_SKILL_ZIPS: &[BinaryAsset] = &[
     },
     BinaryAsset {
         filename: "solution-generalizability.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/solution-generalizability.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/solution-generalizability.skill"),
     },
     BinaryAsset {
         filename: "solution-space-convergence.skill",
-        bytes: include_bytes!(
-            "../../../defaults/skills/solution-space-convergence.skill"
-        ),
+        bytes: include_bytes!("../../../defaults/skills/solution-space-convergence.skill"),
     },
     BinaryAsset {
         filename: "step-change-contributor.skill",
@@ -575,9 +557,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "cli-ux-patterns.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/cli-ux-patterns.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/cli-ux-patterns.skill"),
         },
         // ZIP already contains SKILL.md + references/ — no extra arrays needed.
         references: &[],
@@ -605,9 +585,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "conceptual-codebase-analysis.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/conceptual-codebase-analysis.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/conceptual-codebase-analysis.skill"),
         },
         references: &[],
         scripts: &[],
@@ -616,9 +594,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "codebase-requirements.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/codebase-requirements.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/codebase-requirements.skill"),
         },
         references: &[],
         scripts: &[],
@@ -627,9 +603,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "response-dispatch.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/response-dispatch.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/response-dispatch.skill"),
         },
         references: &[],
         scripts: &[],
@@ -638,9 +612,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "drift-risk-map.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/drift-risk-map.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/drift-risk-map.skill"),
         },
         references: &[],
         scripts: &[],
@@ -649,9 +621,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "arch-decision-analysis.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/arch-decision-analysis.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/arch-decision-analysis.skill"),
         },
         references: &[],
         scripts: &[],
@@ -660,9 +630,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "agent-task-coordination.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/agent-task-coordination.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/agent-task-coordination.skill"),
         },
         references: &[],
         scripts: &[],
@@ -711,9 +679,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "concept-cartographer.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/concept-cartographer.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/concept-cartographer.skill"),
         },
         references: &[],
         scripts: &[],
@@ -722,9 +688,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "eng-drawing-extractor.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/eng-drawing-extractor.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/eng-drawing-extractor.skill"),
         },
         references: &[],
         scripts: &[],
@@ -742,9 +706,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "eng-schematic-renderer.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/eng-schematic-renderer.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/eng-schematic-renderer.skill"),
         },
         references: &[],
         scripts: &[],
@@ -771,9 +733,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "formal-completeness-checker.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/formal-completeness-checker.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/formal-completeness-checker.skill"),
         },
         references: &[],
         scripts: &[],
@@ -818,9 +778,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "multi-agent-deliberation.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/multi-agent-deliberation.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/multi-agent-deliberation.skill"),
         },
         references: &[],
         scripts: &[],
@@ -856,9 +814,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "problem-space-exploration.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/problem-space-exploration.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/problem-space-exploration.skill"),
         },
         references: &[],
         scripts: &[],
@@ -876,9 +832,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "redaction-reconciliation.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/redaction-reconciliation.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/redaction-reconciliation.skill"),
         },
         references: &[],
         scripts: &[],
@@ -905,9 +859,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "solution-generalizability.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/solution-generalizability.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/solution-generalizability.skill"),
         },
         references: &[],
         scripts: &[],
@@ -916,9 +868,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "solution-space-convergence.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/solution-space-convergence.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/solution-space-convergence.skill"),
         },
         references: &[],
         scripts: &[],
@@ -927,9 +877,7 @@ const ALL_SKILL_BUNDLES: &[SkillBundle] = &[
     SkillBundle {
         source: SkillSource::Zip {
             filename: "step-change-contributor.skill",
-            bytes: include_bytes!(
-                "../../../defaults/skills/step-change-contributor.skill"
-            ),
+            bytes: include_bytes!("../../../defaults/skills/step-change-contributor.skill"),
         },
         references: &[],
         scripts: &[],
@@ -969,14 +917,38 @@ struct KnownAgent {
 // Detection: agent is considered present if `~/<config_dir>` exists.
 // Symlink: `<base>/<config_dir>/skills/<name>` → `../../.agents/skills/<name>`.
 const KNOWN_AGENTS: &[KnownAgent] = &[
-    KnownAgent { name: "Claude Code",  config_dir: ".claude"          },
-    KnownAgent { name: "Codex",        config_dir: ".codex"           },
-    KnownAgent { name: "Cursor",       config_dir: ".cursor"          },
-    KnownAgent { name: "Amp",          config_dir: ".amp"             },
-    KnownAgent { name: "Warp",         config_dir: ".warp"            },
-    KnownAgent { name: "Cortex Code",  config_dir: ".cortex"          },
-    KnownAgent { name: "Cline",        config_dir: ".cline"           },
-    KnownAgent { name: "OpenCode",     config_dir: ".config/opencode" },
+    KnownAgent {
+        name: "Claude Code",
+        config_dir: ".claude",
+    },
+    KnownAgent {
+        name: "Codex",
+        config_dir: ".codex",
+    },
+    KnownAgent {
+        name: "Cursor",
+        config_dir: ".cursor",
+    },
+    KnownAgent {
+        name: "Amp",
+        config_dir: ".amp",
+    },
+    KnownAgent {
+        name: "Warp",
+        config_dir: ".warp",
+    },
+    KnownAgent {
+        name: "Cortex Code",
+        config_dir: ".cortex",
+    },
+    KnownAgent {
+        name: "Cline",
+        config_dir: ".cline",
+    },
+    KnownAgent {
+        name: "OpenCode",
+        config_dir: ".config/opencode",
+    },
 ];
 
 // ── Config model ────────────────────────────────────────────────────
@@ -1209,7 +1181,8 @@ fn write_skills_template(repo_dir: &Path) -> Result<(), RepoError> {
         return Ok(());
     }
 
-    std::fs::write(&toml_path, SKILLS_TOML_TEMPLATE).map_err(|e| RepoError::io("write", &toml_path, e))?;
+    std::fs::write(&toml_path, SKILLS_TOML_TEMPLATE)
+        .map_err(|e| RepoError::io("write", &toml_path, e))?;
     crate::sout!("  {} wrote .repo/skills.toml", green("ok"));
     Ok(())
 }
@@ -1290,7 +1263,11 @@ fn extract_bundled_skill_zips(skills_dir: &Path) {
 
         // Locate SKILL.md and determine prefix to strip.
         let Some((skill_md_path, prefix)) = find_skill_md_in_zip(&mut archive) else {
-            eprintln!("  {} {}: no SKILL.md found in ZIP", red("!!"), asset.filename);
+            eprintln!(
+                "  {} {}: no SKILL.md found in ZIP",
+                red("!!"),
+                asset.filename
+            );
             continue;
         };
 
@@ -1926,7 +1903,9 @@ fn cmd_install(repo_root: &Path, json: bool) -> i32 {
                         "  {} {:<w_name$}  {}",
                         yellow("!!"),
                         entry.name,
-                        yellow("no source — set 'source' in .repo/skills.toml or run: repo skills fix"),
+                        yellow(
+                            "no source — set 'source' in .repo/skills.toml or run: repo skills fix"
+                        ),
                     );
                 }
                 needs_fix.push(&entry.name);
@@ -1949,7 +1928,9 @@ fn cmd_install(repo_root: &Path, json: bool) -> i32 {
                     println!(
                         "    {:<w_name$}  {}",
                         "",
-                        dim("fix: correct the 'source'/'skill' fields in .repo/skills.toml, or run: repo skills fix"),
+                        dim(
+                            "fix: correct the 'source'/'skill' fields in .repo/skills.toml, or run: repo skills fix"
+                        ),
                     );
                 }
                 needs_fix.push(&entry.name);
@@ -2118,7 +2099,10 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
             }
             InstallOutcome::Failed { ref exit_status } => {
                 if !json {
-                    println!("{}", yellow(&format!("install failed ({exit_status}) — kept")));
+                    println!(
+                        "{}",
+                        yellow(&format!("install failed ({exit_status}) — kept"))
+                    );
                     println!(
                         "    {:<w_name$}  {}",
                         "",
@@ -2129,7 +2113,10 @@ fn cmd_fix(repo_root: &Path, json: bool) -> i32 {
             }
             InstallOutcome::Error { ref message } => {
                 if !json {
-                    println!("{}", yellow(&format!("could not run install: {message} — kept")));
+                    println!(
+                        "{}",
+                        yellow(&format!("could not run install: {message} — kept"))
+                    );
                 }
                 keep.push(entry.clone());
             }
@@ -2273,9 +2260,7 @@ fn scan_installed_skills(repo_root: &Path) -> Vec<SkillEntry> {
 /// Returns the skill `name` from whichever source type a bundle uses.
 fn skill_name_from_bundle(bundle: &SkillBundle) -> Option<String> {
     match &bundle.source {
-        SkillSource::Plain(asset) => {
-            parse_skill_name(asset.content).map(str::to_owned)
-        }
+        SkillSource::Plain(asset) => parse_skill_name(asset.content).map(str::to_owned),
         SkillSource::Zip { bytes, .. } => {
             // Read SKILL.md from the ZIP (root or subdirectory) and parse the name field.
             let cursor = std::io::Cursor::new(*bytes);
@@ -2294,7 +2279,9 @@ fn skill_name_from_bundle(bundle: &SkillBundle) -> Option<String> {
 /// Handles both root-level (`SKILL.md`) and subdirectory-level
 /// (`<prefix>/SKILL.md`) layouts used by different skill packagers.
 /// Returns the prefix to strip (empty string for root-level).
-fn find_skill_md_in_zip(archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> Option<(String, String)> {
+fn find_skill_md_in_zip(
+    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
+) -> Option<(String, String)> {
     for i in 0..archive.len() {
         let entry = archive.by_index_raw(i).ok()?;
         let name = entry.name().to_owned();
@@ -2321,8 +2308,8 @@ fn deploy_skill_zip(
     force: bool,
 ) -> Result<(String, u32, u32, u32), String> {
     let cursor = std::io::Cursor::new(bytes);
-    let mut archive =
-        zip::ZipArchive::new(cursor).map_err(|e| format!("invalid ZIP in {source_filename}: {e}"))?;
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|e| format!("invalid ZIP in {source_filename}: {e}"))?;
 
     // Locate SKILL.md (may be at root or inside a subdirectory).
     let (skill_md_path, prefix) = find_skill_md_in_zip(&mut archive)
@@ -2348,8 +2335,7 @@ fn deploy_skill_zip(
         return Err(format!("__skip__{skill_name}"));
     }
 
-    std::fs::create_dir_all(&skill_dir)
-        .map_err(|e| format!("{skill_name}: mkdir failed: {e}"))?;
+    std::fs::create_dir_all(&skill_dir).map_err(|e| format!("{skill_name}: mkdir failed: {e}"))?;
 
     let mut refs = 0u32;
     let mut scripts = 0u32;
@@ -2405,7 +2391,7 @@ fn deploy_skill_zip(
             .map(|c| c.as_os_str().to_string_lossy().into_owned());
         match top.as_deref() {
             Some("references") => refs += 1,
-            Some("scripts")    => {
+            Some("scripts") => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
@@ -2413,7 +2399,7 @@ fn deploy_skill_zip(
                 }
                 scripts += 1;
             }
-            Some("examples")   => examples += 1,
+            Some("examples") => examples += 1,
             _ => {} // SKILL.md or other root files
         }
     }
@@ -2548,7 +2534,11 @@ fn cmd_deploy(args: &[&str]) -> i32 {
         let (skill_name, refs, scripts, examples) = match &bundle.source {
             SkillSource::Plain(asset) => {
                 let Some(name) = parse_skill_name(asset.content) else {
-                    eprintln!("  {} could not parse name from {}", red("!!"), asset.filename);
+                    eprintln!(
+                        "  {} could not parse name from {}",
+                        red("!!"),
+                        asset.filename
+                    );
                     failed += 1;
                     items.push(SkillsDeployItem {
                         name: asset.filename.to_string(),
@@ -2591,9 +2581,10 @@ fn cmd_deploy(args: &[&str]) -> i32 {
                     });
                     continue;
                 }
-                let r = write_bundle_subdir(&skill_dir, "references", bundle.references, force, false);
-                let s = write_bundle_subdir(&skill_dir, "scripts",    bundle.scripts,    force, true);
-                let e = write_bundle_subdir(&skill_dir, "examples",   bundle.examples,   force, false);
+                let r =
+                    write_bundle_subdir(&skill_dir, "references", bundle.references, force, false);
+                let s = write_bundle_subdir(&skill_dir, "scripts", bundle.scripts, force, true);
+                let e = write_bundle_subdir(&skill_dir, "examples", bundle.examples, force, false);
                 (name.to_owned(), r, s, e)
             }
             SkillSource::Zip { filename, bytes } => {
@@ -2633,36 +2624,58 @@ fn cmd_deploy(args: &[&str]) -> i32 {
         for agent in &detected {
             let agent_skills_dir = home.join(agent.config_dir).join("skills");
             if let Err(e) = std::fs::create_dir_all(&agent_skills_dir) {
-                eprintln!("  {} {skill_name}: mkdir {}: {e}", yellow("!!"), agent_skills_dir.display());
+                eprintln!(
+                    "  {} {skill_name}: mkdir {}: {e}",
+                    yellow("!!"),
+                    agent_skills_dir.display()
+                );
                 continue;
             }
             let link_path = agent_skills_dir.join(skill_name);
-            let target    = symlink_target(agent.config_dir, skill_name);
+            let target = symlink_target(agent.config_dir, skill_name);
 
             let exists = link_path.exists() || link_path.symlink_metadata().is_ok();
             if exists {
-                if force { let _ = std::fs::remove_file(&link_path); }
-                else { continue; }
+                if force {
+                    let _ = std::fs::remove_file(&link_path);
+                } else {
+                    continue;
+                }
             }
 
             #[cfg(unix)]
             let result = std::os::unix::fs::symlink(&target, &link_path);
             #[cfg(not(unix))]
-            let result = std::fs::copy(skill_dir.join("SKILL.md"), link_path.join("SKILL.md")).map(|_| ());
+            let result =
+                std::fs::copy(skill_dir.join("SKILL.md"), link_path.join("SKILL.md")).map(|_| ());
 
             match result {
                 Ok(()) => linked.push(agent.name),
-                Err(e) => eprintln!("  {} {skill_name}: symlink {}: {e}", yellow("!!"), agent.name),
+                Err(e) => eprintln!(
+                    "  {} {skill_name}: symlink {}: {e}",
+                    yellow("!!"),
+                    agent.name
+                ),
             }
         }
 
         // Build extras annotation: show bundled subdirs when non-empty.
         let mut extras: Vec<String> = Vec::new();
-        if refs     > 0 { extras.push(format!("{refs}ref")); }
-        if scripts  > 0 { extras.push(format!("{scripts}script")); }
-        if examples > 0 { extras.push(format!("{examples}example")); }
+        if refs > 0 {
+            extras.push(format!("{refs}ref"));
+        }
+        if scripts > 0 {
+            extras.push(format!("{scripts}script"));
+        }
+        if examples > 0 {
+            extras.push(format!("{examples}example"));
+        }
 
-        let agents_str = if linked.is_empty() { String::new() } else { linked.join(", ") };
+        let agents_str = if linked.is_empty() {
+            String::new()
+        } else {
+            linked.join(", ")
+        };
         let extras_str = if extras.is_empty() {
             String::new()
         } else {
@@ -2670,7 +2683,12 @@ fn cmd_deploy(args: &[&str]) -> i32 {
         };
 
         if !json {
-            println!("  {} {:<w$}  {}{extras_str}", green("ok"), skill_name, dim(&agents_str));
+            println!(
+                "  {} {:<w$}  {}{extras_str}",
+                green("ok"),
+                skill_name,
+                dim(&agents_str)
+            );
         }
         items.push(SkillsDeployItem {
             name: skill_name.to_string(),
@@ -2697,13 +2715,20 @@ fn cmd_deploy(args: &[&str]) -> i32 {
         );
     } else {
         println!();
-        print!("  {} installed, {} skipped", green(&installed.to_string()), skipped);
+        print!(
+            "  {} installed, {} skipped",
+            green(&installed.to_string()),
+            skipped
+        );
         if failed > 0 {
             print!(", {} {}", red(&failed.to_string()), red("failed"));
         }
         println!();
         if skipped > 0 {
-            println!("  Run {} to overwrite.", dim("`repo skills deploy --force`"));
+            println!(
+                "  Run {} to overwrite.",
+                dim("`repo skills deploy --force`")
+            );
         }
     }
     i32::from(failed > 0)
@@ -2813,7 +2838,11 @@ mod tests {
 
             let alpha = skills_dir.join("alpha");
             fs::create_dir_all(&alpha).unwrap();
-            fs::write(alpha.join("SKILL.md"), "---\ndescription: Alpha skill\n---\n").unwrap();
+            fs::write(
+                alpha.join("SKILL.md"),
+                "---\ndescription: Alpha skill\n---\n",
+            )
+            .unwrap();
 
             let empty = skills_dir.join("empty-dir");
             fs::create_dir_all(&empty).unwrap();
@@ -2877,8 +2906,14 @@ mod tests {
                 content: "echo first\n",
             }];
 
-            assert_eq!(super::write_bundle_subdir(&parent, "scripts", &files, false, false), 1);
-            assert_eq!(super::write_bundle_subdir(&parent, "scripts", &files, false, false), 0);
+            assert_eq!(
+                super::write_bundle_subdir(&parent, "scripts", &files, false, false),
+                1
+            );
+            assert_eq!(
+                super::write_bundle_subdir(&parent, "scripts", &files, false, false),
+                0
+            );
 
             let updated = [BundledFile {
                 filename: "helper.sh",
@@ -2944,8 +2979,11 @@ mod tests {
         fn returns_unquoted_description() {
             let dir = temp_dir("description-unquoted");
             let path = dir.join("SKILL.md");
-            fs::write(&path, "---\nname: my-skill\ndescription: A short description\n---\nbody\n")
-                .unwrap();
+            fs::write(
+                &path,
+                "---\nname: my-skill\ndescription: A short description\n---\nbody\n",
+            )
+            .unwrap();
 
             assert_eq!(
                 super::parse_skill_description(&path).as_deref(),
@@ -2983,7 +3021,8 @@ mod tests {
             let dir = temp_dir("config-valid");
             let repo_dir = dir.join(".repo");
             fs::create_dir_all(&repo_dir).unwrap();
-            let content = "[[skills]]\nname = \"my-skill\"\nsource = \"owner/repo\"\nscope = \"project\"\n";
+            let content =
+                "[[skills]]\nname = \"my-skill\"\nsource = \"owner/repo\"\nscope = \"project\"\n";
             fs::write(repo_dir.join("skills.toml"), content).unwrap();
 
             let cfg = SkillsConfig::load(&dir).unwrap();
@@ -3024,7 +3063,10 @@ mod tests {
                 .find(|b| matches!(b.source, SkillSource::Plain(_)));
             let bundle = plain.expect("at least one plain bundle must exist");
             let name = skill_name_from_bundle(bundle);
-            assert!(name.is_some(), "expected name from plain bundle frontmatter");
+            assert!(
+                name.is_some(),
+                "expected name from plain bundle frontmatter"
+            );
         }
 
         #[test]
@@ -3098,7 +3140,10 @@ mod tests {
             let result = write_skills_template(&repo_dir);
             assert!(result.is_ok());
             // Content should not be overwritten.
-            assert_eq!(fs::read_to_string(repo_dir.join("skills.toml")).unwrap(), "existing");
+            assert_eq!(
+                fs::read_to_string(repo_dir.join("skills.toml")).unwrap(),
+                "existing"
+            );
 
             fs::remove_dir_all(dir).ok();
         }
@@ -3175,7 +3220,7 @@ mod tests {
             assert!(result.is_some());
             let (path, prefix) = result.unwrap();
             assert_eq!(path, "SKILL.md");
-            assert!(prefix.is_empty());
+            assert_eq!(prefix, "");
         }
 
         #[test]
@@ -3257,15 +3302,11 @@ mod tests {
         #[test]
         fn force_overwrites_existing() {
             let dir = temp_dir("deploy-zip-force");
-            let zip_bytes = make_zip(&[
-                ("SKILL.md", b"---\nname: force-skill\n---\noriginal\n"),
-            ]);
+            let zip_bytes = make_zip(&[("SKILL.md", b"---\nname: force-skill\n---\noriginal\n")]);
 
             deploy_skill_zip(&zip_bytes, "test.skill", &dir, false).unwrap();
 
-            let updated_zip = make_zip(&[
-                ("SKILL.md", b"---\nname: force-skill\n---\nupdated\n"),
-            ]);
+            let updated_zip = make_zip(&[("SKILL.md", b"---\nname: force-skill\n---\nupdated\n")]);
             deploy_skill_zip(&updated_zip, "test.skill", &dir, true).unwrap();
 
             let content = fs::read_to_string(dir.join("force-skill").join("SKILL.md")).unwrap();
@@ -3306,7 +3347,12 @@ mod tests {
             assert_eq!(name, "nested-skill");
             assert_eq!(refs, 1);
             assert!(dir.join("nested-skill").join("SKILL.md").exists());
-            assert!(dir.join("nested-skill").join("references").join("ref.md").exists());
+            assert!(
+                dir.join("nested-skill")
+                    .join("references")
+                    .join("ref.md")
+                    .exists()
+            );
 
             fs::remove_dir_all(dir).ok();
         }
@@ -3355,11 +3401,7 @@ mod tests {
             write_config(&root, "[skills]\n");
             // An empty table is not a Vec, so SkillsConfig will have skills = []
             // when parsed with a wrapper. Write the proper format:
-            fs::write(
-                root.join(".repo").join("skills.toml"),
-                "# empty\n",
-            )
-            .unwrap();
+            fs::write(root.join(".repo").join("skills.toml"), "# empty\n").unwrap();
             assert_eq!(super::cmd_check(&root, false), 0);
             fs::remove_dir_all(&root).ok();
         }
@@ -3786,14 +3828,12 @@ mod tests {
             super::extract_bundled_skill_zips(&skills_dir);
 
             // Count files before second run
-            let count_before = fs::read_dir(&skills_dir)
-                .map_or(0, std::iter::Iterator::count);
+            let count_before = fs::read_dir(&skills_dir).map_or(0, std::iter::Iterator::count);
 
             // Run again — should skip all
             super::extract_bundled_skill_zips(&skills_dir);
 
-            let count_after = fs::read_dir(&skills_dir)
-                .map_or(0, std::iter::Iterator::count);
+            let count_after = fs::read_dir(&skills_dir).map_or(0, std::iter::Iterator::count);
 
             assert_eq!(count_before, count_after);
             fs::remove_dir_all(&dir).ok();
@@ -3853,8 +3893,7 @@ mod tests {
         #[test]
         fn skill_count_matches_bootstrap_guide() {
             let expected = ALL_SKILL_BUNDLES.len();
-            let doc =
-                include_str!("../../../docs/how-to-bootstrap-repo-metadata.md");
+            let doc = include_str!("../../../docs/how-to-bootstrap-repo-metadata.md");
             let needle = format!("all {expected} built-in skills");
             assert!(
                 doc.contains(&needle),
@@ -3927,8 +3966,9 @@ mod tests {
 
         #[test]
         fn no_deprecated_items_past_current_version() {
-            let schema =
-                include_str!("../../../defaults/schemas/01KM1YWRFYBBT98WV14WXDKJM4-prompt-schema.ts");
+            let schema = include_str!(
+                "../../../defaults/schemas/01KM1YWRFYBBT98WV14WXDKJM4-prompt-schema.ts"
+            );
             let version = env!("CARGO_PKG_VERSION");
             let needle = format!("Removal in v{version}");
             assert!(
@@ -3969,7 +4009,9 @@ mod tests {
             assert!(
                 !agents_md.contains("config.toml")
                     || !agents_md.contains("(auto-created)")
-                    || !agents_md.contains("config.toml           # Repository configuration (auto-created)"),
+                    || !agents_md.contains(
+                        "config.toml           # Repository configuration (auto-created)"
+                    ),
                 "AGENTS.md claims config.toml is auto-created, but no \
                  command creates it automatically. Update the bootstrap tree."
             );
@@ -4011,9 +4053,16 @@ mod tests {
             let help = help_text();
             let named: Vec<&str> = help
                 .split(|c: char| c.is_whitespace() || c == ',' || c == '`')
-                .filter(|t| t.len() > 1 && t.starts_with('-') && t[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '-'))
+                .filter(|t| {
+                    t.len() > 1
+                        && t.starts_with('-')
+                        && t[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
+                })
                 .collect();
-            assert!(named.contains(&"--force"), "help text lists no flags: {named:?}");
+            assert!(
+                named.contains(&"--force"),
+                "help text lists no flags: {named:?}"
+            );
             for flag in named {
                 assert!(
                     accepted.iter().any(|a| a == flag),
@@ -4450,7 +4499,8 @@ mod tests {
 
             fs::remove_dir_all(dir).ok();
         }
-    }}
+    }
+}
 
 /// Whether `repo skills init` writes `name` into `.repo/<dir>/`.
 ///
@@ -4459,10 +4509,15 @@ mod tests {
 /// `.repo/references/` and nothing to `.repo/examples/` or `.repo/templates/`
 /// (a skill's examples go to `.repo/skills/examples/`).
 #[cfg(test)]
-pub(crate) fn ships_repo_asset(dir: crate::plugin::builtin::asset_lint::AssetDir, name: &str) -> bool {
+pub(crate) fn ships_repo_asset(
+    dir: crate::plugin::builtin::asset_lint::AssetDir,
+    name: &str,
+) -> bool {
     use crate::plugin::builtin::asset_lint::AssetDir;
     match dir {
-        AssetDir::References => BUILTIN_REFERENCES.iter().any(|asset| asset.filename == name),
+        AssetDir::References => BUILTIN_REFERENCES
+            .iter()
+            .any(|asset| asset.filename == name),
         AssetDir::Examples | AssetDir::Templates => false,
     }
 }
@@ -4488,14 +4543,35 @@ mod embedded_asset_integrity {
     /// Entries are `(archive, <dir>/<file>)`.
     const KNOWN_UNSHIPPED_ZIP_ASSETS: &[(&str, &str)] = &[
         ("bsl.skill", "references/bsl_spec_v0.1.md"),
-        ("conceptual-codebase-analysis.skill", "references/architecture-map-svg.md"),
-        ("conceptual-codebase-analysis.skill", "references/ir-schema.md"),
-        ("conceptual-codebase-analysis.skill", "references/output-schema.ts"),
-        ("conceptual-codebase-analysis.skill", "references/validation.md"),
-        ("conceptual-codebase-analysis.skill", "references/worked-example.md"),
+        (
+            "conceptual-codebase-analysis.skill",
+            "references/architecture-map-svg.md",
+        ),
+        (
+            "conceptual-codebase-analysis.skill",
+            "references/ir-schema.md",
+        ),
+        (
+            "conceptual-codebase-analysis.skill",
+            "references/output-schema.ts",
+        ),
+        (
+            "conceptual-codebase-analysis.skill",
+            "references/validation.md",
+        ),
+        (
+            "conceptual-codebase-analysis.skill",
+            "references/worked-example.md",
+        ),
         ("engineering-svg.skill", "references/conventions.md"),
-        ("formal-completeness-checker.skill", "references/completeness-methods.md"),
-        ("formal-completeness-checker.skill", "references/formalization-guide.md"),
+        (
+            "formal-completeness-checker.skill",
+            "references/completeness-methods.md",
+        ),
+        (
+            "formal-completeness-checker.skill",
+            "references/formalization-guide.md",
+        ),
     ];
 
     /// Every text file a plain bundle deploys, as `(label, content)`.
@@ -4609,9 +4685,10 @@ Use `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` as a starting
             unreachable!("behavioral_layer_bundle returns a plain bundle");
         };
         assert!(skill.content.contains("`examples/trait-template.md`"));
-        let broken = skill
-            .content
-            .replace("`examples/trait-template.md`", "`examples/trait-templates.md`");
+        let broken = skill.content.replace(
+            "`examples/trait-template.md`",
+            "`examples/trait-templates.md`",
+        );
         let problems = check_asset("behavioral-layer", &broken, &|m| {
             resolves_in(&[behavioral_layer_bundle()], m)
         });
@@ -4706,7 +4783,8 @@ Use `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` as a starting
                     .find(|f| f.filename == name)
                     .and_then(|f| BUILTIN_REFERENCES.iter().find(|r| r.content == f.content));
                 match copy {
-                    Some(copy) if paragraph.contains(&format!(".repo/references/{}", copy.filename)) => {}
+                    Some(copy)
+                        if paragraph.contains(&format!(".repo/references/{}", copy.filename)) => {}
                     Some(copy) => problems.push(format!(
                         "{label}: `{mention}` does not name its project copy \
                          `.repo/references/{}` in the same paragraph",
@@ -4746,12 +4824,17 @@ Use `.repo/templates/01KM1Z6WK23PJQJ5PM9E9B07BC-trait-template.md` as a starting
                     Or `.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md`.\n";
         assert_eq!(
             unpaired_bare_references("s.md", body, bundle),
-            ["s.md: `references/tsdoc-spec.md` does not name its project copy \
-              `.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md` in the same paragraph"]
+            [
+                "s.md: `references/tsdoc-spec.md` does not name its project copy \
+              `.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md` in the same paragraph"
+            ]
         );
         let paired = "Read `references/tsdoc-spec.md` \
                       (`.repo/references/01KM17JDVNJ333TN3R5BGZB5QS-tsdoc-spec.md`).\n";
-        assert!(unpaired_bare_references("s.md", paired, bundle).is_empty());
+        assert_eq!(
+            unpaired_bare_references("s.md", paired, bundle),
+            [] as [String; 0]
+        );
     }
 
     #[test]

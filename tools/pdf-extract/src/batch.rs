@@ -158,12 +158,7 @@ fn run_one(cfg: &BatchConfig, file: &Path) -> JobRecord {
     let name = out_name(&cfg.input_dir, file);
     let out_path = cfg.out_dir.join(format!("{name}.json.gz"));
 
-    if !cfg.force
-        && out_path
-            .metadata()
-            .map(|m| m.len() > 0)
-            .unwrap_or(false)
-    {
+    if !cfg.force && out_path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
         let peek = peek_document(&out_path);
         return JobRecord {
             path: file.to_string_lossy().into_owned(),
@@ -327,7 +322,9 @@ pub fn run_batch(cfg: BatchConfig) -> std::io::Result<BatchSummary> {
         let summary = Arc::clone(&summary);
         let cfg = Arc::clone(&cfg);
         handles.push(std::thread::spawn(move || loop {
-            let Some(file) = queue.lock().unwrap().pop_front() else { break };
+            let Some(file) = queue.lock().unwrap().pop_front() else {
+                break;
+            };
             let rec = run_one(&cfg, &file);
             {
                 let mut s = summary.lock().unwrap();
@@ -340,9 +337,7 @@ pub fn run_batch(cfg: BatchConfig) -> std::io::Result<BatchSummary> {
                 let done = s.ok + s.failed + s.timeout + s.skipped;
                 eprintln!(
                     "[{done}/{total}] {} {} ({} ms)",
-                    rec.status,
-                    rec.path,
-                    rec.ms
+                    rec.status, rec.path, rec.ms
                 );
             }
             let line = serde_json::to_string(&rec).expect("manifest row");

@@ -17,11 +17,11 @@
 
 pub mod batch;
 pub mod content;
-pub mod geometry;
-pub mod slice;
 pub mod extract;
+pub mod geometry;
 pub mod model;
 pub mod provenance;
+pub mod slice;
 pub mod xml;
 
 use std::path::Path;
@@ -92,8 +92,13 @@ pub fn extract_ingest_opts(
     let doc = lopdf::Document::load_mem(&file_bytes)?;
 
     let mut ev = extract::gather(&doc, scan_pages);
-    let (mut core, extraction) = content::extract_content(&doc, &path.to_string_lossy(), &file_bytes, !geometry);
-    let content::ContentExtraction { mut full_text, mut pages, images } = extraction;
+    let (mut core, extraction) =
+        content::extract_content(&doc, &path.to_string_lossy(), &file_bytes, !geometry);
+    let content::ContentExtraction {
+        mut full_text,
+        mut pages,
+        images,
+    } = extraction;
 
     // Geometry mode: pdfium becomes the text authority. Page text is swapped
     // for pdfium's character stream (fixing CID fonts lopdf garbles), then
@@ -104,8 +109,7 @@ pub fn extract_ingest_opts(
     let mut page_char_boxes: std::collections::HashMap<u32, Vec<Option<[f64; 4]>>> =
         std::collections::HashMap::new();
     if geometry {
-        let pdfium = geometry::shared()
-            .map_err(|e| ExtractError::Io(std::io::Error::other(e)))?;
+        let pdfium = geometry::shared().map_err(|e| ExtractError::Io(std::io::Error::other(e)))?;
         let geoms = geometry::extract(pdfium, &file_bytes)
             .map_err(|e| ExtractError::Io(std::io::Error::other(e)))?;
         // Cover pages carry no title text: probe the first few pages and
@@ -259,11 +263,17 @@ fn assemble(ev: Evidence) -> ExtractionReport {
     match best(&ev.title) {
         Some((v, s, c)) => {
             rows.push(prov("titles[0]", v, s, c));
-            titles.push(Title { value: v.to_string(), title_type: None });
+            titles.push(Title {
+                value: v.to_string(),
+                title_type: None,
+            });
         }
         None => {
             rows.push(prov("titles[0]", UNAV, Source::Unknown, 0.0));
-            titles.push(Title { value: UNAV.into(), title_type: None });
+            titles.push(Title {
+                value: UNAV.into(),
+                title_type: None,
+            });
         }
     }
     if let Some((v, s, c)) = best(&ev.subtitle) {
@@ -302,7 +312,10 @@ fn assemble(ev: Evidence) -> ExtractionReport {
     let mut dates = Vec::new();
     if let Some((v, s, c)) = best(&ev.created_date) {
         rows.push(prov("dates[0]", v, s, c));
-        dates.push(DateEntry { value: v.to_string(), date_type: DateType::Created });
+        dates.push(DateEntry {
+            value: v.to_string(),
+            date_type: DateType::Created,
+        });
     }
 
     // language
@@ -355,7 +368,10 @@ fn assemble(ev: Evidence) -> ExtractionReport {
         descriptions,
     };
 
-    ExtractionReport { resource, provenance: rows }
+    ExtractionReport {
+        resource,
+        provenance: rows,
+    }
 }
 
 pub fn to_json(report: &ExtractionReport) -> serde_json::Result<String> {

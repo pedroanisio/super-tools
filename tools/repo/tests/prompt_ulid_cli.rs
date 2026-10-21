@@ -214,7 +214,11 @@ fn ulid_json_emits_machine_readable_values() {
     let value: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     let values = value.as_array().expect("expected JSON array");
     assert_eq!(values.len(), 2);
-    assert!(values.iter().all(|item| item.as_str().is_some_and(|ulid| ulid.len() == 26)));
+    assert!(
+        values
+            .iter()
+            .all(|item| item.as_str().is_some_and(|ulid| ulid.len() == 26))
+    );
 
     cleanup(repo_root);
 }

@@ -225,8 +225,14 @@ fn complete_plan_progress_shows_all_tasks_done() {
     assert_eq!(doc.get("status").and_then(Value::as_str), Some("complete"));
 
     let progress = doc.get("progress").and_then(Value::as_object).unwrap();
-    let done_tasks = progress.get("done_tasks").and_then(Value::as_u64).unwrap_or(0);
-    let total_tasks = progress.get("total_tasks").and_then(Value::as_u64).unwrap_or(0);
+    let done_tasks = progress
+        .get("done_tasks")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total_tasks = progress
+        .get("total_tasks")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     assert!(total_tasks > 0, "expected non-zero total_tasks");
     assert_eq!(
         done_tasks, total_tasks,
@@ -251,8 +257,14 @@ fn json_output_emits_machine_readable_docs() {
     assert_eq!(docs.len(), 1);
 
     let doc = docs[0].as_object().expect("expected an object");
-    assert_eq!(doc.get("file").and_then(Value::as_str), Some("2026-03-21-accepted.md"));
-    assert_eq!(doc.get("title").and_then(Value::as_str), Some("Accepted design"));
+    assert_eq!(
+        doc.get("file").and_then(Value::as_str),
+        Some("2026-03-21-accepted.md")
+    );
+    assert_eq!(
+        doc.get("title").and_then(Value::as_str),
+        Some("Accepted design")
+    );
     assert_eq!(doc.get("status").and_then(Value::as_str), Some("accepted"));
     assert_eq!(doc.get("date").and_then(Value::as_str), Some("2026-03-21"));
 }
@@ -310,9 +322,18 @@ fn plan_query_shows_only_matching_plan_details() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("plan-a.json"), "expected matching plan in: {text}");
-    assert!(!text.contains("plan-b.json"), "did not expect other plans in: {text}");
-    assert!(text.contains("phases:"), "expected drill-down details in: {text}");
+    assert!(
+        text.contains("plan-a.json"),
+        "expected matching plan in: {text}"
+    );
+    assert!(
+        !text.contains("plan-b.json"),
+        "did not expect other plans in: {text}"
+    );
+    assert!(
+        text.contains("phases:"),
+        "expected drill-down details in: {text}"
+    );
 }
 
 #[test]
@@ -353,6 +374,12 @@ fn incomplete_details_expand_only_incomplete_plans() {
 
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("Plan A outcome phases:"), "expected incomplete plan details in: {text}");
-    assert!(!text.contains("Plan B outcome phases:"), "did not expect complete plan details in: {text}");
+    assert!(
+        text.contains("Plan A outcome phases:"),
+        "expected incomplete plan details in: {text}"
+    );
+    assert!(
+        !text.contains("Plan B outcome phases:"),
+        "did not expect complete plan details in: {text}"
+    );
 }

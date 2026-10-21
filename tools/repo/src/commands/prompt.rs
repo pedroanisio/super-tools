@@ -18,9 +18,7 @@ pub fn run(cmd: PromptArgs, json: bool) -> i32 {
         Some(PromptCommand::Show(values)) => values,
         None => {
             if cmd.tag.is_some() || json {
-                prompt_list_args(PromptListArgs {
-                    tag: cmd.tag,
-                }, json)
+                prompt_list_args(PromptListArgs { tag: cmd.tag }, json)
             } else {
                 Vec::new()
             }

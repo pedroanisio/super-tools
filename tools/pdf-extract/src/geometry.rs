@@ -99,9 +99,8 @@ unsafe impl Sync for Handle {}
 static PDFIUM: std::sync::OnceLock<Result<Handle, String>> = std::sync::OnceLock::new();
 
 pub fn shared() -> Result<&'static Pdfium, String> {
-    let slot = PDFIUM.get_or_init(|| {
-        bind_once().map(|p| Handle(Box::leak(Box::new(p)) as *const Pdfium))
-    });
+    let slot =
+        PDFIUM.get_or_init(|| bind_once().map(|p| Handle(Box::leak(Box::new(p)) as *const Pdfium)));
     match slot {
         Ok(h) => Ok(unsafe { &*h.0 }),
         Err(e) => Err(e.clone()),
@@ -154,7 +153,12 @@ fn rect_to_bbox(r: &PdfRect) -> BBox {
 }
 
 fn union(a: BBox, b: BBox) -> BBox {
-    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
 }
 
 /// One accumulating run: its start index, union bbox, and captured style.
@@ -225,7 +229,13 @@ fn group_runs(text: &str, boxes: &[Option<BBox>], styles: &[Style]) -> Vec<RawRu
             last_bottom = Some(bx[1]);
             match &mut cur {
                 Some(cc) => cc.bbox = union(cc.bbox, bx),
-                None => cur = Some(Cur { start: i, bbox: bx, style: st.clone() }),
+                None => {
+                    cur = Some(Cur {
+                        start: i,
+                        bbox: bx,
+                        style: st.clone(),
+                    })
+                }
             }
         } else if cur.is_none() {
             // boundless char (often spaces) before any box: skip as run lead

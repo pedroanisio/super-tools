@@ -19,9 +19,7 @@ pub fn run(args: &[String]) -> i32 {
 
     let plugins = discover_plugins(&repo_root);
     let matched = plugins.iter().find(|plugin| {
-        !plugin.builtin
-            && plugin.capabilities.contains(&Capability::Command)
-            && plugin.name == *cmd
+        !plugin.builtin && plugin.capabilities.contains(&Capability::Command) && plugin.name == *cmd
     });
 
     let Some(plugin) = matched else {

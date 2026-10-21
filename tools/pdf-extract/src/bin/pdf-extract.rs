@@ -24,8 +24,14 @@ fn main() -> ExitCode {
         match a.as_str() {
             "--xml" => as_xml = true,
             "--ingest" => as_ingest = true,
-            "--word-spans" => { word_spans = true; as_ingest = true; }
-            "--geometry" => { geometry = true; as_ingest = true; }
+            "--word-spans" => {
+                word_spans = true;
+                as_ingest = true;
+            }
+            "--geometry" => {
+                geometry = true;
+                as_ingest = true;
+            }
             "--slice-pages" => {
                 slice_dir = args.next();
                 if slice_dir.is_none() {
@@ -61,7 +67,13 @@ fn main() -> ExitCode {
     };
 
     if as_ingest {
-        return match pdf_extract::extract_ingest_opts(&path, scan_pages, slice_dir.as_deref().map(std::path::Path::new), word_spans, geometry) {
+        return match pdf_extract::extract_ingest_opts(
+            &path,
+            scan_pages,
+            slice_dir.as_deref().map(std::path::Path::new),
+            word_spans,
+            geometry,
+        ) {
             Ok(bundle) => {
                 println!("{}", serde_json::to_string_pretty(&bundle).expect("JSON"));
                 ExitCode::SUCCESS
@@ -93,7 +105,9 @@ fn main() -> ExitCode {
 fn run_batch_cli(args: &[String]) -> ExitCode {
     let mut input: Option<String> = None;
     let mut out = String::from("batch-out");
-    let mut jobs = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let mut jobs = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
     let mut timeout_secs: u64 = 180;
     let mut force = false;
     let mut slice = false;
@@ -104,7 +118,10 @@ fn run_batch_cli(args: &[String]) -> ExitCode {
             "--out" => out = it.next().cloned().unwrap_or(out),
             "--jobs" => jobs = it.next().and_then(|v| v.parse().ok()).unwrap_or(jobs),
             "--timeout-secs" => {
-                timeout_secs = it.next().and_then(|v| v.parse().ok()).unwrap_or(timeout_secs)
+                timeout_secs = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(timeout_secs)
             }
             "--force" => force = true,
             "--slice" => slice = true,

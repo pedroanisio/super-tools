@@ -189,9 +189,8 @@ mod tests {
 
         #[test]
         fn returns_defaults_when_file_missing() {
-            let cfg = RepoConfig::load_from(std::path::Path::new(
-                "/nonexistent/repo_test_missing.toml",
-            ));
+            let cfg =
+                RepoConfig::load_from(std::path::Path::new("/nonexistent/repo_test_missing.toml"));
             assert!(cfg.repo.name.is_none());
             assert!(cfg.hooks.enabled);
             assert_eq!(cfg.hooks.timeout, 30);
