@@ -172,6 +172,49 @@ class Client:
                     or (isinstance(response, list) and len(values) < size)):
                 return out
 
+    def follow(self, link: str, api: str) -> str:
+        """The `api`-relative path of pagination link `link`; raise JiraError when it leaves the site or the family.
+
+        Confluence gives next links relative to the site (/wiki/api/v2/...), to the /wiki context for v1
+        (/rest/api/...), or absolute; a scoped gateway may keep its /ex/confluence/<cloudId> prefix.
+        """
+        self.base(api)
+        root = urllib.parse.urlsplit(self.url if api == 'jira' else str(self.confluence_url))
+        parts = urllib.parse.urlsplit(link)
+        path = parts.path
+        if (parts.scheme or parts.netloc) and (parts.scheme, parts.netloc) != (root.scheme, root.netloc):
+            raise JiraError(f'Refusing a pagination link outside the configured site: {link}')
+        if root.path and path.startswith(root.path + '/'):
+            path = path[len(root.path):]
+        prefixes = [API_BASES[api]] + (['/rest/api'] if api == 'confluence-v1' else [])
+        for prefix in prefixes:
+            if path.startswith(prefix + '/'):
+                return validate_path(path[len(prefix):] + ('?' + parts.query if parts.query else ''))
+        raise JiraError(f'Refusing a pagination link outside {API_BASES[api]}: {link}')
+
+    def cursor(self, path: str, api: str = 'confluence', limit: int = 0, page_size: int = 250,
+               field: str = 'results') -> list[Any]:
+        """Every item under `field` of a Confluence listing that links its next page in _links.next; `limit` 0 means all.
+
+        Each next link must stay on the configured site and API family; a repeated link stops with an error.
+        """
+        out: list[Any] = []
+        seen: set[str] = set()
+        current = query(path, {'limit': min(page_size, limit) if limit else page_size})
+        while True:
+            response = self.request('GET', current, api=api)
+            values = response.get(field) if isinstance(response, dict) else None
+            if not isinstance(values, list):
+                raise JiraError('Unexpected pagination response.')
+            out.extend(values[:limit-len(out)] if limit else values)
+            link = (response.get('_links') or {}).get('next')
+            if not link or (limit and len(out) >= limit):
+                return out
+            if link in seen:
+                raise JiraError('Repeated pagination link; stopping.')
+            seen.add(link)
+            current = self.follow(link, api)
+
     def search(self, jql: str, fields: list[str], limit: int = 100) -> list[Any]:
         """Issues matching `jql` via token-paginated POST /search/jql; `limit` 0 means all."""
         out: list[Any] = []

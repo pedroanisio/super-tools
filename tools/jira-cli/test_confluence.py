@@ -234,5 +234,73 @@ class ConfluenceWhoami(Base):
         self.assertEqual(client.base('confluence-v1'), 'https://api.atlassian.com/ex/confluence/abc/wiki/rest/api')
 
 
+class CursorPagination(unittest.TestCase):
+    def setUp(self):
+        self.client = Client('https://example.atlassian.net', 'e', 't')
+
+    def pages(self, *bodies):
+        return patch.object(self.client, 'request', side_effect=list(bodies))
+
+    def test_follows_next_links_until_the_last_page(self):
+        with self.pages({'results': [1, 2], '_links': {'next': '/wiki/api/v2/pages?cursor=abc&limit=250'}},
+                        {'results': [3], '_links': {}}) as request:
+            self.assertEqual(self.client.cursor('/pages?space-id=1'), [1, 2, 3])
+        self.assertEqual([c.args[:2] for c in request.call_args_list],
+                         [('GET', '/pages?space-id=1&limit=250'), ('GET', '/pages?cursor=abc&limit=250')])
+        self.assertEqual({c.kwargs['api'] for c in request.call_args_list}, {'confluence'})
+
+    def test_v1_links_are_relative_to_the_wiki_context(self):
+        with self.pages({'results': [1], '_links': {'next': '/rest/api/search?cursor=x&limit=25&cql=type%3Dpage'}},
+                        {'results': [2], '_links': {'next': '/wiki/rest/api/search?cursor=y'}},
+                        {'results': [3]}) as request:
+            self.assertEqual(self.client.cursor('/search?cql=type%3Dpage', api='confluence-v1', page_size=25), [1, 2, 3])
+        self.assertEqual([c.args[1] for c in request.call_args_list],
+                         ['/search?cql=type%3Dpage&limit=25', '/search?cursor=x&limit=25&cql=type%3Dpage', '/search?cursor=y'])
+
+    def test_limit_caps_page_size_and_stops_early(self):
+        with self.pages({'results': [1, 2, 3], '_links': {'next': '/wiki/api/v2/pages?cursor=a'}}) as request:
+            self.assertEqual(self.client.cursor('/pages', limit=2), [1, 2])
+        self.assertEqual(request.call_count, 1)
+        self.assertIn('limit=2', request.call_args.args[1])
+        with self.pages({'results': [1], '_links': {'next': '/wiki/api/v2/pages?cursor=a'}}, {'results': [2, 3]}) as request:
+            self.assertEqual(self.client.cursor('/pages', limit=2), [1, 2])
+
+    def test_repeated_next_link_stops(self):
+        page = {'results': [1], '_links': {'next': '/wiki/api/v2/pages?cursor=a'}}
+        with self.pages(page, page, page):
+            with self.assertRaisesRegex(JiraError, 'Repeated'):
+                self.client.cursor('/pages')
+
+    def test_next_link_to_another_host_or_api_is_refused(self):
+        for link in ('https://evil.test/wiki/api/v2/pages?cursor=a', '//evil.test/wiki/api/v2/pages', '/rest/api/3/myself',
+                     '/wiki/rest/api/space?cursor=a', 'http://example.atlassian.net/wiki/api/v2/pages', '/wiki/api/v2/../x'):
+            with self.pages({'results': [1], '_links': {'next': link}}, {'results': [2]}):
+                with self.assertRaises(JiraError, msg=link):
+                    self.client.cursor('/pages')
+
+    def test_absolute_link_on_the_site_and_gateway_prefix_are_followed(self):
+        with self.pages({'results': [1], '_links': {'next': 'https://example.atlassian.net/wiki/api/v2/pages?cursor=a'}},
+                        {'results': [2]}) as request:
+            self.assertEqual(self.client.cursor('/pages'), [1, 2])
+        self.assertEqual(request.call_args.args[1], '/pages?cursor=a')
+        gateway = Client('https://api.atlassian.com/ex/jira/abc', 'e', 't')
+        with patch.object(gateway, 'request', side_effect=[{'results': [1], '_links': {'next': '/ex/confluence/abc/wiki/api/v2/pages?cursor=a'}},
+                                                         {'results': [2], '_links': {'next': '/wiki/api/v2/pages?cursor=b'}},
+                                                         {'results': [3]}]) as request:
+            self.assertEqual(gateway.cursor('/pages'), [1, 2, 3])
+        self.assertEqual([c.args[1] for c in request.call_args_list][1:], ['/pages?cursor=a', '/pages?cursor=b'])
+        with patch.object(gateway, 'request', side_effect=[{'results': [1], '_links': {'next': '/ex/confluence/other/wiki/api/v2/pages'}}]):
+            with self.assertRaises(JiraError):
+                gateway.cursor('/pages')
+
+    def test_bad_shape_is_an_error(self):
+        with self.pages({'results': 'x'}):
+            with self.assertRaisesRegex(JiraError, 'pagination'):
+                self.client.cursor('/pages')
+        with self.pages([1, 2]):
+            with self.assertRaisesRegex(JiraError, 'pagination'):
+                self.client.cursor('/pages')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
