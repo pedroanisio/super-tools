@@ -846,5 +846,81 @@ class PagesWrite(Base):
                                          ('DELETE', 'confluence', '/pages/5?purge=true', None)])
 
 
+class MoveCopy(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/pages/9')] = dict(PAGE, id='9', parentId='4')
+        self.client.replies[('GET', '/pages/1')] = dict(PAGE, id='1', parentId=None)
+        self.client.replies[('GET', '/spaces/98306')] = SPACE
+
+    def test_append_moves_under_the_target(self):
+        preview = self.run_command(['confluence', 'pages', 'move', '5', '--position', 'append', '--target', '9'])
+        self.assertEqual(preview, {'dry_run': True, 'method': 'PUT', 'path': '/wiki/rest/api/content/5/move/append/9', 'body': None})
+        self.run_command(['confluence', 'pages', 'move', '5', '--position', 'before', '--target', '9', '--apply'])
+        self.assertEqual(self.writes(), [('PUT', 'confluence-v1', '/content/5/move/before/9', None)])
+
+    def test_before_or_after_a_top_level_page_warns_and_needs_yes(self):
+        preview = self.run_command(['confluence', 'pages', 'move', '5', '--position', 'after', '--target', '1'])
+        self.assertIn('top level of the space', preview['warning'])
+        with self.assertRaisesRegex(JiraError, 'top level.*--yes'):
+            self.run_command(['confluence', 'pages', 'move', '5', '--position', 'after', '--target', '1', '--apply'])
+        self.assertEqual(self.writes(), [])
+        result = self.run_command(['confluence', 'pages', 'move', '5', '--position', 'after', '--target', '1', '--apply', '--yes'])
+        self.assertIn('warning', result)
+        self.assertEqual(self.writes(), [('PUT', 'confluence-v1', '/content/5/move/after/1', None)])
+
+    def test_copy_destinations_and_included_parts(self):
+        self.run_command(['confluence', 'pages', 'copy', '5', '--destination-space', '98306', '--title', 'Copy',
+                          '--include', 'attachments,labels', '--apply'])
+        self.run_command(['confluence', 'pages', 'copy', '5', '--destination-parent', '9', '--apply'])
+        self.run_command(['confluence', 'pages', 'copy', '5', '--replace', '7', '--apply'])
+        self.assertEqual(self.writes(), [
+            ('POST', 'confluence-v1', '/content/5/copy', {
+                'destination': {'type': 'space', 'value': 'DOC'}, 'pageTitle': 'Copy', 'copyAttachments': True,
+                'copyLabels': True, 'copyPermissions': False, 'copyProperties': False, 'copyCustomContents': False}),
+            ('POST', 'confluence-v1', '/content/5/copy', {'destination': {'type': 'parent_page', 'value': '9'}}),
+            ('POST', 'confluence-v1', '/content/5/copy', {'destination': {'type': 'existing_page', 'value': '7'}})])
+
+    def test_copy_needs_one_destination_and_known_parts(self):
+        with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+            build_parser().parse_args(['confluence', 'pages', 'copy', '5'])
+        with self.assertRaisesRegex(JiraError, "Unknown --include part 'comments'"):
+            self.run_command(['confluence', 'pages', 'copy', '5', '--destination-parent', '9', '--include', 'comments'])
+
+    def test_copy_tree_is_a_long_task(self):
+        argv = ['confluence', 'pages', 'copy-tree', '5', '--destination-parent', '9', '--title-prefix', 'Copy - ',
+                '--include', 'attachments']
+        body = {'destinationPageId': '9', 'copyDescendants': True, 'titleOptions': {'prefix': 'Copy - '},
+                'copyAttachments': True, 'copyLabels': False, 'copyPermissions': False, 'copyProperties': False,
+                'copyCustomContents': False}
+        self.assertEqual(self.run_command(argv)['body'], body)
+        self.client.replies[('POST', '/content/5/pagehierarchy/copy')] = {'id': 't1', 'links': {'status': '/rest/api/longtask/t1'}}
+        self.client.replies[('GET', '/longtask/t1')] = tasks(RUNNING, DONE)
+        with patch('jira_cli.confluence.time.sleep'):
+            result = self.run_command(argv + ['--apply', '--wait', '60'])
+        self.assertEqual(result['task'], DONE)
+        self.assertEqual(self.writes(), [('POST', 'confluence-v1', '/content/5/pagehierarchy/copy', body)])
+        self.client.replies[('GET', '/longtask/t1')] = tasks(FAILED)
+        with self.assertRaisesRegex(JiraError, 'failed: Permission denied'):
+            self.run_command(argv + ['--apply', '--wait', '60'])
+
+    def test_copy_tree_renames_and_copies_only_listed_parts(self):
+        argv = ['confluence', 'pages', 'copy-tree', '5', '--destination-parent', '9',
+                '--title-search', 'Draft', '--title-replace', 'Final']
+        body = self.run_command(argv)['body']
+        self.assertEqual(body['titleOptions'], {'search': 'Draft', 'replace': 'Final'})
+        self.assertFalse(any(v for k, v in body.items() if k.startswith('copy') and k != 'copyDescendants'))
+        self.assertEqual(len([k for k in body if k.startswith('copy')]), 6)
+        self.assertNotIn('titleOptions', self.run_command(argv[:6])['body'])
+        with self.assertRaisesRegex(JiraError, '--title-search and --title-replace go together'):
+            self.run_command(argv[:8])
+
+    def test_a_task_response_without_an_id_is_an_error(self):
+        self.client.replies[('POST', '/content/5/pagehierarchy/copy')] = {}
+        with self.assertRaisesRegex(JiraError, 'no long task'):
+            self.run_command(['confluence', 'pages', 'copy-tree', '5', '--destination-parent', '9', '--apply',
+                              '--wait', '5'])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

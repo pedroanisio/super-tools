@@ -47,6 +47,11 @@
 #              [--body TEXT | --body-file FILE [--body-format FORMAT]]
 #     jira-cli confluence pages rename PAGE_ID TITLE
 #     jira-cli confluence pages delete PAGE_ID [--purge]
+#     jira-cli confluence pages move PAGE_ID --position before|after|append --target PAGE_ID
+#     jira-cli confluence pages copy PAGE_ID (--destination-space SPACE | --destination-parent PAGE_ID |
+#              --replace PAGE_ID) [--title TITLE] [--include PARTS]
+#     jira-cli confluence pages copy-tree PAGE_ID --destination-parent PAGE_ID [--title-prefix TEXT]
+#              [--title-search TEXT --title-replace TEXT] [--include PARTS] [--wait SECONDS]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -181,6 +186,22 @@
 #     confluence pages delete PAGE_ID
 #                         moves the page to the trash; --purge permanently deletes a page already in
 #                         the trash. Both need --apply --yes
+#     confluence pages move PAGE_ID
+#                         PUT /wiki/rest/api/content/ID/move/POSITION/TARGET: append makes the page the
+#                         last child of --target; before and after make it a sibling. Before or after a
+#                         root page (no parent, like the space homepage) puts it at the top level of the
+#                         space, outside the page tree; the preview warns and --apply then also needs --yes
+#     confluence pages copy PAGE_ID
+#                         POST /wiki/rest/api/content/ID/copy as a top-level page of --destination-space,
+#                         a child of --destination-parent, or over the existing page --replace; --title
+#                         names the copy. --include lists what else to copy, comma-separated from
+#                         attachments, labels, permissions, properties and custom-contents; the parts
+#                         not listed are not copied (without --include the server decides)
+#     confluence pages copy-tree PAGE_ID
+#                         POST /wiki/rest/api/content/ID/pagehierarchy/copy: copies the page and its
+#                         descendants under --destination-parent as a long task. --title-prefix, and
+#                         --title-search with --title-replace, rename the copies; --include as for copy,
+#                         but parts not listed are never copied. --wait SECONDS polls the task
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -228,8 +249,9 @@
 #     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
 #     --body, --body-file, --fields-file (issue move), --api, --data-file, --wait, --from, --to, --value,
 #     --value-file, --keys, --status, --key, --name, --private, --homepage, --description (spaces),
-#     --space, --title, --version, --body-out, --overwrite, --depth, --parent, --draft, --message and
-#     --purge, as listed under COMMANDS.
+#     --space, --title, --version, --body-out, --overwrite, --depth, --parent, --draft, --message,
+#     --purge, --position, --target, --destination-space, --destination-parent, --replace, --include,
+#     --title-prefix, --title-search and --title-replace, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

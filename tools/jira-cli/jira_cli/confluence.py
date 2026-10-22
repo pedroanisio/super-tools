@@ -15,6 +15,8 @@ Leaf = Callable[..., argparse.ArgumentParser]
 
 POLL_INTERVAL = 2.0
 MAX_WAIT = 3600
+COPY_PARTS = {'attachments': 'copyAttachments', 'labels': 'copyLabels', 'permissions': 'copyPermissions',
+              'properties': 'copyProperties', 'custom-contents': 'copyCustomContents'}
 CONVERSIONS = {
     'atlas_doc_format': ('editor', 'export_view', 'storage', 'styled_view', 'view'),
     'storage': ('atlas_doc_format', 'editor', 'export_view', 'styled_view', 'view'),
@@ -86,6 +88,16 @@ def convert(client: Client, value: str, source: str, target: str, wait: float) -
     return dict(result)
 
 
+def with_task(client: Client, args: argparse.Namespace, result: dict[str, Any]) -> dict[str, Any]:
+    """`result` of a write that started a long task, plus the finished task when --apply and --wait were given."""
+    if args.apply and args.wait:
+        task_id = (result.get('result') or {}).get('id')
+        if not task_id:
+            raise JiraError('The response names no long task to wait for.')
+        result['task'] = await_task(client, str(task_id), args.wait)
+    return result
+
+
 def space(client: Client, ref: str) -> dict[str, Any]:
     """The v2 space that `ref` names: a numeric id, else a space key; raise JiraError when there is none."""
     if ref.isdigit():
@@ -152,10 +164,7 @@ def spaces(args: argparse.Namespace, client: Client) -> Any:
         if not body:
             raise JiraError('Nothing to update; give --name, --description or --homepage.')
         return mutate(client, args, 'PUT', path, body, 'confluence-v1')
-    result = mutate(client, args, 'DELETE', path, api='confluence-v1')
-    if args.apply and args.wait:
-        result['task'] = await_task(client, str((result.get('result') or {}).get('id')), args.wait)
-    return result
+    return with_task(client, args, mutate(client, args, 'DELETE', path, api='confluence-v1'))
 
 
 def statuses(value: str | None) -> list[str] | None:
@@ -204,6 +213,57 @@ def checked_put(client: Client, args: argparse.Namespace, path: str, body: dict[
                         f'approval workflow in Confluence. Server said: {exc}', 409) from None
 
 
+def copy_parts(value: str | None) -> dict[str, bool]:
+    """The copy* flags for the comma-separated --include parts; {} when --include was not given (server defaults)."""
+    if value is None:
+        return {}
+    parts = [v for v in value.split(',') if v]
+    unknown = [v for v in parts if v not in COPY_PARTS]
+    if unknown:
+        raise JiraError(f'Unknown --include part {unknown[0]!r}; use {", ".join(COPY_PARTS)}.')
+    return {flag: name in parts for name, flag in COPY_PARTS.items()}
+
+
+def page_move(args: argparse.Namespace, client: Client) -> Any:
+    """Run pages move, warning (and requiring --yes) when before/after a root page lifts it to the space's top level."""
+    path = f'/content/{segment(args.page_id)}/move/{args.position}/{segment(args.target)}'
+    warning = None
+    if args.position in ('before', 'after'):
+        target = client.request('GET', '/pages/' + segment(args.target), api='confluence')
+        if not target.get('parentId'):
+            warning = (f'Target {args.target} is a root page (no parent, like the space homepage): moving '
+                       f'{args.position} it puts page {args.page_id} at the top level of the space, outside the page tree.')
+            if args.apply and not args.yes:
+                raise JiraError(warning + ' Pass --yes with --apply to move it to the top level anyway.')
+    result = mutate(client, args, 'PUT', path, api='confluence-v1')
+    return dict(result, warning=warning) if warning else result
+
+
+def page_copy(args: argparse.Namespace, client: Client) -> Any:
+    """Run pages copy (one page) or pages copy-tree (a hierarchy, as a long task)."""
+    base = '/content/' + segment(args.page_id)
+    if args.op == 'copy-tree':
+        body: dict[str, Any] = {'destinationPageId': args.destination_parent, 'copyDescendants': True}
+        if (args.title_search is None) != (args.title_replace is None):
+            raise JiraError('--title-search and --title-replace go together.')
+        titles = {'prefix': args.title_prefix, 'search': args.title_search, 'replace': args.title_replace}
+        if any(v is not None for v in titles.values()):
+            body['titleOptions'] = {k: v for k, v in titles.items() if v is not None}
+        body.update(copy_parts(args.include or ''))
+        return with_task(client, args, mutate(client, args, 'POST', base + '/pagehierarchy/copy', body, 'confluence-v1'))
+    if args.destination_space:
+        destination = {'type': 'space', 'value': space_key(client, args.destination_space)}
+    elif args.destination_parent:
+        destination = {'type': 'parent_page', 'value': args.destination_parent}
+    else:
+        destination = {'type': 'existing_page', 'value': args.replace}
+    body = {'destination': destination}
+    if args.title:
+        body['pageTitle'] = args.title
+    body.update(copy_parts(args.include))
+    return mutate(client, args, 'POST', base + '/copy', body, 'confluence-v1')
+
+
 def page_write(args: argparse.Namespace, client: Client) -> Any:
     """Run one confluence pages write command."""
     if args.op == 'create':
@@ -241,6 +301,10 @@ def pages(args: argparse.Namespace, client: Client) -> Any:
     op = args.op
     if op in ('create', 'update', 'rename', 'delete'):
         return page_write(args, client)
+    if op == 'move':
+        return page_move(args, client)
+    if op in ('copy', 'copy-tree'):
+        return page_copy(args, client)
     if op == 'list':
         params = {'title': args.title, 'status': statuses(args.status)}
         path = '/spaces/' + segment(space_id(client, args.space)) + '/pages' if args.space else '/pages'
@@ -310,6 +374,21 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q = leaf(page_ops, 'rename'); q.add_argument('page_id'); q.add_argument('title'); writing(q)
     q = leaf(page_ops, 'delete'); q.add_argument('page_id')
     q.add_argument('--purge', action='store_true', help='Permanently delete a page already in the trash.'); writing(q, True)
+    q = leaf(page_ops, 'move'); q.add_argument('page_id')
+    q.add_argument('--position', required=True, choices=['before', 'after', 'append'])
+    q.add_argument('--target', required=True, help='Page id the position is relative to.'); writing(q, True)
+    parts = 'Comma-separated: ' + ','.join(COPY_PARTS) + ' (default: server defaults).'
+    q = leaf(page_ops, 'copy'); q.add_argument('page_id')
+    where = q.add_mutually_exclusive_group(required=True)
+    where.add_argument('--destination-space', help='Copy as a top-level page of this space.')
+    where.add_argument('--destination-parent', help='Copy as a child of this page id.')
+    where.add_argument('--replace', help='Copy over this existing page id.')
+    q.add_argument('--title', help='Title of the copy.'); q.add_argument('--include', help=parts); writing(q)
+    q = leaf(page_ops, 'copy-tree'); q.add_argument('page_id')
+    q.add_argument('--destination-parent', required=True, help='Page id the copied tree goes under.')
+    q.add_argument('--title-prefix'); q.add_argument('--title-search'); q.add_argument('--title-replace')
+    q.add_argument('--include', help=parts); writing(q)
+    q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the copy task (default 0).')
 
 
 def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> Any:
