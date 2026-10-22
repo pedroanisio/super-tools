@@ -91,6 +91,10 @@
 #     jira-cli confluence labels remove (PAGE_ID | --blogpost ID | --attachment ID) LABEL
 #     jira-cli confluence labels pages|blogposts LABEL [--space SPACE] [--limit N]
 #     jira-cli confluence labels attachments LABEL [--limit N]
+#     jira-cli confluence properties list ID [--on KIND] [--key KEY] [--limit N]
+#     jira-cli confluence properties get|delete ID KEY [--on KIND]
+#     jira-cli confluence properties set ID KEY (--value JSON | --value-file FILE) [--on KIND]
+#              [--message TEXT]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -317,6 +321,14 @@
 #     confluence labels pages|blogposts|attachments LABEL
 #                         the content carrying LABEL over /wiki/api/v2/labels/ID/..., the label id read
 #                         from GET /wiki/rest/api/label?name=LABEL; --space narrows pages and blog posts
+#     confluence properties list|get|set|delete
+#                         content properties over /wiki/api/v2/{KIND}/ID/properties. --on page (default),
+#                         blogpost, attachment, comment, space (ID may be a key), whiteboard, database,
+#                         folder or custom-content. get, set and delete find the property by KEY. set
+#                         creates a missing key (POST) or replaces the value at the next version (PUT,
+#                         --message); the value is JSON from --value or --value-file and is refused unless
+#                         it parses. A 409 is reported as a version conflict. delete needs --apply --yes.
+#                         Table: id, key, version, value
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -368,7 +380,7 @@
 #     --purge, --position, --target, --destination-space, --destination-parent, --replace, --include,
 #     --title-prefix, --title-search, --title-replace, --excerpt, --include-archived-spaces, --kind,
 #     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index, --match-count,
-#     --media-type, --filename, --out, --comment, --minor, --replace, --attachment and --prefix, as
+#     --media-type, --filename, --out, --comment, --minor, --replace, --attachment, --prefix and --on, as
 #     listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);

@@ -1361,5 +1361,68 @@ class Labels(Base):
         self.assertEqual(row_of(LABEL), {'id': '41', 'prefix': 'global', 'name': 'jcli-a'})
 
 
+PROPERTY = {'id': 'p1', 'key': 'color', 'value': {'a': 1}, 'version': {'number': 2, 'createdAt': '2026-10-22T09:00:00Z'}}
+
+
+class Properties(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('LIST', '/pages/5/properties?key=color')] = [PROPERTY]
+        self.client.replies[('LIST', '/pages/5/properties?key=new')] = []
+
+    def test_list_on_pages_by_default_and_spaces_by_key(self):
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.run_command(['confluence', 'properties', 'list', '5'])
+        self.run_command(['confluence', 'properties', 'list', 'DOC', '--on', 'space', '--key', 'color', '--limit', '4'])
+        self.run_command(['confluence', 'properties', 'list', '9', '--on', 'custom-content'])
+        self.assertEqual(self.client.calls, [('LIST', 'confluence', '/pages/5/properties', 0),
+                                             ('GET', 'confluence', '/spaces?keys=DOC', None),
+                                             ('LIST', 'confluence', '/spaces/98306/properties?key=color', 4),
+                                             ('LIST', 'confluence', '/custom-content/9/properties', 0)])
+
+    def test_get_finds_the_property_by_key(self):
+        self.assertEqual(self.run_command(['confluence', 'properties', 'get', '5', 'color']), PROPERTY)
+        with self.assertRaisesRegex(JiraError, "No property 'new' on page 5"):
+            self.run_command(['confluence', 'properties', 'get', '5', 'new'])
+
+    def test_set_creates_a_missing_key(self):
+        preview = self.run_command(['confluence', 'properties', 'set', '5', 'new', '--value', '"blue"'])
+        self.assertEqual(preview, {'dry_run': True, 'method': 'POST', 'path': '/wiki/api/v2/pages/5/properties',
+                                   'body': {'key': 'new', 'value': 'blue'}})
+        self.run_command(['confluence', 'properties', 'set', '7', 'new', '--on', 'blogpost', '--value', '1', '--apply'])
+        self.assertEqual(self.client.calls[-1], ('POST', 'confluence', '/blogposts/7/properties', {'key': 'new', 'value': 1}))
+
+    def test_set_updates_an_existing_key_with_the_next_version(self):
+        source = Path(tempfile.mkdtemp()) / 'v.json'
+        self.addCleanup(source.unlink)
+        source.write_text('[1, 2]')
+        self.run_command(['confluence', 'properties', 'set', '5', 'color', '--value-file', str(source),
+                          '--message', 'why', '--apply'])
+        self.assertEqual(self.client.calls[-1], ('PUT', 'confluence', '/pages/5/properties/p1',
+                                                 {'key': 'color', 'value': [1, 2], 'version': {'number': 3, 'message': 'why'}}))
+
+    def test_set_refuses_a_value_that_is_not_json(self):
+        with self.assertRaisesRegex(JiraError, 'The property value is not JSON'):
+            self.run_command(['confluence', 'properties', 'set', '5', 'color', '--value', 'blue', '--apply'])
+        self.assertEqual(self.client.calls, [])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            build_parser().parse_args(['confluence', 'properties', 'set', '5', 'color'])
+
+    def test_set_reports_a_version_conflict(self):
+        self.client.replies[('PUT', '/pages/5/properties/p1')] = Mock(side_effect=JiraError('HTTP 409: conflict', 409))
+        self.client.replies[('GET', '/pages/5/properties/p1')] = dict(PROPERTY, version={'number': 3})
+        with self.assertRaisesRegex(JiraError, 'Version conflict: property color on page 5 is now at version 3'):
+            self.run_command(['confluence', 'properties', 'set', '5', 'color', '--value', '{}', '--apply'])
+
+    def test_delete_needs_yes(self):
+        with self.assertRaisesRegex(JiraError, 'Deletion requires both --apply and --yes'):
+            self.run_command(['confluence', 'properties', 'delete', '5', 'color', '--apply'])
+        self.run_command(['confluence', 'properties', 'delete', '5', 'color', '--apply', '--yes'])
+        self.assertEqual(self.client.calls[-1], ('DELETE', 'confluence', '/pages/5/properties/p1', None))
+
+    def test_property_rows(self):
+        self.assertEqual(row_of(PROPERTY), {'id': 'p1', 'key': 'color', 'version': 2, 'value': '{"a": 1}'})
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

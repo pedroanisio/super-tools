@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import html
+import json
 import re
 import time
 from typing import Any
@@ -23,7 +24,11 @@ EXCERPTS = ('highlight', 'indexed', 'none', 'highlight_unescaped', 'indexed_unes
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 USER_FIELD = re.compile(r'(?<![\w.])user(?:\.(?:fullname|accountid|userkey))?\s*(?:!?[=~]|not\s+in\b|in\b)', re.I)
 NOUNS = {'pages': 'page', 'blogposts': 'blog post', 'footer-comments': 'footer comment',
-         'inline-comments': 'inline comment', 'attachments': 'attachment'}
+         'inline-comments': 'inline comment', 'attachments': 'attachment', 'comments': 'comment', 'spaces': 'space',
+         'whiteboards': 'whiteboard', 'databases': 'database', 'folders': 'folder', 'custom-content': 'custom content'}
+PROPERTY_OWNERS = {'page': 'pages', 'blogpost': 'blogposts', 'attachment': 'attachments', 'comment': 'comments',
+                   'space': 'spaces', 'whiteboard': 'whiteboards', 'database': 'databases', 'folder': 'folders',
+                   'custom-content': 'custom-content'}
 COMMENT_PARENTS = ('pageId', 'blogPostId', 'parentCommentId', 'attachmentId', 'customContentId')
 TAG = re.compile(r'<[^>]*>')
 ARCHIVE_NOTE = ('v1 POST /content/archive is marked Experimental; it needs a paid plan (Premium for more than '
@@ -141,6 +146,9 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The table columns of a Confluence result, or None when `row` is not one."""
     if 'entityType' in row:
         return search_row(row)
+    if {'key', 'value', 'version'} <= row.keys():
+        return {'id': row.get('id', ''), 'key': row['key'], 'version': (row['version'] or {}).get('number', ''),
+                'value': json.dumps(row['value'])}
     if {'prefix', 'name', 'id'} <= row.keys():
         return {'id': row['id'], 'prefix': row['prefix'], 'name': row['name']}
     if 'mediaType' in row and 'fileSize' in row:
@@ -394,6 +402,50 @@ def labels(args: argparse.Namespace, client: Client) -> Any:
                         'content. Restore it first.')
     # The query form, not /label/{name}: it is the one that keeps a '/' in the label.
     return mutate(client, args, 'DELETE', query(path, {'name': args.label}), api='confluence-v1')
+
+
+def property_of(client: Client, owner: str, args: argparse.Namespace) -> dict[str, Any] | None:
+    """The property `args.key` of the content at `owner` ('/pages/5'), or None when it has none."""
+    found = client.cursor(query(owner + '/properties', {'key': args.key}), api='confluence', limit=1)
+    return found[0] if found else None
+
+
+def properties(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence properties command over the v2 content-properties endpoints."""
+    root = PROPERTY_OWNERS[args.on]
+    ident = space_id(client, args.target) if root == 'spaces' else args.target
+    owner = f'/{root}/{segment(ident)}'
+    if args.op == 'list':
+        return client.cursor(query(owner + '/properties', {'key': args.key}), api='confluence', limit=args.limit)
+    value: Any = None
+    if args.op == 'set':
+        try:
+            value = json.loads(value_of(args))
+        except ValueError as exc:
+            raise JiraError(f'The property value is not JSON: {exc}.') from None
+    found = property_of(client, owner, args)
+    if found is None:
+        if args.op == 'set':
+            return mutate(client, args, 'POST', owner + '/properties', {'key': args.key, 'value': value}, 'confluence')
+        raise JiraError(f'No property {args.key!r} on {NOUNS[root]} {args.target}.', 404)
+    path = f'{owner}/properties/{segment(found["id"])}'
+    if args.op == 'get':
+        return found
+    if args.op == 'delete':
+        return mutate(client, args, 'DELETE', path, api='confluence')
+    base = int((found.get('version') or {}).get('number') or 0)
+    version: dict[str, Any] = {'number': base + 1}
+    if args.message is not None:
+        version['message'] = args.message
+    try:
+        return mutate(client, args, 'PUT', path, {'key': args.key, 'value': value, 'version': version}, 'confluence')
+    except JiraError as exc:
+        if exc.status != 409:
+            raise
+        current = (client.request('GET', path, api='confluence').get('version') or {}).get('number')
+        raise JiraError(f'Version conflict: property {args.key} on {NOUNS[root]} {args.target} is now at version '
+                        f'{current}; this change was based on version {base}. Re-read it and set it again. '
+                        f'Server said: {exc}', 409) from None
 
 
 def spaces(args: argparse.Namespace, client: Client) -> Any:
@@ -743,6 +795,23 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
             q.add_argument('--space', help='Space key or id.')
         q.add_argument('--limit', type=nonnegative, default=0)
 
+    property_ops = group('properties', help='Content properties (JSON values by key) on pages, spaces and other content.')
+    for name in ('list', 'get', 'set', 'delete'):
+        q = leaf(property_ops, name)
+        q.add_argument('target', help='Content id (a space key or id with --on space).')
+        if name == 'list':
+            q.add_argument('--key', help='Only this key.'); q.add_argument('--limit', type=nonnegative, default=0)
+        else:
+            q.add_argument('key')
+        q.add_argument('--on', choices=list(PROPERTY_OWNERS), default='page', help='What the id names (default page).')
+        if name == 'set':
+            value = q.add_mutually_exclusive_group(required=True)
+            value.add_argument('--value', help='The JSON value.')
+            value.add_argument('--value-file', help='UTF-8 JSON file, or - for stdin.')
+            q.add_argument('--message', help='Version message (updates only).')
+        if name in ('set', 'delete'):
+            writing(q, name == 'delete')
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -790,6 +859,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return search(args, client)
     if action == 'comments':
         return comments(args, client)
+    if action == 'properties':
+        return properties(args, client)
     if action == 'labels':
         return labels(args, client)
     if action == 'attachments':
