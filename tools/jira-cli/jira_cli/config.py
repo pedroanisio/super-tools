@@ -11,9 +11,10 @@ import sys
 import tempfile
 from typing import Any
 
-from .client import JiraError, validate_url
+from .client import JiraError, validate_confluence_url, validate_url
 
-PROFILE_KEYS = ('url', 'email', 'project')
+PROFILE_KEYS = ('url', 'email', 'project', 'confluence_url')
+VALIDATORS = {'url': validate_url, 'confluence_url': validate_confluence_url}
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Settings:
     email: str
     project: str | None
     token: str
+    confluence_url: str | None = None
 
 
 def config_path(args: argparse.Namespace) -> Path:
@@ -43,14 +45,14 @@ def load(path: Path) -> dict[str, Any]:
 
 
 def save_profile(args: argparse.Namespace) -> dict[str, Any]:
-    """Merge the given url/email/project into the selected profile and write the file atomically."""
+    """Merge the given url/email/project/confluence_url into the selected profile and write the file atomically."""
     path = config_path(args)
     data = load(path)
     current = data['profiles'].get(args.profile, {})
     for key in PROFILE_KEYS:
         value = getattr(args, key)
         if value is not None:
-            current[key] = validate_url(value) if key == 'url' else value
+            current[key] = VALIDATORS[key](value) if key in VALIDATORS else value
     if not current.get('url') or not current.get('email'):
         raise JiraError('configure requires --url and --email for a new profile.')
     # Copy only supported, non-secret settings.
@@ -70,18 +72,22 @@ def save_profile(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def resolve(args: argparse.Namespace) -> Settings:
-    """The settings for this run; the token comes from JIRA_API_TOKEN or a hidden prompt on a terminal."""
+    """The settings for this run; the token comes from JIRA_API_TOKEN (else ATLASSIAN_API_TOKEN) or a hidden prompt on a terminal."""
     stored = load(config_path(args))['profiles'].get(args.profile, {})
-    env = {'url': os.getenv('JIRA_URL'), 'email': os.getenv('JIRA_EMAIL'), 'project': os.getenv('JIRA_PROJECT')}
+    env = {'url': os.getenv('JIRA_URL'), 'email': os.getenv('JIRA_EMAIL') or os.getenv('ATLASSIAN_EMAIL'),
+           'project': os.getenv('JIRA_PROJECT'), 'confluence_url': os.getenv('CONFLUENCE_URL')}
     value = {k: getattr(args, k, None) or env[k] or stored.get(k) for k in PROFILE_KEYS}
     if not value['url'] or not value['email']:
         raise JiraError('Configure a profile, or set JIRA_URL and JIRA_EMAIL.')
     validate_url(value['url'])
-    token = os.getenv('JIRA_API_TOKEN')
+    if value['confluence_url']:
+        validate_confluence_url(value['confluence_url'])
+    token = os.getenv('JIRA_API_TOKEN') or os.getenv('ATLASSIAN_API_TOKEN')
     if not token:
         if not sys.stdin.isatty():
-            raise JiraError('Set JIRA_API_TOKEN for non-interactive use (also required with --body-file -).')
+            raise JiraError('Set JIRA_API_TOKEN (or ATLASSIAN_API_TOKEN) for non-interactive use (also required with --body-file -).')
         token = getpass.getpass('Jira API token (hidden): ')
     if not token or not token.strip():
         raise JiraError('API token is required.')
-    return Settings(url=value['url'], email=value['email'], project=value['project'], token=token.strip())
+    return Settings(url=value['url'], email=value['email'], project=value['project'], token=token.strip(),
+                    confluence_url=value['confluence_url'])

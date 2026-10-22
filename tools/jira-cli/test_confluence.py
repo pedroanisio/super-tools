@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Confluence tests for jira-cli against fake clients and a patched opener; no network, no credentials."""
+import contextlib
 import io
 import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
-from jira_cli.cli import build_parser, dispatch
-from jira_cli.client import API_BASES, Client, JiraError
-from jira_cli.config import Settings
+from jira_cli.cli import build_parser, dispatch, main
+from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, validate_confluence_url
+from jira_cli.config import Settings, resolve, save_profile
 
 SETTINGS = Settings(url='https://example.atlassian.net', email='me@example.com', project='TEST', token='t')
 
@@ -130,6 +134,104 @@ class RawApi(Base):
         preview = self.run_command(['api', 'POST', '/issue'])
         self.assertEqual(preview['path'], '/rest/api/3/issue')
         self.assertEqual(json.loads(json.dumps(preview))['method'], 'POST')
+
+
+class ConfluenceUrl(unittest.TestCase):
+    def test_site_url_serves_both_products(self):
+        self.assertEqual(confluence_url_for('https://example.atlassian.net'), 'https://example.atlassian.net')
+        client = Client('https://example.atlassian.net', 'e', 't')
+        self.assertEqual(client.base('confluence'), 'https://example.atlassian.net/wiki/api/v2')
+
+    def test_jira_gateway_maps_to_confluence_gateway(self):
+        self.assertEqual(confluence_url_for('https://api.atlassian.com/ex/jira/abc-123'),
+                         'https://api.atlassian.com/ex/confluence/abc-123')
+        client = Client('https://api.atlassian.com/ex/jira/abc-123/', 'e', 't')
+        self.assertEqual(client.base('jira'), 'https://api.atlassian.com/ex/jira/abc-123/rest/api/3')
+        self.assertEqual(client.base('confluence-v1'), 'https://api.atlassian.com/ex/confluence/abc-123/wiki/rest/api')
+
+    def test_unknown_gateway_path_needs_an_explicit_url(self):
+        for url in ('https://api.atlassian.com', 'https://api.atlassian.com/ex/jira', 'https://api.atlassian.com/ex/bitbucket/abc'):
+            self.assertIsNone(confluence_url_for(url), url)
+        client = Client('https://api.atlassian.com/ex/other/abc', 'e', 't')
+        self.assertEqual(client.base('jira'), 'https://api.atlassian.com/ex/other/abc/rest/api/3')
+        with patch.object(client.opener, 'open') as req:
+            with self.assertRaisesRegex(JiraError, '--confluence-url'):
+                client.request('GET', '/spaces', api='confluence')
+        req.assert_not_called()
+
+    def test_explicit_confluence_url_wins_and_is_validated(self):
+        client = Client('https://api.atlassian.com/ex/jira/abc', 'e', 't', confluence_url='https://wiki.example.com/')
+        self.assertEqual(client.base('confluence'), 'https://wiki.example.com/wiki/api/v2')
+        for bad in ('http://example.atlassian.net', 'https://example.atlassian.net/wiki', 'https://example.atlassian.net/wiki/',
+                    'https://u:p@example.atlassian.net', 'https://example.atlassian.net?x=1'):
+            with self.assertRaises(JiraError, msg=bad):
+                validate_confluence_url(bad)
+        with self.assertRaises(JiraError):
+            Client('https://example.atlassian.net', 'e', 't', confluence_url='https://example.atlassian.net/wiki')
+
+
+class ConfluenceProfiles(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = str(Path(self.tmp.name) / 'config.json')
+
+    def parse(self, argv):
+        return build_parser().parse_args([*argv, '--config', self.path])
+
+    def test_configure_saves_confluence_url_and_never_a_token(self):
+        with patch.dict(os.environ, {'JIRA_API_TOKEN': 'secret-1', 'ATLASSIAN_API_TOKEN': 'secret-2'}, clear=True):
+            result = save_profile(self.parse(['configure', '--url', 'https://api.atlassian.com/ex/jira/abc', '--email', 'a@b.com',
+                                              '--confluence-url', 'https://api.atlassian.com/ex/confluence/abc/']))
+        self.assertEqual(result['settings']['confluence_url'], 'https://api.atlassian.com/ex/confluence/abc')
+        text = Path(self.path).read_text()
+        self.assertNotIn('secret', text)
+        self.assertNotIn('token', text)
+        with self.assertRaises(JiraError):
+            save_profile(self.parse(['configure', '--confluence-url', 'https://example.atlassian.net/wiki']))
+
+    def test_confluence_url_precedence_option_env_profile(self):
+        save_profile(self.parse(['configure', '--url', 'https://example.atlassian.net', '--email', 'a@b.com',
+                                 '--confluence-url', 'https://profile.example.com']))
+        with patch.dict(os.environ, {'JIRA_API_TOKEN': 't', 'CONFLUENCE_URL': 'https://env.example.com'}, clear=True):
+            self.assertEqual(resolve(self.parse(['whoami', '--confluence-url', 'https://option.example.com'])).confluence_url,
+                             'https://option.example.com')
+            self.assertEqual(resolve(self.parse(['whoami'])).confluence_url, 'https://env.example.com')
+        with patch.dict(os.environ, {'JIRA_API_TOKEN': 't'}, clear=True):
+            self.assertEqual(resolve(self.parse(['whoami'])).confluence_url, 'https://profile.example.com')
+        with patch.dict(os.environ, {'JIRA_API_TOKEN': 't', 'CONFLUENCE_URL': 'https://example.atlassian.net/wiki'}, clear=True):
+            with self.assertRaises(JiraError):
+                resolve(self.parse(['whoami']))
+
+    def test_atlassian_credential_names_and_jira_precedence(self):
+        save_profile(self.parse(['configure', '--url', 'https://example.atlassian.net', '--email', 'profile@b.com']))
+        with patch.dict(os.environ, {'ATLASSIAN_API_TOKEN': ' at\n', 'ATLASSIAN_EMAIL': 'atl@b.com'}, clear=True):
+            settings = resolve(self.parse(['whoami']))
+        self.assertEqual((settings.token, settings.email), ('at', 'atl@b.com'))
+        env = {'ATLASSIAN_API_TOKEN': 'at', 'ATLASSIAN_EMAIL': 'atl@b.com', 'JIRA_API_TOKEN': 'jt', 'JIRA_EMAIL': 'jira@b.com'}
+        with patch.dict(os.environ, env, clear=True):
+            settings = resolve(self.parse(['whoami']))
+        self.assertEqual((settings.token, settings.email), ('jt', 'jira@b.com'))
+        with patch.dict(os.environ, {'ATLASSIAN_API_TOKEN': 'at'}, clear=True):
+            self.assertEqual(resolve(self.parse(['whoami', '--email', 'opt@b.com'])).email, 'opt@b.com')
+
+
+class ConfluenceWhoami(Base):
+    def test_whoami_reads_the_current_user_over_v1(self):
+        self.client.replies[('GET', '/user/current')] = {'accountId': 'acc', 'type': 'known'}
+        self.assertEqual(self.run_command(['confluence', 'whoami']), {'accountId': 'acc', 'type': 'known'})
+        self.assertEqual(self.client.calls, [('GET', 'confluence-v1', '/user/current', None)])
+
+    def test_main_passes_the_confluence_url_to_the_client(self):
+        out, err = io.StringIO(), io.StringIO()
+        env = {'JIRA_URL': 'https://api.atlassian.com/ex/jira/abc', 'JIRA_EMAIL': 'a@b.com', 'JIRA_API_TOKEN': 't',
+               'XDG_CONFIG_HOME': self.id()}
+        with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                patch('jira_cli.client.Client.request', autospec=True, return_value={'accountId': 'acc'}) as request:
+            code = main(['confluence', 'whoami'])
+        self.assertEqual((code, json.loads(out.getvalue())), (0, {'accountId': 'acc'}))
+        client = request.call_args.args[0]
+        self.assertEqual(client.base('confluence-v1'), 'https://api.atlassian.com/ex/confluence/abc/wiki/rest/api')
 
 
 if __name__ == '__main__':

@@ -42,6 +42,29 @@ def validate_url(url: str) -> str:
     return url.rstrip('/')
 
 
+def validate_confluence_url(url: str) -> str:
+    """The HTTPS Confluence base URL without its trailing slash; raise JiraError on a /wiki path or what validate_url refuses."""
+    url = validate_url(url)
+    if 'wiki' in urllib.parse.urlsplit(url).path.split('/'):
+        raise JiraError('Use the Confluence base URL without /wiki: the site URL, or https://api.atlassian.com/ex/confluence/<cloudId>.')
+    return url
+
+
+def confluence_url_for(url: str) -> str | None:
+    """The Confluence base URL of the site that Jira base `url` names, or None when it cannot be derived.
+
+    A site URL serves both products. A scoped-token gateway URL https://api.atlassian.com/ex/jira/<cloudId>
+    maps to https://api.atlassian.com/ex/confluence/<cloudId>, since the cloud ID names the site.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.hostname != 'api.atlassian.com':
+        return url.rstrip('/')
+    segments = parts.path.strip('/').split('/')
+    if len(segments) == 3 and segments[:2] == ['ex', 'jira'] and segments[2]:
+        return urllib.parse.urlunsplit((parts.scheme, parts.netloc, '/ex/confluence/' + segments[2], '', ''))
+    return None
+
+
 def validate_path(path: str) -> str:
     """`path` unchanged when it is relative to an API base with no host, traversal, fragment or control character."""
     parsed = urllib.parse.urlsplit(path)
@@ -69,8 +92,9 @@ def query(path: str, params: dict[str, Any]) -> str:
 class Client:
     """Basic-auth JSON client for one Atlassian Cloud site."""
 
-    def __init__(self, url: str, email: str, token: str, timeout: float = 45) -> None:
+    def __init__(self, url: str, email: str, token: str, timeout: float = 45, confluence_url: str | None = None) -> None:
         self.url = validate_url(url)
+        self.confluence_url = validate_confluence_url(confluence_url) if confluence_url else confluence_url_for(self.url)
         self.token = token
         self.auth = 'Basic ' + base64.b64encode(f'{email}:{token}'.encode()).decode()
         self.timeout = timeout
@@ -80,7 +104,11 @@ class Client:
         """The absolute URL prefix of API family `api`; raise JiraError on an unknown family."""
         if api not in API_BASES:
             raise JiraError(f'Unknown API family {api!r}; use one of {", ".join(API_BASES)}.')
-        return self.url + API_BASES[api]
+        root = self.url if api == 'jira' else self.confluence_url
+        if root is None:
+            raise JiraError(f'Cannot derive the Confluence URL from {self.url}; set --confluence-url, CONFLUENCE_URL '
+                            'or the profile confluence_url.')
+        return root + API_BASES[api]
 
     def request(self, method: str, path: str, data: Any = None, read_only: bool = False, api: str = 'jira') -> Any:
         """Send one request to API family `api` and return its decoded JSON ({'ok': True} for an empty body).

@@ -5,7 +5,8 @@
 #     jira-cli — read and change Jira Cloud projects, issues, comments, transitions and links over REST API v3
 # SYNOPSIS
 #     jira-cli [GLOBAL OPTIONS] COMMAND [ARGS] [GLOBAL OPTIONS]
-#     jira-cli configure [--profile NAME] --url URL --email EMAIL [--project KEY] [--config FILE]
+#     jira-cli configure [--profile NAME] --url URL --email EMAIL [--project KEY] [--confluence-url URL]
+#                        [--config FILE]
 #     jira-cli profiles | whoami
 #     jira-cli projects list [--limit N] | get KEY | types | fields --type TYPE
 #     jira-cli search JQL [--limit N] [--fields LIST]
@@ -25,6 +26,7 @@
 #     jira-cli links types | list KEY
 #     jira-cli links create SOURCE TARGET [--type TYPE] [--apply | --dry-run]
 #     jira-cli links delete LINK_ID [--apply --yes | --dry-run]
+#     jira-cli confluence whoami
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -51,11 +53,17 @@
 #     refused (so credentials never leave the configured host), and the token is redacted from error
 #     text. api paths stay relative to the base of their API family on the configured host.
 #
-#     Profiles keep url, email and default project in the config file; the token is never stored. It
-#     comes from JIRA_API_TOKEN or, on a terminal, a hidden prompt. Precedence: option, then environment
-#     variable, then profile.
+#     Profiles keep url, email, default project and confluence_url in the config file; the token is
+#     never stored. It comes from JIRA_API_TOKEN (else ATLASSIAN_API_TOKEN) or, on a terminal, a hidden
+#     prompt. Precedence: option, then environment variable, then profile.
+#
+#     Confluence commands use the same account and token. Confluence lives on the Jira site URL, except
+#     with a scoped token: a Jira gateway URL https://api.atlassian.com/ex/jira/<cloudId> maps to
+#     https://api.atlassian.com/ex/confluence/<cloudId>. --confluence-url, CONFLUENCE_URL or the profile
+#     confluence_url override the derived URL; give it without /wiki.
 # COMMANDS
-#     configure           save --url, --email and --project into --profile (written immediately, mode 600)
+#     configure           save --url, --email, --project and --confluence-url into --profile (written
+#                         immediately, mode 600)
 #     profiles            print the config file
 #     whoami              the authenticated account (GET /myself)
 #     projects list       accessible projects; --limit N (default 0 = all)
@@ -87,6 +95,7 @@
 #                         SOURCE <outward description of --type> TARGET; --type (default Blocks) is a link
 #                         type name or id. The preview names the relationship, e.g. "A-1 blocks A-2".
 #     links delete LINK_ID
+#     confluence whoami   the authenticated Confluence account (GET /wiki/rest/api/user/current)
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -99,6 +108,8 @@
 #                         https://api.atlassian.com/ex/jira/<cloudId>
 #     --email EMAIL       Atlassian account email (Basic auth user)
 #     --project KEY       default project for projects types/fields and issue create
+#     --confluence-url URL
+#                         Confluence base URL without /wiki (default: derived from --url)
 #     --format json|table output format (default json; table cuts cells at 100 characters)
 #     --timeout SECONDS   per-request timeout (default 45)
 #     --version           print the version and exit
@@ -126,15 +137,19 @@
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -
+#     ATLASSIAN_API_TOKEN the API token when JIRA_API_TOKEN is unset (the name confluence-export reads)
 #     JIRA_URL, JIRA_EMAIL, JIRA_PROJECT
 #                         override the profile's url, email and project
+#     ATLASSIAN_EMAIL     the email when JIRA_EMAIL is unset
+#     CONFLUENCE_URL      overrides the profile's confluence_url
 #     JIRA_PROFILE        profile when --profile is not given
 #     JIRA_CONFIG         config file when --config is not given
 #     XDG_CONFIG_HOME     base of the default config path (default ~/.config)
 #     ST_ROOT, ST_VAR, ST_RUN_ID — set by the launcher; not used.
 # FILES
 #     $XDG_CONFIG_HOME/jira-cli/config.json
-#                         {"profiles": {"NAME": {"url": ..., "email": ..., "project": ...}}}
+#                         {"profiles": {"NAME": {"url": ..., "email": ..., "project": ...,
+#                         "confluence_url": ...}}}
 #     tools/jira-cli/examples/
 #                         sample --fields-file, --description-file, --body-file and --data-file inputs
 # EXIT STATUS

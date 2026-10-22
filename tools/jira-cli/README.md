@@ -18,7 +18,7 @@ Part of [super-tools](../../README.md).
 
 ## What it does
 
-A command line for Jira Cloud over REST API v3. It covers:
+A command line for Jira Cloud over REST API v3, and for Confluence Cloud over REST API v2 and v1. It covers:
 
 - profiles and identity;
 - projects, create screens and field discovery;
@@ -26,6 +26,7 @@ A command line for Jira Cloud over REST API v3. It covers:
 - issue get, create, edit, delete, assign and workflow transitions;
 - comments;
 - issue links;
+- a `confluence` command group that uses the same profile and token;
 - a raw `api` escape hatch for any other JSON endpoint.
 
 It uses only the Python standard library. Results are JSON on stdout, or a table with `--format table`. Errors are one JSON object on stderr. `jira-cli --help` prints the manpage, and `jira-cli COMMAND --help` prints that command's options.
@@ -47,7 +48,16 @@ jira-cli whoami
 
 The profile, stored in `~/.config/jira-cli/config.json`, keeps the URL, the email and the default project. The file honours `XDG_CONFIG_HOME`, and `--config` or `JIRA_CONFIG` override its path. The token is never stored. It comes from `JIRA_API_TOKEN`, or from a hidden prompt when stdin is a terminal. Get a token at <https://id.atlassian.com/manage-profile/security/api-tokens>. A scoped token needs the gateway URL `https://api.atlassian.com/ex/jira/<cloudId>` as `--url`.
 
-Settings resolve in this order: command option, then environment variable (`JIRA_URL`, `JIRA_EMAIL`, `JIRA_PROJECT`), then the profile selected by `--profile` or `JIRA_PROFILE`. Global options work before the command, between its words, or at the end.
+Settings resolve in this order: command option, then environment variable (`JIRA_URL`, `JIRA_EMAIL`, `JIRA_PROJECT`, `CONFLUENCE_URL`), then the profile selected by `--profile` or `JIRA_PROFILE`. `ATLASSIAN_EMAIL` and `ATLASSIAN_API_TOKEN`, the names confluence-export reads, are used when `JIRA_EMAIL` or `JIRA_API_TOKEN` is unset. Global options work before the command, between its words, or at the end.
+
+### Confluence
+
+Confluence commands use the same account and token. With a classic token, Confluence lives on the Jira site URL. With a scoped token, the Jira gateway URL `https://api.atlassian.com/ex/jira/<cloudId>` maps to `https://api.atlassian.com/ex/confluence/<cloudId>`. To use another URL, set `--confluence-url`, `CONFLUENCE_URL` or the profile key `confluence_url` (via `configure --confluence-url`). Give the URL without `/wiki`.
+
+<!-- readme-example: skip: calls the Confluence API (network and credentials) -->
+```sh
+jira-cli confluence whoami
+```
 
 ## Writes preview by default
 

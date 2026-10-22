@@ -8,7 +8,7 @@ import os
 import sys
 from typing import Any
 
-from . import __version__
+from . import __version__, confluence
 from .client import API_BASES, Client, JiraError, query, segment, validate_path
 from .common import mutate, nonnegative, positive, read_object, read_text, select, writing
 from .config import Settings, config_path, load, resolve, save_profile
@@ -49,6 +49,7 @@ def options(parser: argparse.ArgumentParser, suppressed: bool = False) -> None:
     parser.add_argument('--url', default=default)
     parser.add_argument('--email', default=default)
     parser.add_argument('--project', default=default)
+    parser.add_argument('--confluence-url', default=default, help='Confluence base URL (default: derived from --url).')
     parser.add_argument('--format', choices=['json', 'table'], default=argparse.SUPPRESS if suppressed else 'json')
     parser.add_argument('--timeout', type=positive, default=argparse.SUPPRESS if suppressed else 45)
 
@@ -127,6 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     q = leaf(links, 'list'); q.add_argument('key')
     q = leaf(links, 'create'); q.add_argument('source'); q.add_argument('target'); q.add_argument('--type', default='Blocks'); writing(q)
     q = leaf(links, 'delete'); q.add_argument('link_id'); writing(q, True)
+    confluence.add_commands(leaf, group('confluence'))
     q = leaf(root, 'api', help='Raw JSON request to a path relative to an API family base. No file/binary uploads.')
     q.add_argument('method', choices=['GET', 'POST', 'PUT', 'DELETE'])
     q.add_argument('path', help='e.g. /project/search, relative to the --api base')
@@ -205,6 +207,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
     command, action = args.command, getattr(args, 'action', None)
     if command == 'whoami':
         return client.request('GET', '/myself')
+    if command == 'confluence':
+        return confluence.dispatch(args, client, settings)
     if command == 'projects':
         if action == 'list':
             return client.pages('/project/search', limit=args.limit)
@@ -351,7 +355,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = load(config_path(args))
         else:
             settings = resolve(args)
-            client = Client(settings.url, settings.email, settings.token, args.timeout)
+            client = Client(settings.url, settings.email, settings.token, args.timeout, settings.confluence_url)
             result = dispatch(args, client, settings)
         display(result, args.format)
         return 0
