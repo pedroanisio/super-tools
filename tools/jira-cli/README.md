@@ -63,6 +63,12 @@ jira-cli confluence whoami
 
 `confluence permissions` manages content restrictions through the v2 `restriction-state` and `permissions` endpoints. `confluence space-permissions` reads over v2 and adds or removes over v1, because v2 has no write for space permissions. On the Free plan, Confluence refuses both kinds of permission write, so only the reads work there. A write that would remove your own access is rejected unless you pass `--allow-self-lockout` together with `--yes`.
 
+`confluence folders`, `whiteboards`, `databases` and `smart-links` cover the v2 `/folders`, `/whiteboards`, `/databases` and `/embeds` groups: get, create, delete, children, ancestors and descendants. A v2 delete only moves the item to the trash. `--purge` permanently deletes a trashed item through v1 `DELETE /content/ID?status=trashed`, because a v2 delete of a trashed whiteboard returns 404. Confluence does not expose the following:
+
+- A v2 list of folders, or of the other types, in a space (CONFCLOUD-84275). `/spaces/ID/folders` returns 404 and `/folders?space-id=` returns 500. Instead, `list --space` runs the CQL search `type=folder and space="KEY"`, so it shows only what the search index has picked up.
+- `/folders/ID/children` (CONFCLOUD-84275), which returns 404. `children` uses `/direct-children` instead.
+- Folders, whiteboards, databases and smart links in the page `/children` endpoints (CONFCLOUD-84803). `confluence pages children` uses `/direct-children`, which does list them with their `type`.
+
 ## Writes preview by default
 
 Every write prints the method, path and body it would send, and changes nothing. `--apply` sends it. Every deletion also needs `--yes`.

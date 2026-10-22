@@ -1524,5 +1524,74 @@ class SpacePermissions(Base):
         self.assertEqual(self.client.calls[-1], ('DELETE', 'confluence-v1', '/space/DOC/permission/2154', None))
 
 
+class Containers(Base):
+    """Folders, whiteboards, databases and smart links share one v2 contract."""
+
+    TYPES = (('folders', 'folders', 'folder'), ('whiteboards', 'whiteboards', 'whiteboard'),
+             ('databases', 'databases', 'database'), ('smart-links', 'embeds', 'embed'))
+
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.client.replies[('GET', '/spaces/98306')] = SPACE
+
+    def test_get_and_tree_reads_use_the_v2_group(self):
+        for group, root, _ in self.TYPES:
+            self.client.calls.clear()
+            self.run_command(['confluence', group, 'get', '7'])
+            self.run_command(['confluence', group, 'children', '7', '--limit', '3'])
+            self.run_command(['confluence', group, 'ancestors', '7'])
+            self.run_command(['confluence', group, 'descendants', '7', '--depth', '4'])
+            self.assertEqual(self.client.calls, [('GET', 'confluence', f'/{root}/7', None),
+                                                 ('LIST', 'confluence', f'/{root}/7/direct-children', 3),
+                                                 ('LIST', 'confluence', f'/{root}/7/ancestors', 0),
+                                                 ('LIST', 'confluence', f'/{root}/7/descendants?depth=4', 0)])
+
+    def test_list_searches_the_space_by_type_over_cql(self):
+        for group, _, kind in self.TYPES:
+            self.client.calls.clear()
+            self.run_command(['confluence', group, 'list', '--space', '98306', '--limit', '5'])
+            self.assertEqual(self.client.calls[-1], (
+                'LIST', 'confluence-v1', query('/search', {'cql': f'type={kind} and space="DOC"'}), 5))
+
+    def test_list_needs_a_space(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_command(['confluence', 'folders', 'list'])
+
+    def test_create_posts_space_title_and_parent(self):
+        self.run_command(['confluence', 'folders', 'create', '--space', 'DOC', '--title', 'Plans', '--parent', '9',
+                          '--apply'])
+        self.run_command(['confluence', 'whiteboards', 'create', '--space', '98306', '--title', 'Board', '--apply'])
+        self.assertEqual(self.writes(), [
+            ('POST', 'confluence', '/folders', {'spaceId': '98306', 'title': 'Plans', 'parentId': '9'}),
+            ('POST', 'confluence', '/whiteboards', {'spaceId': '98306', 'title': 'Board'})])
+
+    def test_smart_link_create_needs_a_web_url(self):
+        out = self.run_command(['confluence', 'smart-links', 'create', '--space', '98306', '--title', 'Site',
+                                '--embed-url', 'https://example.com/a'])
+        self.assertEqual(out['body'], {'spaceId': '98306', 'title': 'Site', 'embedUrl': 'https://example.com/a'})
+        self.assertEqual(out['path'], '/wiki/api/v2/embeds')
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_command(['confluence', 'smart-links', 'create', '--space', '98306', '--title', 'Site'])
+        for url in ('example.com', 'javascript:alert(1)', 'ftp://example.com/x'):
+            with self.assertRaisesRegex(JiraError, 'is not an http or https URL'):
+                self.run_command(['confluence', 'smart-links', 'create', '--space', '98306', '--title', 'S', '--embed-url', url])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_command(['confluence', 'folders', 'create', '--space', '98306', '--title', 'F', '--embed-url', 'https://x'])
+
+    def test_delete_trashes_over_v2_and_purges_over_v1(self):
+        self.run_command(['confluence', 'databases', 'delete', '7', '--apply', '--yes'])
+        self.run_command(['confluence', 'databases', 'delete', '7', '--purge', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [('DELETE', 'confluence', '/databases/7', None),
+                                         ('DELETE', 'confluence-v1', '/content/7?status=trashed', None)])
+        with self.assertRaisesRegex(JiraError, 'Deletion requires both --apply and --yes'):
+            self.run_command(['confluence', 'folders', 'delete', '7', '--apply'])
+
+    def test_container_rows(self):
+        folder = {'id': '7', 'type': 'folder', 'status': 'current', 'title': 'Plans', 'parentId': '9',
+                  'parentType': 'page', 'spaceId': '98306', 'version': {'number': 1}}
+        self.assertEqual(row_of(folder), {'id': '7', 'title': 'Plans', 'status': 'current', 'type': 'folder'})
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

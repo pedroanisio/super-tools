@@ -38,6 +38,9 @@ PROPERTY_OWNERS = {'page': 'pages', 'blogpost': 'blogposts', 'attachment': 'atta
                    'custom-content': 'custom-content'}
 COMMENT_PARENTS = ('pageId', 'blogPostId', 'parentCommentId', 'attachmentId', 'customContentId')
 TAG = re.compile(r'<[^>]*>')
+# Command group -> (v2 path segment, CQL content type).
+CONTAINERS = {'folders': ('folders', 'folder'), 'whiteboards': ('whiteboards', 'whiteboard'),
+              'databases': ('databases', 'database'), 'smart-links': ('embeds', 'embed')}
 ARCHIVE_NOTE = ('v1 POST /content/archive is marked Experimental; it needs a paid plan (Premium for more than '
                 'one page) and the Archive permission on each page.')
 COPY_PARTS = {'attachments': 'copyAttachments', 'labels': 'copyLabels', 'permissions': 'copyPermissions',
@@ -532,6 +535,36 @@ def space_permissions(args: argparse.Namespace, client: Client) -> Any:
     return mutate(client, args, 'POST', path, body, 'confluence-v1')
 
 
+def containers(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence folders, whiteboards, databases or smart-links command."""
+    root, kind = CONTAINERS[args.action]
+    if args.op == 'list':
+        # v2 has no list of these by space (CONFCLOUD-84275); CQL search indexes them by type.
+        key = space_key(client, args.space).replace('\\', '\\\\').replace('"', '\\"')
+        cql = f'type={kind} and space="{key}"'
+        return client.cursor(query('/search', {'cql': cql}), api='confluence-v1', limit=args.limit, page_size=100)
+    if args.op == 'create':
+        body = {'spaceId': space_id(client, args.space), 'title': args.title}
+        if args.parent:
+            body['parentId'] = args.parent
+        if args.action == 'smart-links':
+            if not re.match(r'https?://[^/\s]+', args.embed_url, re.I):
+                raise JiraError(f'{args.embed_url!r} is not an http or https URL.')
+            body['embedUrl'] = args.embed_url
+        return mutate(client, args, 'POST', '/' + root, body, 'confluence')
+    base = f'/{root}/' + segment(args.content_id)
+    if args.op == 'delete':
+        if args.purge:  # v2 DELETE only trashes these; v1 purges trashed content
+            path = query('/content/' + segment(args.content_id), {'status': 'trashed'})
+            return mutate(client, args, 'DELETE', path, api='confluence-v1')
+        return mutate(client, args, 'DELETE', base, api='confluence')
+    if args.op == 'get':
+        return client.request('GET', base, api='confluence')
+    paths = {'children': base + '/direct-children', 'ancestors': base + '/ancestors',
+             'descendants': query(base + '/descendants', {'depth': args.depth if args.op == 'descendants' else None})}
+    return client.cursor(paths[args.op], api='confluence', limit=args.limit)
+
+
 def spaces(args: argparse.Namespace, client: Client) -> Any:
     """Run one confluence spaces command."""
     if args.op == 'list':
@@ -929,6 +962,25 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     writing(q)
     q = leaf(space_permission_ops, 'remove'); q.add_argument('space'); q.add_argument('permission_id'); writing(q, True)
 
+    helps = {'folders': 'Folders', 'whiteboards': 'Whiteboards', 'databases': 'Databases',
+             'smart-links': 'Smart links (embeds)'}
+    for name, (_, kind) in CONTAINERS.items():
+        ops = group(name, help=helps[name] + ' over v2; list searches the space over v1 CQL.')
+        q = leaf(ops, 'list'); q.add_argument('--space', required=True, help='Space key or id.')
+        q.add_argument('--limit', type=nonnegative, default=0)
+        q = leaf(ops, 'get'); q.add_argument('content_id')
+        q = leaf(ops, 'create'); q.add_argument('--space', required=True); q.add_argument('--title', required=True)
+        q.add_argument('--parent', help='Parent content id (default: the space homepage).')
+        if name == 'smart-links':
+            q.add_argument('--embed-url', required=True, help='The http or https address the smart link embeds.')
+        writing(q)
+        q = leaf(ops, 'delete'); q.add_argument('content_id')
+        q.add_argument('--purge', action='store_true', help=f'Permanently delete a {kind} already in the trash.')
+        writing(q, True)
+        for tree in ('children', 'ancestors', 'descendants'):
+            q = leaf(ops, tree); q.add_argument('content_id'); q.add_argument('--limit', type=nonnegative, default=0)
+        q.add_argument('--depth', type=depth, help='Levels below, 1 to 10 (Confluence default 2).')
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -986,6 +1038,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return labels(args, client)
     if action == 'attachments':
         return attachments(args, client)
+    if action in CONTAINERS:
+        return containers(args, client)
     if action == 'users':
         return user_search(client, args.cql, args.limit)
     if action in ('pages', 'blogposts'):

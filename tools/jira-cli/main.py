@@ -108,6 +108,12 @@
 #     jira-cli confluence space-permissions add SPACE (--user ACCOUNT_ID | --group GROUP)
 #              --operation KEY --target TARGET
 #     jira-cli confluence space-permissions remove SPACE PERMISSION_ID
+#     jira-cli confluence folders|whiteboards|databases|smart-links list --space SPACE [--limit N]
+#     jira-cli confluence folders|whiteboards|databases|smart-links get|children|ancestors ID [--limit N]
+#     jira-cli confluence folders|whiteboards|databases|smart-links descendants ID [--depth 1-10] [--limit N]
+#     jira-cli confluence folders|whiteboards|databases create --space SPACE --title TITLE [--parent ID]
+#     jira-cli confluence smart-links create --space SPACE --title TITLE --embed-url URL [--parent ID]
+#     jira-cli confluence folders|whiteboards|databases|smart-links delete ID [--purge]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -370,6 +376,15 @@
 #                         and restrict_content on space, archive on page; other pairs are refused before
 #                         sending. remove is DELETE .../permission/ID with --apply --yes. Needs space
 #                         admin; removing read space removes all of a principal's space permissions
+#     confluence folders|whiteboards|databases|smart-links
+#                         v2 /folders, /whiteboards, /databases and /embeds (smart links). get is GET .../ID;
+#                         children, ancestors and descendants (--depth) are .../ID/direct-children,
+#                         /ancestors and /descendants. create POSTs spaceId, title and parentId (default
+#                         parent: the space homepage); smart links also need an http or https
+#                         --embed-url. delete moves the item to the trash; --purge permanently deletes an
+#                         item already in the trash through v1 DELETE /wiki/rest/api/content/ID?status=
+#                         trashed. v2 cannot list these by space, so list is a v1 CQL search for
+#                         type=folder|whiteboard|database|embed in the space (table: search columns)
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -422,7 +437,8 @@
 #     --title-prefix, --title-search, --title-replace, --excerpt, --include-archived-spaces, --kind,
 #     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index, --match-count,
 #     --media-type, --filename, --out, --comment, --minor, --replace, --attachment, --prefix, --on,
-#     --user, --group, --operation, --all, --allow-self-lockout and --target, as listed under COMMANDS.
+#     --user, --group, --operation, --all, --allow-self-lockout, --target and --embed-url, as listed under
+#     COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -
