@@ -15,6 +15,9 @@ Leaf = Callable[..., argparse.ArgumentParser]
 
 POLL_INTERVAL = 2.0
 MAX_WAIT = 3600
+MAX_ARCHIVE = 300
+ARCHIVE_NOTE = ('v1 POST /content/archive is marked Experimental; it needs a paid plan (Premium for more than '
+                'one page) and the Archive permission on each page.')
 COPY_PARTS = {'attachments': 'copyAttachments', 'labels': 'copyLabels', 'permissions': 'copyPermissions',
               'properties': 'copyProperties', 'custom-contents': 'copyCustomContents'}
 CONVERSIONS = {
@@ -264,6 +267,37 @@ def page_copy(args: argparse.Namespace, client: Client) -> Any:
     return mutate(client, args, 'POST', base + '/copy', body, 'confluence-v1')
 
 
+def page_archive(args: argparse.Namespace, client: Client) -> Any:
+    """Run pages archive: one v1 archive long task for up to 300 distinct numeric page ids."""
+    if len(args.page_ids) > MAX_ARCHIVE:
+        raise JiraError(f'Archive takes at most {MAX_ARCHIVE} pages per request; got {len(args.page_ids)}.')
+    seen: set[str] = set()
+    for page_id in args.page_ids:
+        if not page_id.isdigit():
+            raise JiraError(f'Page id {page_id!r} is not numeric.')
+        if page_id in seen:
+            raise JiraError(f'Page {page_id} is listed twice.')
+        seen.add(page_id)
+    body = {'pages': [{'id': int(page_id)} for page_id in args.page_ids]}
+    result = with_task(client, args, mutate(client, args, 'POST', '/content/archive', body, 'confluence-v1'))
+    return dict(result, note=ARCHIVE_NOTE) if not args.apply else result
+
+
+def page_restore(args: argparse.Namespace, client: Client) -> Any:
+    """Run pages restore: put a trashed or deleted page back to current, leaving its content as it is."""
+    path = '/pages/' + segment(args.page_id)
+    page = client.request('GET', path, api='confluence')
+    status = page.get('status')
+    if status == 'archived':
+        raise JiraError(f'Page {args.page_id} is archived; the Confluence REST API documents no restore for archived '
+                        'pages. Restore it from the space\'s archived pages in Confluence.')
+    if status not in ('trashed', 'deleted'):
+        raise JiraError(f'Page {args.page_id} is {status}; only trashed or deleted pages can be restored.')
+    base = page['version']['number']
+    body = {'id': args.page_id, 'status': 'current', 'title': page['title'], 'version': {'number': base + 1}}
+    return checked_put(client, args, path, body, path, base)
+
+
 def page_write(args: argparse.Namespace, client: Client) -> Any:
     """Run one confluence pages write command."""
     if args.op == 'create':
@@ -305,6 +339,10 @@ def pages(args: argparse.Namespace, client: Client) -> Any:
         return page_move(args, client)
     if op in ('copy', 'copy-tree'):
         return page_copy(args, client)
+    if op == 'archive':
+        return page_archive(args, client)
+    if op == 'restore':
+        return page_restore(args, client)
     if op == 'list':
         params = {'title': args.title, 'status': statuses(args.status)}
         path = '/spaces/' + segment(space_id(client, args.space)) + '/pages' if args.space else '/pages'
@@ -389,6 +427,9 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q.add_argument('--title-prefix'); q.add_argument('--title-search'); q.add_argument('--title-replace')
     q.add_argument('--include', help=parts); writing(q)
     q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the copy task (default 0).')
+    q = leaf(page_ops, 'archive'); q.add_argument('page_ids', nargs='+', metavar='page_id'); writing(q)
+    q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the archive task (default 0).')
+    q = leaf(page_ops, 'restore'); q.add_argument('page_id'); writing(q)
 
 
 def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> Any:

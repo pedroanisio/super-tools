@@ -59,6 +59,8 @@ Confluence commands use the same account and token. With a classic token, Conflu
 jira-cli confluence whoami
 ```
 
+`confluence pages archive` uses `POST /wiki/rest/api/content/archive`, which Atlassian marks Experimental. It needs a paid plan, Premium to archive more than one page per request, and the Archive permission on each page. `confluence pages restore` returns trashed pages to current. The REST API documents no restore for archived pages.
+
 ## Writes preview by default
 
 Every write prints the method, path and body it would send, and changes nothing. `--apply` sends it. Every deletion also needs `--yes`.

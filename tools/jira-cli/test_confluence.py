@@ -922,5 +922,44 @@ class MoveCopy(Base):
                               '--wait', '5'])
 
 
+class ArchiveRestore(Base):
+    def test_archive_sends_numeric_ids_and_waits_for_the_task(self):
+        argv = ['confluence', 'pages', 'archive', '5', '6']
+        preview = self.run_command(argv)
+        self.assertEqual(preview['path'], '/wiki/rest/api/content/archive')
+        self.assertEqual(preview['body'], {'pages': [{'id': 5}, {'id': 6}]})
+        self.assertIn('Experimental', preview['note'])
+        self.client.replies[('POST', '/content/archive')] = {'id': 't1'}
+        self.client.replies[('GET', '/longtask/t1')] = tasks(RUNNING, DONE)
+        with patch('jira_cli.confluence.time.sleep'):
+            result = self.run_command(argv + ['--apply', '--wait', '30'])
+        self.assertEqual(result['task'], DONE)
+        self.assertEqual(self.writes(), [('POST', 'confluence-v1', '/content/archive', {'pages': [{'id': 5}, {'id': 6}]})])
+
+    def test_archive_checks_ids_before_sending(self):
+        for ids, message in ((['5', 'x'], "Page id 'x' is not numeric"), (['5', '5'], 'Page 5 is listed twice'),
+                             ([str(n) for n in range(1, 302)], 'at most 300 pages')):
+            with self.subTest(ids=ids[:2]), self.assertRaisesRegex(JiraError, message):
+                self.run_command(['confluence', 'pages', 'archive', *ids])
+        self.assertEqual(self.client.calls, [])
+
+    def test_restore_puts_a_trashed_page_back_to_current(self):
+        self.client.replies[('GET', '/pages/5')] = dict(PAGE, status='trashed')
+        preview = self.run_command(['confluence', 'pages', 'restore', '5'])
+        body = {'id': '5', 'status': 'current', 'title': 'Home', 'version': {'number': 4}}
+        self.assertEqual((preview['method'], preview['path'], preview['body']), ('PUT', '/wiki/api/v2/pages/5', body))
+        self.run_command(['confluence', 'pages', 'restore', '5', '--apply'])
+        self.assertEqual(self.writes(), [('PUT', 'confluence', '/pages/5', body)])
+
+    def test_restore_refuses_current_and_archived_pages(self):
+        self.client.replies[('GET', '/pages/5')] = PAGE
+        with self.assertRaisesRegex(JiraError, 'Page 5 is current; only trashed or deleted pages can be restored'):
+            self.run_command(['confluence', 'pages', 'restore', '5'])
+        self.client.replies[('GET', '/pages/5')] = dict(PAGE, status='archived')
+        with self.assertRaisesRegex(JiraError, 'documents no restore for archived pages'):
+            self.run_command(['confluence', 'pages', 'restore', '5', '--apply'])
+        self.assertEqual(self.writes(), [])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

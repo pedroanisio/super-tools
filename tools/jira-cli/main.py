@@ -52,6 +52,8 @@
 #              --replace PAGE_ID) [--title TITLE] [--include PARTS]
 #     jira-cli confluence pages copy-tree PAGE_ID --destination-parent PAGE_ID [--title-prefix TEXT]
 #              [--title-search TEXT --title-replace TEXT] [--include PARTS] [--wait SECONDS]
+#     jira-cli confluence pages archive PAGE_ID... [--wait SECONDS]
+#     jira-cli confluence pages restore PAGE_ID
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -202,6 +204,15 @@
 #                         descendants under --destination-parent as a long task. --title-prefix, and
 #                         --title-search with --title-replace, rename the copies; --include as for copy,
 #                         but parts not listed are never copied. --wait SECONDS polls the task
+#     confluence pages archive PAGE_ID...
+#                         POST /wiki/rest/api/content/archive for up to 300 distinct numeric ids, as a long
+#                         task; --wait SECONDS polls it. Atlassian marks the endpoint Experimental; it needs
+#                         a paid plan (Premium for more than one page) and the Archive permission on each
+#                         page. List archived pages with pages list --status archived
+#     confluence pages restore PAGE_ID
+#                         PUT /wiki/api/v2/pages/ID with status current: puts a trashed or deleted page
+#                         back, content unchanged. The API documents no restore for archived pages, so
+#                         those are refused
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
