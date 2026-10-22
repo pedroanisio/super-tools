@@ -118,8 +118,8 @@ def multipart(fields: dict[str, str], files: list[tuple[str, str, str, bytes]],
             break
     out = bytearray()
     for name, value in fields.items():
-        out += (f'--{mark}\r\nContent-Disposition: form-data; name="{form_quote(name)}"\r\n\r\n'
-                f'{value}\r\n').encode('utf-8')
+        out += (f'--{mark}\r\nContent-Disposition: form-data; name="{form_quote(name)}"\r\n'
+                f'Content-Type: text/plain; charset=utf-8\r\n\r\n{value}\r\n').encode('utf-8')
     for name, filename, media_type, content in files:
         out += (f'--{mark}\r\nContent-Disposition: form-data; name="{form_quote(name)}"; '
                 f'filename="{form_quote(filename)}"\r\nContent-Type: {media_type}\r\n\r\n').encode('utf-8')

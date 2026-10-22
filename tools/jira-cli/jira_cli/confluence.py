@@ -10,7 +10,7 @@ from typing import Any
 
 from .bodies import body_of, body_options, checked_adf, value_of
 from .client import Client, JiraError, atomic_write, query, segment
-from .common import mutate, nonnegative, positive, writing
+from .common import mutate, nonnegative, positive, upload, writing
 from .config import Settings
 
 Leaf = Callable[..., argparse.ArgumentParser]
@@ -141,6 +141,10 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The table columns of a Confluence result, or None when `row` is not one."""
     if 'entityType' in row:
         return search_row(row)
+    if 'mediaType' in row and 'fileSize' in row:
+        return {'id': row.get('id', ''), 'title': row.get('title', ''), 'media_type': row['mediaType'],
+                'bytes': row['fileSize'], 'version': (row.get('version') or {}).get('number', ''),
+                'comment': row.get('comment') or ''}
     if 'version' in row and any(key in row for key in COMMENT_PARENTS):
         version = row.get('version') or {}
         body = ((row.get('body') or {}).get('storage') or {}).get('value') or ''
@@ -298,6 +302,47 @@ def comments(args: argparse.Namespace, client: Client) -> Any:
     if collection != 'inline-comments':
         raise JiraError(f'Comment {args.comment_id} is a footer comment; only inline comments can be resolved or reopened.')
     return checked_put(client, args, path, {'version': {'number': version + 1}, 'resolved': op == 'resolve'}, path, version)
+
+
+def attachment_parent(client: Client, attachment_id: str) -> str:
+    """The v1 content id that reaches an attachment: its page, blog post or custom content."""
+    found = client.request('GET', '/attachments/' + segment(attachment_id), api='confluence')
+    for key in ('pageId', 'blogPostId', 'customContentId'):
+        if found.get(key):
+            return str(found[key])
+    raise JiraError(f'Attachment {attachment_id} names no page, blog post or custom content to reach it through.')
+
+
+def attachment_fields(args: argparse.Namespace) -> dict[str, str]:
+    """The text parts of an attachment upload: minorEdit always, comment when given."""
+    fields = {'minorEdit': 'true' if args.minor else 'false'}
+    if args.comment is not None:
+        fields['comment'] = args.comment
+    return fields
+
+
+def attachments(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence attachments command: reads over v2, uploads and downloads over v1."""
+    op = args.op
+    if op == 'list':
+        root, ident, _ = container(args)
+        params = {'mediaType': args.media_type, 'filename': args.filename}
+        return client.cursor(query(f'/{root}/{segment(ident)}/attachments', params), api='confluence', limit=args.limit)
+    if op == 'upload':
+        _, ident, _ = container(args)
+        return upload(client, args, f'/content/{segment(ident)}/child/attachment', attachment_fields(args), [args.file],
+                      method='PUT' if args.replace else 'POST')
+    path = '/attachments/' + segment(args.attachment_id)
+    if op == 'get':
+        return client.request('GET', path, api='confluence')
+    if op == 'delete':
+        return mutate(client, args, 'DELETE', query(path, {'purge': 'true' if args.purge else None}), api='confluence')
+    base = (f'/content/{segment(attachment_parent(client, args.attachment_id))}'
+            f'/child/attachment/{segment(args.attachment_id)}')
+    if op == 'download':
+        return client.download(query(base + '/download', {'version': args.version}), args.out, 'confluence-v1',
+                               args.overwrite)
+    return upload(client, args, base + '/data', attachment_fields(args), [args.file])
 
 
 def spaces(args: argparse.Namespace, client: Client) -> Any:
@@ -607,6 +652,29 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
         q = leaf(comment_ops, name); q.add_argument('comment_id'); writing(q)
     q = leaf(comment_ops, 'delete'); q.add_argument('comment_id'); writing(q, True)
 
+    attachment_ops = group('attachments', help='Attachments on pages and blog posts: read over v2, files over v1.')
+    q = leaf(attachment_ops, 'list'); q.add_argument('page_id', nargs='?'); q.add_argument('--blogpost', help='Blog post id.')
+    q.add_argument('--media-type', help='Only this media type, e.g. image/png.')
+    q.add_argument('--filename', help='Only this file name.'); q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(attachment_ops, 'get'); q.add_argument('attachment_id')
+    q = leaf(attachment_ops, 'download'); q.add_argument('attachment_id')
+    q.add_argument('--out', required=True, help='File to write atomically, mode 600.')
+    q.add_argument('--version', type=positive, help='Download this version instead of the current one.')
+    q.add_argument('--overwrite', action='store_true', help='Replace an existing --out file.')
+    for name in ('upload', 'update-data'):
+        q = leaf(attachment_ops, name)
+        if name == 'upload':
+            q.add_argument('page_id', nargs='?'); q.add_argument('--blogpost', help='Blog post id.')
+            q.add_argument('--replace', action='store_true', help='Add a new version when the file name exists (PUT).')
+        else:
+            q.add_argument('attachment_id')
+        q.add_argument('file'); q.add_argument('--comment', help='Version comment.')
+        q.add_argument('--minor', action='store_true', help='Mark the upload a minor edit (no watcher notification).')
+        writing(q)
+    q = leaf(attachment_ops, 'delete'); q.add_argument('attachment_id')
+    q.add_argument('--purge', action='store_true', help='Permanently delete an attachment already in the trash.')
+    writing(q, True)
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -654,6 +722,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return search(args, client)
     if action == 'comments':
         return comments(args, client)
+    if action == 'attachments':
+        return attachments(args, client)
     if action == 'users':
         return user_search(client, args.cql, args.limit)
     if action in ('pages', 'blogposts'):

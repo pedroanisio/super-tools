@@ -124,7 +124,7 @@ jira-cli api GET '/spaces?limit=5' --api confluence
 |---|---|
 | A read gets 429, 502, 503 or 504 | Retries up to 4 attempts, waiting for `Retry-After` or 1, 2 and 4 s. A `Retry-After` above 60 s is reported instead of waited for. The JQL search POST counts as a read. |
 | A write fails | Not retried. The error marks the outcome as uncertain on a 5xx, 408, 409 or network failure. |
-| A redirect | Refused, so the credentials never reach another URL. |
+| A redirect | Refused, so the credentials never reach another URL. Attachment downloads are the exception: they follow up to a few HTTPS redirects to media storage, sending the Authorization header only to the site itself. |
 | A URL or `api` path | HTTPS only. Paths must be relative to their API family's base (`/rest/api/3`, `/wiki/api/v2` or `/wiki/rest/api`), with no host, traversal or fragment. |
 | An error body | The token and the Authorization header are redacted. |
 

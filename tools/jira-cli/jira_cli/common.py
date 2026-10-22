@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -75,6 +76,9 @@ def mutate(client: Client, args: argparse.Namespace, method: str, path: str, dat
 def upload(client: Client, args: argparse.Namespace, path: str, fields: dict[str, str], files: list[str],
            api: str = 'confluence-v1', method: str = 'POST') -> dict[str, Any]:
     """The multipart upload of `files` as a preview naming each file's size and media type, or its result with --apply."""
+    for f in files:
+        if not (Path(f).is_file() and os.access(f, os.R_OK)):
+            raise JiraError(f'{f} is not a readable file.')
     described = [{'name': Path(f).name, 'bytes': Path(f).stat().st_size,
                   'media_type': mimetypes.guess_type(f)[0] or 'application/octet-stream'} for f in files]
     target = API_BASES[api] + path

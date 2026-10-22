@@ -59,6 +59,14 @@ class Recorder:
         self.calls.append(('LIST', api, path, limit))
         return self.reply('LIST', path, None, [])
 
+    def upload(self, path, fields, files, api='confluence-v1', method='POST'):
+        self.calls.append(('UPLOAD', api, path, (method, fields, files)))
+        return self.reply('UPLOAD', path, None, {'results': []})
+
+    def download(self, path, dest, api='confluence-v1', overwrite=False):
+        self.calls.append(('DOWNLOAD', api, path, (dest, overwrite)))
+        return {'path': dest, 'bytes': 5, 'content_type': 'text/plain'}
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -501,8 +509,10 @@ class Multipart(unittest.TestCase):
     def test_framing_is_crlf_with_a_closing_boundary(self):
         body, ctype = multipart({'comment': 'v2', 'minorEdit': 'true'}, [('file', 'a.txt', 'text/plain', b'hi\n')], boundary='XyZ')
         self.assertEqual(ctype, 'multipart/form-data; boundary=XyZ')
-        self.assertEqual(body, b'--XyZ\r\nContent-Disposition: form-data; name="comment"\r\n\r\nv2\r\n'
-                               b'--XyZ\r\nContent-Disposition: form-data; name="minorEdit"\r\n\r\ntrue\r\n'
+        self.assertEqual(body, b'--XyZ\r\nContent-Disposition: form-data; name="comment"\r\n'
+                               b'Content-Type: text/plain; charset=utf-8\r\n\r\nv2\r\n'
+                               b'--XyZ\r\nContent-Disposition: form-data; name="minorEdit"\r\n'
+                               b'Content-Type: text/plain; charset=utf-8\r\n\r\ntrue\r\n'
                                b'--XyZ\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n'
                                b'Content-Type: text/plain\r\n\r\nhi\n\r\n--XyZ--\r\n')
 
@@ -1199,6 +1209,90 @@ class Comments(Base):
         self.assertEqual(row_of(FOOTER)['resolution'], '')
         reply = {k: v for k, v in FOOTER.items() if k not in ('pageId', 'resolutionStatus')}
         self.assertEqual(row_of(dict(reply, id='13', parentCommentId='12'))['kind'], 'reply')
+
+
+ATTACH = {'id': 'att21', 'status': 'current', 'title': 'notes.txt', 'pageId': '5', 'mediaType': 'text/plain',
+          'fileSize': 5, 'comment': 'first', 'version': {'number': 2, 'createdAt': '2026-10-22T09:00:00Z'},
+          'downloadLink': '/download/attachments/5/notes.txt?version=2&api=v2'}
+
+
+class Attachments(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/attachments/att21')] = ATTACH
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.file = Path(self.dir.name) / 'notes.txt'
+        self.file.write_text('hello')
+
+    def test_list_reads_the_page_or_blog_post_attachments(self):
+        self.run_command(['confluence', 'attachments', 'list', '5', '--media-type', 'text/plain',
+                          '--filename', 'notes.txt', '--limit', '3'])
+        self.run_command(['confluence', 'attachments', 'list', '--blogpost', '7'])
+        self.assertEqual(self.client.calls, [
+            ('LIST', 'confluence', '/pages/5/attachments?mediaType=text%2Fplain&filename=notes.txt', 3),
+            ('LIST', 'confluence', '/blogposts/7/attachments', 0)])
+        with self.assertRaisesRegex(JiraError, 'Give a page id or --blogpost ID'):
+            self.run_command(['confluence', 'attachments', 'list'])
+
+    def test_get_reads_v2(self):
+        self.assertEqual(self.run_command(['confluence', 'attachments', 'get', 'att21']), ATTACH)
+        self.assertEqual(self.client.calls, [('GET', 'confluence', '/attachments/att21', None)])
+
+    def test_download_resolves_the_container_and_streams_over_v1(self):
+        out = str(Path(self.dir.name) / 'copy.txt')
+        result = self.run_command(['confluence', 'attachments', 'download', 'att21', '--out', out, '--version', '1'])
+        self.assertEqual(result, {'path': out, 'bytes': 5, 'content_type': 'text/plain'})
+        self.assertEqual(self.client.calls[-1], ('DOWNLOAD', 'confluence-v1',
+                                                 '/content/5/child/attachment/att21/download?version=1', (out, False)))
+        self.client.replies[('GET', '/attachments/att22')] = dict(ATTACH, id='att22', pageId=None, blogPostId='7')
+        self.run_command(['confluence', 'attachments', 'download', 'att22', '--out', out, '--overwrite'])
+        self.assertEqual(self.client.calls[-1][2:], ('/content/7/child/attachment/att22/download', (out, True)))
+        self.client.replies[('GET', '/attachments/att23')] = {'id': 'att23', 'title': 'x'}
+        with self.assertRaisesRegex(JiraError, 'Attachment att23 names no page, blog post or custom content'):
+            self.run_command(['confluence', 'attachments', 'download', 'att23', '--out', out])
+
+    def test_download_needs_out(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            build_parser().parse_args(['confluence', 'attachments', 'download', 'att21'])
+
+    def test_upload_previews_name_size_and_type_but_not_bytes(self):
+        preview = self.run_command(['confluence', 'attachments', 'upload', '5', str(self.file), '--comment', 'v\u00e9'])
+        self.assertEqual(preview, {'dry_run': True, 'method': 'POST',
+                                   'path': '/wiki/rest/api/content/5/child/attachment',
+                                   'fields': {'minorEdit': 'false', 'comment': 'v\u00e9'},
+                                   'files': [{'name': 'notes.txt', 'bytes': 5, 'media_type': 'text/plain'}]})
+        self.assertEqual(self.client.calls, [])
+        self.assertNotIn('hello', json.dumps(preview))
+
+    def test_upload_apply_sends_the_file_and_replace_uses_put(self):
+        self.run_command(['confluence', 'attachments', 'upload', '--blogpost', '7', str(self.file), '--minor',
+                          '--replace', '--apply'])
+        self.assertEqual(self.client.calls, [('UPLOAD', 'confluence-v1', '/content/7/child/attachment',
+                                              ('PUT', {'minorEdit': 'true'}, [('file', 'notes.txt', 'text/plain', b'hello')]))])
+
+    def test_upload_refuses_a_missing_file_before_any_request(self):
+        with self.assertRaisesRegex(JiraError, 'is not a readable file'):
+            self.run_command(['confluence', 'attachments', 'upload', '5', str(self.file) + '.missing', '--apply'])
+        self.assertEqual(self.client.calls, [])
+
+    def test_update_data_posts_new_bytes_to_the_attachment(self):
+        preview = self.run_command(['confluence', 'attachments', 'update-data', 'att21', str(self.file),
+                                    '--comment', 'v3'])
+        self.assertEqual(preview['path'], '/wiki/rest/api/content/5/child/attachment/att21/data')
+        self.assertEqual((preview['method'], preview['fields']), ('POST', {'minorEdit': 'false', 'comment': 'v3'}))
+        self.run_command(['confluence', 'attachments', 'update-data', 'att21', str(self.file), '--apply'])
+        self.assertEqual(self.client.calls[-1][:3], ('UPLOAD', 'confluence-v1', '/content/5/child/attachment/att21/data'))
+
+    def test_delete_needs_yes_and_purge_is_a_query(self):
+        with self.assertRaisesRegex(JiraError, 'Deletion requires both --apply and --yes'):
+            self.run_command(['confluence', 'attachments', 'delete', 'att21', '--apply'])
+        self.run_command(['confluence', 'attachments', 'delete', 'att21', '--purge', '--apply', '--yes'])
+        self.assertEqual(self.client.calls, [('DELETE', 'confluence', '/attachments/att21?purge=true', None)])
+
+    def test_attachment_rows(self):
+        self.assertEqual(row_of(ATTACH), {'id': 'att21', 'title': 'notes.txt', 'media_type': 'text/plain', 'bytes': 5,
+                                          'version': 2, 'comment': 'first'})
 
 
 if __name__ == '__main__':

@@ -77,6 +77,14 @@
 #     jira-cli confluence comments edit COMMENT_ID [--message TEXT]
 #              (--body TEXT | --body-file FILE [--body-format FORMAT])
 #     jira-cli confluence comments resolve|reopen|delete COMMENT_ID
+#     jira-cli confluence attachments list (PAGE_ID | --blogpost ID) [--media-type TYPE] [--filename NAME]
+#              [--limit N]
+#     jira-cli confluence attachments get ATTACHMENT_ID
+#     jira-cli confluence attachments download ATTACHMENT_ID --out FILE [--version N] [--overwrite]
+#     jira-cli confluence attachments upload (PAGE_ID | --blogpost ID) FILE [--comment TEXT] [--minor]
+#              [--replace]
+#     jira-cli confluence attachments update-data ATTACHMENT_ID FILE [--comment TEXT] [--minor]
+#     jira-cli confluence attachments delete ATTACHMENT_ID [--purge]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -269,6 +277,27 @@
 #     confluence comments edit|resolve|reopen|delete COMMENT_ID
 #                         edit replaces the body (version + 1, --message); resolve and reopen apply to
 #                         inline comments only; 409 handling as for pages. delete needs --apply --yes
+#     confluence attachments list|get
+#                         attachments of a page (or --blogpost ID) over /wiki/api/v2/{pages|blogposts}/ID/
+#                         attachments, filtered by --media-type and --filename, or one over
+#                         /wiki/api/v2/attachments/ID. Table: id, title, media_type, bytes, version, comment
+#     confluence attachments download ATTACHMENT_ID --out FILE
+#                         streams GET /wiki/rest/api/content/PARENT/child/attachment/ID/download (the
+#                         parent is read from the attachment) into FILE atomically with mode 600, following
+#                         HTTPS redirects to media storage without credentials. --version N picks an older
+#                         version; an existing FILE is replaced only with --overwrite. A read: no --apply
+#     confluence attachments upload FILE
+#                         POST /wiki/rest/api/content/ID/child/attachment as multipart/form-data with
+#                         X-Atlassian-Token: nocheck. A file name already on the page is refused unless
+#                         --replace, which PUTs and adds a new version. --comment is the version comment,
+#                         --minor skips watcher notifications. The preview shows the file's name, size and
+#                         media type, never its bytes
+#     confluence attachments update-data ATTACHMENT_ID FILE
+#                         POST .../child/attachment/ID/data: a new version from FILE; the attachment takes
+#                         FILE's name
+#     confluence attachments delete ATTACHMENT_ID
+#                         DELETE /wiki/api/v2/attachments/ID moves it to the trash; --purge removes a trashed
+#                         one. Needs --apply --yes
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -319,8 +348,8 @@
 #     --space, --title, --version, --body-out, --overwrite, --depth, --parent, --draft, --message,
 #     --purge, --position, --target, --destination-space, --destination-parent, --replace, --include,
 #     --title-prefix, --title-search, --title-replace, --excerpt, --include-archived-spaces, --kind,
-#     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index and --match-count, as
-#     listed under COMMANDS.
+#     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index, --match-count,
+#     --media-type, --filename, --out, --comment, --minor and --replace, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -
