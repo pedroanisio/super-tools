@@ -12,7 +12,8 @@ from unittest.mock import Mock, patch
 import urllib.error
 
 from jira_cli.cli import build_parser, dispatch, main
-from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, validate_confluence_url
+from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, multipart, validate_confluence_url
+from jira_cli.common import upload
 from jira_cli.config import Settings, resolve, save_profile
 from jira_cli.bodies import body_of, body_options, storage
 from jira_cli.confluence import await_task, poll
@@ -480,6 +481,147 @@ class Convert(Base):
         self.client.replies[('POST', '/contentbody/convert/async/')] = {'unexpected': True}
         with self.assertRaisesRegex(JiraError, 'asyncId'):
             self.run_command(['confluence', 'convert', '--from', 'storage', '--to', 'view', '--value', 'x'])
+
+
+def stream(body, headers=None):
+    """A response whose read(n) yields `body` once, then end of file."""
+    r = response(body, headers)
+    r.read.side_effect = [body, b'']
+    return r
+
+
+def redirect(location, code=302):
+    """A redirect HTTPError pointing at `location`."""
+    return http_error(code, headers={'Location': location})
+
+
+class Multipart(unittest.TestCase):
+    def test_framing_is_crlf_with_a_closing_boundary(self):
+        body, ctype = multipart({'comment': 'v2', 'minorEdit': 'true'}, [('file', 'a.txt', 'text/plain', b'hi\n')], boundary='XyZ')
+        self.assertEqual(ctype, 'multipart/form-data; boundary=XyZ')
+        self.assertEqual(body, b'--XyZ\r\nContent-Disposition: form-data; name="comment"\r\n\r\nv2\r\n'
+                               b'--XyZ\r\nContent-Disposition: form-data; name="minorEdit"\r\n\r\ntrue\r\n'
+                               b'--XyZ\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\n'
+                               b'Content-Type: text/plain\r\n\r\nhi\n\r\n--XyZ--\r\n')
+
+    def test_boundary_is_random_and_never_inside_a_part(self):
+        _, first = multipart({}, [('file', 'a', 'text/plain', b'x')])
+        _, second = multipart({}, [('file', 'a', 'text/plain', b'x')])
+        self.assertNotEqual(first, second)
+        with patch('jira_cli.client.secrets.token_hex', side_effect=['aaaa', 'bbbb']):
+            body, ctype = multipart({}, [('file', 'a', 'text/plain', b'--jira-cli-aaaa inside')])
+        self.assertTrue(ctype.endswith('boundary=jira-cli-bbbb'))
+        self.assertIn(b'--jira-cli-aaaa inside', body)
+
+    def test_names_and_filenames_are_escaped(self):
+        body, _ = multipart({'we"ird': 'v'}, [('file', 'a"b\r\nc\u00e9.txt', 'text/plain', b'')], boundary='B')
+        self.assertIn(b'name="we%22ird"', body)
+        self.assertIn('filename="a%22b%0D%0Ac\u00e9.txt"'.encode(), body)
+        self.assertNotIn(b'a"b', body)
+
+
+class Transfers(unittest.TestCase):
+    def setUp(self):
+        self.client = Client('https://example.atlassian.net', 'me@example.com', 'test-secret')
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.dest = Path(self.dir.name) / 'out.bin'
+
+    def test_upload_sends_multipart_with_the_xsrf_header(self):
+        with patch.object(self.client.opener, 'open', return_value=response(b'{"results":[]}')) as req:
+            result = self.client.upload('/content/1/child/attachment', {'minorEdit': 'true'},
+                                        [('file', 'a.txt', 'text/plain', b'hi')])
+        sent = req.call_args.args[0]
+        self.assertEqual(result, {'results': []})
+        self.assertEqual(sent.full_url, 'https://example.atlassian.net/wiki/rest/api/content/1/child/attachment')
+        self.assertEqual(sent.get_method(), 'POST')
+        self.assertEqual(sent.get_header('X-atlassian-token'), 'nocheck')
+        self.assertTrue(sent.get_header('Content-type').startswith('multipart/form-data; boundary='))
+        self.assertIn(b'filename="a.txt"', sent.data)
+
+    def test_upload_is_never_retried(self):
+        with patch.object(self.client.opener, 'open', side_effect=http_error(503, b'test-secret')) as req:
+            with self.assertRaises(JiraError) as ctx:
+                self.client.upload('/content/1/child/attachment', {}, [('file', 'a', 'text/plain', b'')])
+        self.assertEqual(req.call_count, 1)
+        self.assertTrue(ctx.exception.uncertain)
+        self.assertNotIn('test-secret', str(ctx.exception))
+
+    def opened(self, *replies):
+        patcher = patch.object(self.client.opener, 'open', side_effect=list(replies))
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_download_follows_redirects_without_credentials_off_site(self):
+        req = self.opened(redirect('/wiki/download/attachments/1/a.bin'),
+                          redirect('https://api.media.atlassian.com/file/x/binary?token=t'),
+                          stream(b'payload', {'Content-Type': 'application/octet-stream'}))
+        result = self.client.download('/content/1/child/attachment/att2/download', str(self.dest))
+        urls = [c.args[0].full_url for c in req.call_args_list]
+        auths = [c.args[0].get_header('Authorization') for c in req.call_args_list]
+        self.assertEqual(urls, ['https://example.atlassian.net/wiki/rest/api/content/1/child/attachment/att2/download',
+                                'https://example.atlassian.net/wiki/download/attachments/1/a.bin',
+                                'https://api.media.atlassian.com/file/x/binary?token=t'])
+        self.assertEqual(auths[:2], [self.client.auth] * 2)
+        self.assertIsNone(auths[2])
+        self.assertEqual(self.dest.read_bytes(), b'payload')
+        self.assertEqual(self.dest.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(result, {'path': str(self.dest), 'bytes': 7, 'content_type': 'application/octet-stream'})
+
+    def test_download_redirect_limits(self):
+        self.opened(*[redirect('/wiki/next')] * 6)
+        with self.assertRaisesRegex(JiraError, 'more than 5 redirects'):
+            self.client.download('/content/1/child/attachment/a/download', str(self.dest))
+        self.opened(redirect('http://example.atlassian.net/plain'))
+        with self.assertRaisesRegex(JiraError, 'non-HTTPS'):
+            self.client.download('/content/1/child/attachment/a/download', str(self.dest))
+        self.opened(http_error(302))
+        with self.assertRaisesRegex(JiraError, 'without a Location'):
+            self.client.download('/content/1/child/attachment/a/download', str(self.dest))
+        self.assertFalse(self.dest.exists())
+
+    def test_download_refuses_to_overwrite_unless_asked(self):
+        self.dest.write_bytes(b'old')
+        req = self.opened(stream(b'new'))
+        with self.assertRaisesRegex(JiraError, 'exists'):
+            self.client.download('/content/1/child/attachment/a/download', str(self.dest))
+        req.assert_not_called()
+        self.assertEqual(self.dest.read_bytes(), b'old')
+        self.client.download('/content/1/child/attachment/a/download', str(self.dest), overwrite=True)
+        self.assertEqual(self.dest.read_bytes(), b'new')
+
+    def test_failed_download_leaves_no_partial_file(self):
+        broken = response(b'')
+        broken.read.side_effect = OSError('reset')
+        self.opened(broken)
+        with self.assertRaisesRegex(JiraError, 'Network'):
+            self.client.download('/content/1/child/attachment/a/download', str(self.dest))
+        self.assertEqual(os.listdir(self.dir.name), [])
+        self.opened(http_error(404, b'{"message":"gone"}'))
+        with self.assertRaisesRegex(JiraError, 'HTTP 404'):
+            self.client.download('/content/1/child/attachment/a/download', str(self.dest))
+        self.assertEqual(os.listdir(self.dir.name), [])
+
+    def test_download_retries_rate_limits(self):
+        self.opened(http_error(429, headers={'Retry-After': '0'}), stream(b'ok'))
+        with patch('jira_cli.client.time.sleep'):
+            self.client.download('/content/1/child/attachment/a/download', str(self.dest))
+        self.assertEqual(self.dest.read_bytes(), b'ok')
+
+    def test_upload_preview_reports_size_and_media_type(self):
+        source = Path(self.dir.name) / 'notes.txt'
+        source.write_text('hello')
+        recorder = Recorder()
+        args = argparse.Namespace(apply=False)
+        preview = upload(recorder, args, '/content/1/child/attachment', {'minorEdit': 'true'}, [str(source)])
+        self.assertEqual(preview, {'dry_run': True, 'method': 'POST', 'path': '/wiki/rest/api/content/1/child/attachment',
+                                   'fields': {'minorEdit': 'true'},
+                                   'files': [{'name': 'notes.txt', 'bytes': 5, 'media_type': 'text/plain'}]})
+        self.assertEqual(recorder.calls, [])
+        recorder.upload = Mock(return_value={'results': [{'id': 'att1'}]})
+        applied = upload(recorder, argparse.Namespace(apply=True), '/content/1/child/attachment', {}, [str(source)])
+        self.assertEqual(applied['result'], {'results': [{'id': 'att1'}]})
+        self.assertEqual(recorder.upload.call_args.args[2], [('file', 'notes.txt', 'text/plain', b'hello')])
 
 
 if __name__ == '__main__':

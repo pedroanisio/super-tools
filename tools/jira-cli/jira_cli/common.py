@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import mimetypes
 from pathlib import Path
 import sys
 from typing import Any
@@ -69,3 +70,16 @@ def mutate(client: Client, args: argparse.Namespace, method: str, path: str, dat
         raise JiraError('Deletion requires both --apply and --yes.')
     result = client.request(method, path, data, api=api)
     return {'applied': True, 'method': method, 'path': API_BASES[api] + path, 'result': result}
+
+
+def upload(client: Client, args: argparse.Namespace, path: str, fields: dict[str, str], files: list[str],
+           api: str = 'confluence-v1', method: str = 'POST') -> dict[str, Any]:
+    """The multipart upload of `files` as a preview naming each file's size and media type, or its result with --apply."""
+    described = [{'name': Path(f).name, 'bytes': Path(f).stat().st_size,
+                  'media_type': mimetypes.guess_type(f)[0] or 'application/octet-stream'} for f in files]
+    target = API_BASES[api] + path
+    if not args.apply:
+        return {'dry_run': True, 'method': method, 'path': target, 'fields': fields, 'files': described}
+    parts = [('file', d['name'], d['media_type'], Path(f).read_bytes()) for d, f in zip(described, files)]
+    result = client.upload(path, fields, parts, api=api, method=method)
+    return {'applied': True, 'method': method, 'path': target, 'result': result}

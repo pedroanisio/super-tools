@@ -4,8 +4,13 @@ from __future__ import annotations
 import base64
 import email.utils
 import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import tempfile
 import time
-from typing import Any
+from typing import IO, Any
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +19,8 @@ from . import __version__
 
 # Base path of each API family, appended to the site URL.
 API_BASES = {'jira': '/rest/api/3', 'confluence': '/wiki/api/v2', 'confluence-v1': '/wiki/rest/api'}
+MAX_REDIRECTS = 5
+REDIRECTS = (301, 302, 303, 307, 308)
 
 
 class JiraError(Exception):
@@ -89,6 +96,47 @@ def query(path: str, params: dict[str, Any]) -> str:
     return path + ('&' if '?' in path else '?') + urllib.parse.urlencode(values, doseq=True)
 
 
+def form_quote(value: str) -> str:
+    """`value` safe inside a quoted multipart parameter: CR, LF and double quote percent-encoded, as browsers do."""
+    return value.replace('\r', '%0D').replace('\n', '%0A').replace('"', '%22')
+
+
+def multipart(fields: dict[str, str], files: list[tuple[str, str, str, bytes]],
+              boundary: str | None = None) -> tuple[bytes, str]:
+    """A multipart/form-data body and its Content-Type for text `fields` and (field, filename, media type, bytes) `files`.
+
+    Lines end in CRLF. A random boundary is drawn again until no part contains it.
+    """
+    while True:
+        mark = boundary or 'jira-cli-' + secrets.token_hex(16)
+        parts = [value.encode('utf-8') for value in fields.values()] + [content for *_, content in files]
+        if boundary or not any(mark.encode() in part for part in parts):
+            break
+    out = bytearray()
+    for name, value in fields.items():
+        out += (f'--{mark}\r\nContent-Disposition: form-data; name="{form_quote(name)}"\r\n\r\n'
+                f'{value}\r\n').encode('utf-8')
+    for name, filename, media_type, content in files:
+        out += (f'--{mark}\r\nContent-Disposition: form-data; name="{form_quote(name)}"; '
+                f'filename="{form_quote(filename)}"\r\nContent-Type: {media_type}\r\n\r\n').encode('utf-8')
+        out += content + b'\r\n'
+    out += f'--{mark}--\r\n'.encode()
+    return bytes(out), f'multipart/form-data; boundary={mark}'
+
+
+def retry_delay(header: str, attempt: int) -> float:
+    """Seconds to wait before retry `attempt`: Retry-After as seconds or an HTTP date, else 1, 2, 4 s."""
+    try:
+        return max(0.0, float(header))
+    except ValueError:
+        if header:
+            try:
+                return max(0.0, email.utils.parsedate_to_datetime(header).timestamp() - time.time())
+            except (ValueError, TypeError, OverflowError):
+                pass
+    return float(2 ** attempt)
+
+
 class Client:
     """Basic-auth JSON client for one Atlassian Cloud site."""
 
@@ -111,35 +159,40 @@ class Client:
         return root + API_BASES[api]
 
     def request(self, method: str, path: str, data: Any = None, read_only: bool = False, api: str = 'jira') -> Any:
-        """Send one request to API family `api` and return its decoded JSON ({'ok': True} for an empty body).
+        """Send one JSON request to API family `api` and return its decoded JSON ({'ok': True} for an empty body).
 
         Reads (GET, and the JQL search POST when `read_only`) are retried on 429/502/503/504 up to
         four attempts, waiting Retry-After (at most 60 s) or 1, 2, 4 s. Writes are never retried.
         """
-        validate_path(path)
-        prefix = self.base(api)
         method = method.upper()
         safe = method == 'GET' or (read_only and method == 'POST' and api == 'jira' and path == '/search/jql')
-        headers = {'Accept': 'application/json', 'Content-Type': 'application/json',
-                   'Authorization': self.auth, 'User-Agent': f'super-tools-jira-cli/{__version__}'}
         body = None if data is None else json.dumps(data).encode('utf-8')
-        req = urllib.request.Request(prefix + path, data=body, headers=headers, method=method)
+        return self.send(method, path, body, {'Content-Type': 'application/json'}, safe, api)
+
+    def upload(self, path: str, fields: dict[str, str], files: list[tuple[str, str, str, bytes]],
+               api: str = 'confluence-v1', method: str = 'POST') -> Any:
+        """Send `fields` and `files` as multipart/form-data with X-Atlassian-Token: nocheck; never retried."""
+        body, content_type = multipart(fields, files)
+        return self.send(method, path, body, {'Content-Type': content_type, 'X-Atlassian-Token': 'nocheck'}, False, api)
+
+    def send(self, method: str, path: str, body: bytes | None, headers: dict[str, str], safe: bool, api: str) -> Any:
+        """Send one request and decode its JSON reply; `safe` requests are retried on 429/502/503/504."""
+        validate_path(path)
+        req = urllib.request.Request(self.base(api) + path, data=body, method=method, headers={
+            'Accept': 'application/json', 'Authorization': self.auth,
+            'User-Agent': f'super-tools-jira-cli/{__version__}', **headers})
+        return self.attempts(lambda: self.opener.open(req, timeout=self.timeout),
+                             lambda r: (lambda c: json.loads(c) if c else {'ok': True})(r.read()), safe)
+
+    def attempts(self, opening: Any, consume: Any, safe: bool) -> Any:
+        """consume(response) of opening(), retrying a `safe` request on 429/502/503/504; raise JiraError on failure."""
         for attempt in range(4):
             try:
-                with self.opener.open(req, timeout=self.timeout) as response:
-                    content = response.read()
-                    return json.loads(content) if content else {'ok': True}
+                with opening() as response:
+                    return consume(response)
             except urllib.error.HTTPError as exc:
                 retry = exc.headers.get('Retry-After', '') if exc.headers else ''
-                delay = float(2 ** attempt)
-                try:
-                    delay = max(0.0, float(retry))
-                except ValueError:
-                    if retry:
-                        try:
-                            delay = max(0.0, email.utils.parsedate_to_datetime(retry).timestamp() - time.time())
-                        except (ValueError, TypeError, OverflowError):
-                            pass
+                delay = retry_delay(retry, attempt)
                 if safe and exc.code in (429, 502, 503, 504) and attempt < 3 and delay <= 60:
                     time.sleep(delay)
                     continue
@@ -154,6 +207,64 @@ class Client:
                 suffix = ' Inspect Jira before retrying: the write may have succeeded.' if not safe else ''
                 raise JiraError('Network/TLS error or invalid JSON response.' + suffix, uncertain=not safe) from None
         raise JiraError('Read retries exhausted.')
+
+    def open_following(self, url: str, origin: tuple[str, str]) -> IO[bytes]:
+        """The response to GET `url`, following at most MAX_REDIRECTS HTTPS redirects.
+
+        Authorization goes only to `origin` (scheme, host), so redirects to media storage get no credentials.
+        """
+        for _ in range(MAX_REDIRECTS + 1):
+            parts = urllib.parse.urlsplit(url)
+            headers = {'Accept': '*/*', 'User-Agent': f'super-tools-jira-cli/{__version__}'}
+            if (parts.scheme, parts.netloc) == origin:
+                headers['Authorization'] = self.auth
+            try:
+                return self.opener.open(urllib.request.Request(url, headers=headers), timeout=self.timeout)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in REDIRECTS:
+                    raise
+                location = exc.headers.get('Location') if exc.headers else None
+                exc.close()
+                if not location:
+                    raise JiraError(f'HTTP {exc.code} redirect without a Location header.', exc.code) from None
+                url = urllib.parse.urljoin(url, location)
+                if urllib.parse.urlsplit(url).scheme != 'https':
+                    raise JiraError('Refusing a redirect to a non-HTTPS URL.', exc.code) from None
+        raise JiraError(f'Download followed more than {MAX_REDIRECTS} redirects.')
+
+    def download(self, path: str, dest: str, api: str = 'confluence-v1', overwrite: bool = False) -> dict[str, Any]:
+        """Save GET `path` to `dest` atomically with mode 600; return its path, size and media type.
+
+        An existing `dest` is replaced only when `overwrite`; nothing is left behind on failure.
+        """
+        validate_path(path)
+        target = Path(dest)
+        if target.exists() and not overwrite:
+            raise JiraError(f'{dest} exists; pass --overwrite to replace it.')
+        url = self.base(api) + path
+        origin = urllib.parse.urlsplit(url)[:2]
+        fd, temp = tempfile.mkstemp(dir=target.parent or '.', prefix=f'.{target.name}.', suffix='.part')
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                def save(response: Any) -> str:
+                    out.seek(0)
+                    out.truncate()
+                    shutil.copyfileobj(response, out)
+                    return str(response.headers.get('Content-Type', ''))
+                content_type = self.attempts(lambda: self.open_following(url, origin), save, True)
+                size = out.tell()
+            if overwrite:
+                os.replace(temp, target)
+            else:
+                os.link(temp, target)
+                os.unlink(temp)
+        except FileExistsError:
+            os.unlink(temp)
+            raise JiraError(f'{dest} exists; pass --overwrite to replace it.') from None
+        except BaseException:
+            os.unlink(temp)
+            raise
+        return {'path': str(target), 'bytes': size, 'content_type': content_type}
 
     def pages(self, path: str, field: str = 'values', limit: int = 0) -> list[Any]:
         """Every item of an offset-paginated listing under `field`; `limit` 0 means all."""
