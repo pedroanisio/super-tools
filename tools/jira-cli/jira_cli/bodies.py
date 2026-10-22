@@ -34,12 +34,13 @@ def checked_adf(text: str) -> str:
     return text
 
 
-def body_options(parser: argparse.ArgumentParser, required: bool = True) -> None:
-    """Add --body / --body-file and --body-format."""
+def body_options(parser: argparse.ArgumentParser, required: bool = True) -> Any:
+    """Add --body / --body-file and --body-format; return the group so callers can add other body sources."""
     group = parser.add_mutually_exclusive_group(required=required)
     group.add_argument('--body', help='Plain text, one paragraph per line, sent as storage (not Markdown).')
     group.add_argument('--body-file', help='UTF-8 file, or - for stdin, in --body-format.')
     parser.add_argument('--body-format', choices=FORMATS, help='Format of --body-file (default plain).')
+    return group
 
 
 def body_of(args: argparse.Namespace) -> dict[str, str] | None:

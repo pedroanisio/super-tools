@@ -71,6 +71,8 @@ jira-cli confluence whoami
 
 `confluence tasks complete` and `reopen` change the task through v2 `PUT /tasks/ID`, and Confluence records each change as a new version of the page that holds the task. `confluence groups add-member` and `remove-member` need site admin. Confluence refuses them for app accounts with `UserModificationNotAllowed`, and a change can take a few seconds to appear in `groups members`.
 
+`confluence templates update` reads the template and sends all of it back with the changes, because a partial `PUT /template` fails with HTTP 500. Templates take storage bodies only. `confluence pages create --template ID` copies the template's storage body and leaves template variables unfilled. Confluence does not create or update blueprints over REST. The watch endpoints pass the XSRF check because the tool sends a JSON content type. On a request without a content type, both `X-Atlassian-Token: nocheck` and `no-check` are accepted. `confluence states set --name --color` also saves the state among your custom states; the v1 content-state reference documents no call that removes one. Each state change adds a page version.
+
 ## Writes preview by default
 
 Every write prints the method, path and body it would send, and changes nothing. `--apply` sends it. Every deletion also needs `--yes`.

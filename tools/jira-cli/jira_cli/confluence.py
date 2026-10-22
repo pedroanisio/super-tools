@@ -39,6 +39,7 @@ PROPERTY_OWNERS = {'page': 'pages', 'blogpost': 'blogposts', 'attachment': 'atta
                    'custom-content': 'custom-content'}
 COMMENT_PARENTS = ('pageId', 'blogPostId', 'parentCommentId', 'attachmentId', 'customContentId')
 TAG = re.compile(r'<[^>]*>')
+HEX_COLOR = re.compile(r'#[0-9a-fA-F]{6}')
 # Command group -> (v2 path segment, CQL content type).
 CONTAINERS = {'folders': ('folders', 'folder'), 'whiteboards': ('whiteboards', 'whiteboard'),
               'databases': ('databases', 'database'), 'smart-links': ('embeds', 'embed')}
@@ -174,6 +175,9 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
         return {'id': row.get('id', ''), 'title': row.get('title', ''), 'media_type': row['mediaType'],
                 'bytes': row['fileSize'], 'version': (row.get('version') or {}).get('number', ''),
                 'comment': row.get('comment') or ''}
+    if 'templateId' in row:
+        return {'id': row['templateId'], 'name': row.get('name', ''), 'type': row.get('templateType', ''),
+                'space': (row.get('space') or {}).get('key', ''), 'description': row.get('description') or ''}
     if 'localId' in row and 'status' in row and ('pageId' in row or 'blogPostId' in row):
         on = f"page {row['pageId']}" if row.get('pageId') else f"blogpost {row.get('blogPostId') or ''}"
         body = ((row.get('body') or {}).get('storage') or {}).get('value') or ''
@@ -624,6 +628,91 @@ def containers(args: argparse.Namespace, client: Client) -> Any:
     return client.cursor(paths[args.op], api='confluence', limit=args.limit)
 
 
+def template_storage(client: Client, template_id: str) -> str:
+    """The storage body of template `template_id`; raise JiraError when it has none."""
+    template = client.request('GET', '/template/' + segment(template_id), api='confluence-v1')
+    value = ((template.get('body') or {}).get('storage') or {}).get('value')
+    if not isinstance(value, str):
+        raise JiraError(f'Template {template_id} has no storage body.')
+    return value
+
+
+def storage_body(args: argparse.Namespace) -> dict[str, str] | None:
+    """The {storage: ...} template body the body options describe, or None; templates take storage only."""
+    body = body_of(args)
+    if body is not None and body['representation'] != 'storage':
+        raise JiraError('Templates take a storage body; give --body, or --body-file with --body-format plain or storage.')
+    return None if body is None else {'storage': body}
+
+
+def templates(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence templates command over v1 /template."""
+    if args.op == 'list':
+        path = query('/template/' + ('blueprint' if args.blueprint else 'page'),
+                     {'spaceKey': space_key(client, args.space) if args.space else None})
+        return client.cursor(path, api='confluence-v1', limit=args.limit, page_size=100)
+    if args.op == 'create':
+        body: dict[str, Any] = {'name': args.name, 'templateType': 'page'}
+        if args.description is not None:
+            body['description'] = args.description
+        body['body'] = storage_body(args)
+        if args.space:
+            body['space'] = {'key': space_key(client, args.space)}
+        return mutate(client, args, 'POST', '/template', body, 'confluence-v1')
+    path = '/template/' + segment(args.template_id)
+    if args.op == 'get':
+        return client.request('GET', path, api='confluence-v1')
+    if args.op == 'delete':
+        return mutate(client, args, 'DELETE', path, api='confluence-v1')
+    new_body = storage_body(args)
+    if new_body is None and args.name is None and args.description is None:
+        raise JiraError('Nothing to update; give --name, --description, --body or --body-file.')
+    current = client.request('GET', path, api='confluence-v1')
+    if current.get('templateType') == 'blueprint':
+        raise JiraError(f'Template {args.template_id} is a blueprint; Confluence does not update blueprints over REST.')
+    # A partial PUT fails with HTTP 500, so the whole template goes back with the changes.
+    stored = (current.get('body') or {}).get('storage') or {}
+    update: dict[str, Any] = {
+        'templateId': str(current.get('templateId', args.template_id)), 'name': args.name or current.get('name'),
+        'templateType': current.get('templateType') or 'page',
+        'description': current.get('description', '') if args.description is None else args.description,
+        'body': new_body or {'storage': {'representation': 'storage', 'value': stored.get('value', '')}}}
+    if (current.get('space') or {}).get('key'):
+        update['space'] = {'key': current['space']['key']}
+    update['labels'] = [{'prefix': label.get('prefix', 'global'), 'name': label['name']}
+                        for label in current.get('labels') or [] if label.get('name')]
+    return mutate(client, args, 'PUT', '/template', update, 'confluence-v1')
+
+
+def watches(args: argparse.Namespace, client: Client) -> Any:
+    """Run confluence watching, watch or unwatch on content, a space or a label over v1 /user/watch."""
+    target = space_key(client, args.target) if args.kind == 'space' else args.target
+    path = query(f'/user/watch/{args.kind}/' + segment(target), {'accountId': args.account_id})
+    if args.action == 'watching':
+        return client.request('GET', path, api='confluence-v1')
+    return mutate(client, args, 'POST' if args.action == 'watch' else 'DELETE', path, api='confluence-v1')
+
+
+def content_states(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence states command over v1 /content/ID/state; each set or clear adds a page version."""
+    base = '/content/' + segment(args.page_id) + '/state'
+    if args.op == 'available':
+        return client.request('GET', base + '/available', api='confluence-v1')
+    path = query(base, {'status': 'draft' if args.draft else 'current'})
+    if args.op == 'get':
+        return client.request('GET', path, api='confluence-v1')
+    if args.op == 'clear':
+        return mutate(client, args, 'DELETE', path, api='confluence-v1')
+    named = args.name is not None or args.color is not None
+    if (args.id is not None) == named or (named and not (args.name and args.color)):
+        raise JiraError('Give --id, or --name with --color.')
+    if args.id is not None:
+        return mutate(client, args, 'PUT', path, {'id': args.id}, 'confluence-v1')
+    if not HEX_COLOR.fullmatch(args.color):
+        raise JiraError(f'Color {args.color!r} is not a #rrggbb hex color.')
+    return mutate(client, args, 'PUT', path, {'name': args.name, 'color': args.color}, 'confluence-v1')
+
+
 def spaces(args: argparse.Namespace, client: Client) -> Any:
     """Run one confluence spaces command."""
     if args.op == 'list':
@@ -790,7 +879,10 @@ def page_write(args: argparse.Namespace, client: Client) -> Any:
                                 'title': args.title}
         if getattr(args, 'parent', None):
             body['parentId'] = args.parent
-        body['body'] = body_of(args)
+        if getattr(args, 'template', None):
+            body['body'] = {'representation': 'storage', 'value': template_storage(client, args.template)}
+        else:
+            body['body'] = body_of(args)
         return mutate(client, args, 'POST', root, body, 'confluence')
     base = f'{root}/' + segment(args.page_id)
     if args.op == 'delete':
@@ -859,9 +951,13 @@ def content_commands(leaf: Leaf, ops: Any, noun: str, listed: str) -> None:
     q = leaf(ops, 'versions'); q.add_argument('page_id', metavar=ident); q.add_argument('--limit', type=nonnegative, default=0)
     q = leaf(ops, 'version'); q.add_argument('page_id', metavar=ident); q.add_argument('number', type=positive)
     q = leaf(ops, 'create'); q.add_argument('--space', required=True); q.add_argument('--title', required=True)
+    q.add_argument('--draft', action='store_true')
     if noun == 'page':
         q.add_argument('--parent', help='Parent page id.')
-    q.add_argument('--draft', action='store_true'); body_options(q); writing(q)
+        body_options(q).add_argument('--template', help='Template id whose storage body the page takes.')
+    else:
+        body_options(q)
+    writing(q)
     q = leaf(ops, 'update'); q.add_argument('page_id', metavar=ident); q.add_argument('--title')
     q.add_argument('--message', help='Version message.'); body_options(q, required=False); writing(q)
     q = leaf(ops, 'delete'); q.add_argument('page_id', metavar=ident)
@@ -1057,6 +1153,36 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
             q = leaf(ops, tree); q.add_argument('content_id'); q.add_argument('--limit', type=nonnegative, default=0)
         q.add_argument('--depth', type=depth, help='Levels below, 1 to 10 (Confluence default 2).')
 
+    template_ops = group('templates', help='Page templates and blueprints over v1.')
+    q = leaf(template_ops, 'list'); q.add_argument('--space', help='Space key or id (default: global templates).')
+    q.add_argument('--blueprint', action='store_true', help='List blueprint templates instead of page templates.')
+    q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(template_ops, 'get'); q.add_argument('template_id')
+    q = leaf(template_ops, 'create'); q.add_argument('--name', required=True)
+    q.add_argument('--space', help='Space key or id (default: a global template, which needs admin).')
+    q.add_argument('--description'); body_options(q); writing(q)
+    q = leaf(template_ops, 'update'); q.add_argument('template_id'); q.add_argument('--name'); q.add_argument('--description')
+    body_options(q, required=False); writing(q)
+    q = leaf(template_ops, 'delete'); q.add_argument('template_id'); writing(q, True)
+    for name in ('watching', 'watch', 'unwatch'):
+        q = leaf(sub, name, help={'watching': 'Whether a user watches', 'watch': 'Watch',
+                                  'unwatch': 'Stop watching'}[name] + ' content, a space or a label (v1).')
+        q.add_argument('kind', choices=['content', 'space', 'label'])
+        q.add_argument('target', help='Content id, space key or id, or label name.')
+        q.add_argument('--account-id', help='Another user (needs admin; default: you).')
+        if name != 'watching':
+            writing(q, name == 'unwatch')
+    state_ops = group('states', help='Content states on pages and blog posts over v1.')
+    for name in ('get', 'available', 'set', 'clear'):
+        q = leaf(state_ops, name); q.add_argument('page_id')
+        if name != 'available':
+            q.add_argument('--draft', action='store_true', help='The draft state instead of the published one.')
+        if name == 'set':
+            q.add_argument('--id', type=nonnegative, help='Id of an available state.')
+            q.add_argument('--name', help='State name (with --color).'); q.add_argument('--color', help='#rrggbb (with --name).')
+        if name in ('set', 'clear'):
+            writing(q, name == 'clear')
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -1114,6 +1240,12 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return labels(args, client)
     if action == 'attachments':
         return attachments(args, client)
+    if action == 'templates':
+        return templates(args, client)
+    if action in ('watching', 'watch', 'unwatch'):
+        return watches(args, client)
+    if action == 'states':
+        return content_states(args, client)
     if action in CONTAINERS:
         return containers(args, client)
     if action == 'users':

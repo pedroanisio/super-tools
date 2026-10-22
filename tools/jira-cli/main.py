@@ -40,6 +40,15 @@
 #     jira-cli confluence tasks list [--space SPACE] [--page ID] [--blogpost ID] [--assignee ACCOUNT_ID]
 #              [--status incomplete|complete] [--limit N]
 #     jira-cli confluence tasks get|complete|reopen TASK_ID
+#     jira-cli confluence templates list [--space SPACE] [--blueprint] [--limit N]
+#     jira-cli confluence templates get|delete TEMPLATE_ID
+#     jira-cli confluence templates create --name NAME [--space SPACE] [--description TEXT]
+#              (--body TEXT | --body-file FILE [--body-format plain|storage])
+#     jira-cli confluence templates update TEMPLATE_ID [--name NAME] [--description TEXT]
+#              [--body TEXT | --body-file FILE [--body-format plain|storage]]
+#     jira-cli confluence watching|watch|unwatch content|space|label TARGET [--account-id ACCOUNT_ID]
+#     jira-cli confluence states get|available|clear PAGE_ID [--draft]
+#     jira-cli confluence states set PAGE_ID (--id N | --name NAME --color '#rrggbb') [--draft]
 #     jira-cli confluence spaces list [--keys A,B] [--type TYPE] [--status STATUS] [--limit N]
 #     jira-cli confluence spaces get SPACE
 #     jira-cli confluence spaces create --key KEY --name NAME [--description TEXT] [--private]
@@ -52,7 +61,7 @@
 #     jira-cli confluence pages descendants PAGE_ID [--depth N] [--limit N]
 #     jira-cli confluence pages version PAGE_ID NUMBER
 #     jira-cli confluence pages create --space SPACE --title TITLE [--parent PAGE_ID] [--draft]
-#              (--body TEXT | --body-file FILE [--body-format FORMAT])
+#              (--body TEXT | --body-file FILE [--body-format FORMAT] | --template TEMPLATE_ID)
 #     jira-cli confluence pages update PAGE_ID [--title TITLE] [--message TEXT]
 #              [--body TEXT | --body-file FILE [--body-format FORMAT]]
 #     jira-cli confluence pages rename PAGE_ID TITLE
@@ -220,6 +229,23 @@
 #                         by --space, --page, --blogpost, --assignee and --status. complete and reopen
 #                         PUT /tasks/ID {status}, which also adds a version to the page. Table: id,
 #                         status, on, assignee, due, text
+#     confluence templates
+#                         v1 /wiki/rest/api/template. list reads /template/page (or /template/blueprint
+#                         with --blueprint), global or for --space. create POSTs a page template with a
+#                         storage body (plain text is converted; other formats are refused); without
+#                         --space it is global and needs admin. update reads the template and PUTs it
+#                         whole with the changes, because a partial PUT fails with HTTP 500; blueprints
+#                         are refused. delete needs --apply --yes. Table: id, name, type, space,
+#                         description
+#     confluence watching|watch|unwatch
+#                         GET, POST or DELETE /wiki/rest/api/user/watch/content/ID, /space/KEY or
+#                         /label/NAME; a label must exist on some content. unwatch needs --apply --yes.
+#                         The JSON content type the tool sends passes the XSRF check, so no
+#                         X-Atlassian-Token header is needed
+#     confluence states   v1 content states: get and clear use /content/ID/state?status=current (draft
+#                         with --draft), available reads /content/ID/state/available, set PUTs {id} of an
+#                         available state or {name, color} (which also saves a custom state for you).
+#                         Each set or clear adds a page version; clear needs --apply --yes
 #     confluence convert  convert a body with the v1 async converter (POST, then GET
 #                         /wiki/rest/api/contentbody/convert/async/...). Not a write: it changes nothing
 #                         and needs no --apply. --from atlas_doc_format|storage|editor; --to one of
@@ -266,7 +292,8 @@
 #                         one version's number, author, date, message and minorEdit flag
 #     confluence pages create
 #                         POST /wiki/api/v2/pages in --space, under --parent PAGE_ID when given, as a
-#                         draft with --draft; the body comes from the Confluence body options
+#                         draft with --draft; the body comes from the Confluence body options, or with
+#                         --template from that template's storage body (template variables stay unfilled)
 #     confluence pages update PAGE_ID
 #                         reads the page, then PUT /wiki/api/v2/pages/ID with version.number = current + 1.
 #                         --title, the body options and --message (version message) replace only what is
@@ -459,7 +486,7 @@
 #     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index, --match-count,
 #     --media-type, --filename, --out, --comment, --minor, --replace, --attachment, --prefix, --on,
 #     --user, --group, --operation, --all, --allow-self-lockout, --target, --embed-url, --page,
-#     --assignee and --account-id, as listed under COMMANDS.
+#     --assignee, --account-id, --template, --blueprint, --id and --color, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

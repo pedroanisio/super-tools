@@ -1685,5 +1685,129 @@ class Groups(Base):
             self.run_command(['confluence', 'groups', 'add-member', 'g1'])
 
 
+TEMPLATE = {'templateId': '77', 'name': 'Plan', 'templateType': 'page', 'description': 'Weekly',
+            'body': {'storage': {'value': '<p>Hi <at:var at:name="who" /></p>', 'representation': 'storage'}},
+            'space': {'id': 98306, 'key': 'DOC'}, 'labels': [{'prefix': 'global', 'name': 'plan', 'id': '9'}]}
+
+
+class Templates(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.client.replies[('GET', '/spaces/98306')] = SPACE
+        self.client.replies[('GET', '/template/77')] = TEMPLATE
+
+    def test_list_reads_page_or_blueprint_templates(self):
+        self.run_command(['confluence', 'templates', 'list'])
+        self.run_command(['confluence', 'templates', 'list', '--space', '98306', '--blueprint', '--limit', '4'])
+        self.assertEqual([c for c in self.client.calls if c[0] == 'LIST'], [
+            ('LIST', 'confluence-v1', '/template/page', 0),
+            ('LIST', 'confluence-v1', '/template/blueprint?spaceKey=DOC', 4)])
+
+    def test_get_reads_one_template(self):
+        self.assertEqual(self.run_command(['confluence', 'templates', 'get', '77']), TEMPLATE)
+
+    def test_create_posts_a_storage_template(self):
+        self.run_command(['confluence', 'templates', 'create', '--name', 'Plan', '--space', 'DOC', '--description',
+                          'Weekly', '--body', 'Hello', '--apply'])
+        self.run_command(['confluence', 'templates', 'create', '--name', 'Global', '--body', 'x', '--apply'])
+        self.assertEqual(self.writes(), [
+            ('POST', 'confluence-v1', '/template', {'name': 'Plan', 'templateType': 'page', 'description': 'Weekly',
+                                                    'body': {'storage': {'representation': 'storage', 'value': '<p>Hello</p>'}},
+                                                    'space': {'key': 'DOC'}}),
+            ('POST', 'confluence-v1', '/template', {'name': 'Global', 'templateType': 'page',
+                                                    'body': {'storage': {'representation': 'storage', 'value': '<p>x</p>'}}})])
+
+    def test_template_bodies_must_be_storage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'b.wiki'); path.write_text('h1. Title', encoding='utf-8')
+            with self.assertRaisesRegex(JiraError, 'Templates take a storage body'):
+                self.run_command(['confluence', 'templates', 'create', '--name', 'W', '--body-file', str(path),
+                                  '--body-format', 'wiki'])
+
+    def test_update_sends_the_whole_template_with_changes(self):
+        self.run_command(['confluence', 'templates', 'update', '77', '--name', 'Plan 2', '--apply'])
+        self.assertEqual(self.writes(), [('PUT', 'confluence-v1', '/template', {
+            'templateId': '77', 'name': 'Plan 2', 'templateType': 'page', 'description': 'Weekly',
+            'body': {'storage': {'representation': 'storage', 'value': '<p>Hi <at:var at:name="who" /></p>'}},
+            'space': {'key': 'DOC'}, 'labels': [{'prefix': 'global', 'name': 'plan'}]})])
+
+    def test_update_needs_a_change_and_refuses_blueprints(self):
+        with self.assertRaisesRegex(JiraError, 'Nothing to update; give --name, --description, --body or --body-file'):
+            self.run_command(['confluence', 'templates', 'update', '77'])
+        self.client.replies[('GET', '/template/78')] = {**TEMPLATE, 'templateId': '78', 'templateType': 'blueprint'}
+        with self.assertRaisesRegex(JiraError, 'Template 78 is a blueprint; Confluence does not update blueprints'):
+            self.run_command(['confluence', 'templates', 'update', '78', '--name', 'x'])
+
+    def test_template_row(self):
+        self.assertEqual(row_of(TEMPLATE), {'id': '77', 'name': 'Plan', 'type': 'page', 'space': 'DOC',
+                                            'description': 'Weekly'})
+        self.assertEqual(row_of({'templateId': 'b1', 'name': 'HR', 'templateType': 'blueprint'}),
+                         {'id': 'b1', 'name': 'HR', 'type': 'blueprint', 'space': '', 'description': ''})
+
+    def test_delete_needs_yes(self):
+        self.run_command(['confluence', 'templates', 'delete', '77', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [('DELETE', 'confluence-v1', '/template/77', None)])
+
+    def test_page_create_from_a_template(self):
+        out = self.run_command(['confluence', 'pages', 'create', '--space', 'DOC', '--title', 'Week 1', '--template', '77'])
+        self.assertEqual(out['body']['body'], {'representation': 'storage',
+                                               'value': '<p>Hi <at:var at:name="who" /></p>'})
+        for extra in ([], ['--template', '77', '--body', 'x']):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.run_command(['confluence', 'pages', 'create', '--space', 'DOC', '--title', 'T', *extra])
+        self.client.replies[('GET', '/template/79')] = {**TEMPLATE, 'body': {}}
+        with self.assertRaisesRegex(JiraError, 'Template 79 has no storage body'):
+            self.run_command(['confluence', 'pages', 'create', '--space', 'DOC', '--title', 'T', '--template', '79'])
+
+
+class Watches(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces/98306')] = SPACE
+
+    def test_watch_status_reads_each_kind(self):
+        self.run_command(['confluence', 'watching', 'content', '5'])
+        self.run_command(['confluence', 'watching', 'space', '98306'])
+        self.run_command(['confluence', 'watching', 'label', 'a/b', '--account-id', 'acc1'])
+        self.assertEqual([c[2] for c in self.client.calls if c[2] != '/spaces/98306'], [
+            '/user/watch/content/5', '/user/watch/space/DOC', '/user/watch/label/a%2Fb?accountId=acc1'])
+
+    def test_watch_posts_and_unwatch_deletes(self):
+        self.run_command(['confluence', 'watch', 'content', '5', '--apply'])
+        self.run_command(['confluence', 'unwatch', 'space', 'DOC', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [('POST', 'confluence-v1', '/user/watch/content/5', None),
+                                         ('DELETE', 'confluence-v1', '/user/watch/space/DOC', None)])
+        with self.assertRaisesRegex(JiraError, 'Deletion requires both --apply and --yes'):
+            self.run_command(['confluence', 'unwatch', 'label', 'x', '--apply'])
+
+
+class ContentStates(Base):
+    def test_get_and_available(self):
+        self.run_command(['confluence', 'states', 'get', '5'])
+        self.run_command(['confluence', 'states', 'get', '5', '--draft'])
+        self.run_command(['confluence', 'states', 'available', '5'])
+        self.assertEqual([c[2] for c in self.client.calls], ['/content/5/state?status=current',
+                                                            '/content/5/state?status=draft', '/content/5/state/available'])
+
+    def test_set_by_id_or_by_name_and_color(self):
+        self.run_command(['confluence', 'states', 'set', '5', '--id', '1', '--apply'])
+        self.run_command(['confluence', 'states', 'set', '5', '--name', 'Ready', '--color', '#57D9A3', '--apply'])
+        self.assertEqual(self.writes(), [
+            ('PUT', 'confluence-v1', '/content/5/state?status=current', {'id': 1}),
+            ('PUT', 'confluence-v1', '/content/5/state?status=current', {'name': 'Ready', 'color': '#57D9A3'})])
+
+    def test_set_validates_the_state(self):
+        for argv, message in ((['--name', 'Ready'], 'Give --id, or --name with --color'),
+                              (['--id', '1', '--name', 'x', '--color', '#000000'], 'Give --id, or --name with --color'),
+                              (['--name', 'R', '--color', 'red'], "Color 'red' is not a #rrggbb hex color")):
+            with self.assertRaisesRegex(JiraError, message):
+                self.run_command(['confluence', 'states', 'set', '5', *argv])
+
+    def test_clear_deletes_with_yes(self):
+        self.run_command(['confluence', 'states', 'clear', '5', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [('DELETE', 'confluence-v1', '/content/5/state?status=current', None)])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
