@@ -67,6 +67,16 @@
 #              [--body TEXT | --body-file FILE [--body-format FORMAT]]
 #     jira-cli confluence blogposts delete BLOGPOST_ID [--purge]
 #     jira-cli confluence blogposts restore BLOGPOST_ID
+#     jira-cli confluence comments list (PAGE_ID | --blogpost ID) [--kind footer|inline|all]
+#              [--resolution S1,S2] [--limit N]
+#     jira-cli confluence comments get COMMENT_ID [--body-format FORMAT]
+#     jira-cli confluence comments replies COMMENT_ID [--limit N]
+#     jira-cli confluence comments add (PAGE_ID | --blogpost ID | --reply-to COMMENT_ID)
+#              [--inline --selection TEXT [--match-index N] [--match-count N]]
+#              (--body TEXT | --body-file FILE [--body-format FORMAT])
+#     jira-cli confluence comments edit COMMENT_ID [--message TEXT]
+#              (--body TEXT | --body-file FILE [--body-format FORMAT])
+#     jira-cli confluence comments resolve|reopen|delete COMMENT_ID
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -241,6 +251,24 @@
 #                         /wiki/api/v2/spaces/ID/blogposts, with the same version and 409 handling.
 #                         Blog posts have no parent, rename, tree, move, copy or archive; rename one with
 #                         update --title. list --status takes current, trashed and deleted
+#     confluence comments list
+#                         footer then inline comments on a page (or --blogpost ID) over
+#                         /wiki/api/v2/{pages|blogposts}/ID/{footer|inline}-comments, storage bodies;
+#                         --kind narrows to one kind, --resolution open|reopened|resolved|dangling
+#                         (comma-separated) needs --kind inline. Table: id, kind (footer, inline or
+#                         reply), resolution (inline only), author, created, text (markup stripped)
+#     confluence comments get|replies COMMENT_ID
+#                         one comment (--body-format, default storage) or its replies; the kind is found
+#                         by trying footer-comments, then inline-comments
+#     confluence comments add
+#                         a footer comment on a page or --blogpost, or a reply (--reply-to, which takes
+#                         the parent's kind). --inline --selection TEXT anchors an inline comment to page
+#                         text: --match-index N picks the zero-based occurrence, and the occurrence count
+#                         Confluence requires is counted in the rendered page unless --match-count N
+#                         gives it
+#     confluence comments edit|resolve|reopen|delete COMMENT_ID
+#                         edit replaces the body (version + 1, --message); resolve and reopen apply to
+#                         inline comments only; 409 handling as for pages. delete needs --apply --yes
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -290,8 +318,9 @@
 #     --value-file, --keys, --status, --key, --name, --private, --homepage, --description (spaces),
 #     --space, --title, --version, --body-out, --overwrite, --depth, --parent, --draft, --message,
 #     --purge, --position, --target, --destination-space, --destination-parent, --replace, --include,
-#     --title-prefix, --title-search, --title-replace, --excerpt and --include-archived-spaces, as listed
-#     under COMMANDS.
+#     --title-prefix, --title-search, --title-replace, --excerpt, --include-archived-spaces, --kind,
+#     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index and --match-count, as
+#     listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

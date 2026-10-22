@@ -1079,5 +1079,127 @@ class Search(Base):
         self.assertEqual(row_of(space_hit), {'id': 'DOC', 'type': 'space', 'title': 'Docs', 'space': 'DOC', 'modified': 't'})
 
 
+FOOTER = {'id': '11', 'status': 'current', 'title': 'Re: Home', 'pageId': '5',
+          'version': {'number': 1, 'authorId': 'u1', 'createdAt': '2026-10-22T09:00:00Z'},
+          'body': {'storage': {'representation': 'storage', 'value': '<p>Looks <b>good</b></p>'}},
+          'resolutionStatus': 'open'}
+INLINE = dict(FOOTER, id='12', properties={'inlineMarkerRef': 'm-1', 'inlineOriginalSelection': 'alpha'})
+
+
+def missing(kind):
+    """A request side effect: the 404 Confluence returns for a comment id of the other kind."""
+    return Mock(side_effect=JiraError(f'HTTP 404: {kind} comment not found', 404))
+
+
+class Comments(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/footer-comments/11')] = FOOTER
+        self.client.replies[('GET', '/inline-comments/11')] = missing('inline')
+        self.client.replies[('GET', '/footer-comments/12')] = missing('footer')
+        self.client.replies[('GET', '/inline-comments/12')] = INLINE
+        self.client.replies[('GET', '/pages/5?body-format=view')] = dict(PAGE, body={'view': {
+            'value': '<p>alpha beta <span class="x">alpha</span> &amp; gamma</p>'}})
+
+    def test_list_both_kinds_or_one_with_resolution(self):
+        self.run_command(['confluence', 'comments', 'list', '5'])
+        self.run_command(['confluence', 'comments', 'list', '--blogpost', '7', '--kind', 'inline', '--resolution',
+                          'open,reopened', '--limit', '3'])
+        self.assertEqual(self.client.calls, [
+            ('LIST', 'confluence', '/pages/5/footer-comments?body-format=storage', 0),
+            ('LIST', 'confluence', '/pages/5/inline-comments?body-format=storage', 0),
+            ('LIST', 'confluence', '/blogposts/7/inline-comments?body-format=storage&resolution-status=open'
+                                   '&resolution-status=reopened', 3)])
+        for argv, message in ((['5', '--resolution', 'open'], '--resolution applies to inline comments'),
+                              (['5', '--blogpost', '7'], 'a page id or --blogpost'), ([], 'a page id or --blogpost')):
+            with self.subTest(argv=argv), self.assertRaisesRegex(JiraError, message):
+                self.run_command(['confluence', 'comments', 'list', *argv])
+
+    def test_get_and_replies_find_the_comment_kind(self):
+        self.assertEqual(self.run_command(['confluence', 'comments', 'get', '12']), INLINE)
+        self.run_command(['confluence', 'comments', 'replies', '11'])
+        self.assertEqual([c[2] for c in self.client.calls], [
+            '/footer-comments/12?body-format=storage', '/inline-comments/12?body-format=storage',
+            '/footer-comments/11', '/footer-comments/11/children?body-format=storage'])
+        self.client.replies[('GET', '/footer-comments/13')] = missing('footer')
+        self.client.replies[('GET', '/inline-comments/13')] = missing('inline')
+        with self.assertRaisesRegex(JiraError, 'Comment 13 not found as a footer or inline comment'):
+            self.run_command(['confluence', 'comments', 'get', '13'])
+        self.client.replies[('GET', '/footer-comments/14')] = Mock(side_effect=JiraError('HTTP 403: no', 403))
+        with self.assertRaisesRegex(JiraError, '403'):
+            self.run_command(['confluence', 'comments', 'get', '14'])
+
+    def test_add_footer_reply_and_blog_post_comments(self):
+        self.run_command(['confluence', 'comments', 'add', '5', '--body', 'ok', '--apply'])
+        self.run_command(['confluence', 'comments', 'add', '--blogpost', '7', '--body', 'ok', '--apply'])
+        self.run_command(['confluence', 'comments', 'add', '--reply-to', '12', '--body', 'agreed', '--apply'])
+        body = {'representation': 'storage', 'value': '<p>ok</p>'}
+        self.assertEqual(self.writes(), [
+            ('POST', 'confluence', '/footer-comments', {'pageId': '5', 'body': body}),
+            ('POST', 'confluence', '/footer-comments', {'blogPostId': '7', 'body': body}),
+            ('POST', 'confluence', '/inline-comments', {'parentCommentId': '12',
+                                                        'body': {'representation': 'storage', 'value': '<p>agreed</p>'}})])
+        with self.assertRaisesRegex(JiraError, 'one of a page id, --blogpost or --reply-to'):
+            self.run_command(['confluence', 'comments', 'add', '5', '--reply-to', '12', '--body', 'x'])
+        with self.assertRaisesRegex(JiraError, 'need --inline'):
+            self.run_command(['confluence', 'comments', 'add', '5', '--selection', 'alpha', '--body', 'x'])
+        with self.assertRaisesRegex(JiraError, '--inline needs --selection'):
+            self.run_command(['confluence', 'comments', 'add', '5', '--inline', '--body', 'x'])
+        with self.assertRaisesRegex(JiraError, 'A reply takes the kind of its parent'):
+            self.run_command(['confluence', 'comments', 'add', '--reply-to', '12', '--inline', '--selection', 'a',
+                              '--body', 'x'])
+
+    def test_inline_add_counts_the_selection_in_the_rendered_page(self):
+        preview = self.run_command(['confluence', 'comments', 'add', '5', '--inline', '--selection', 'alpha',
+                                    '--match-index', '1', '--body', 'why?'])
+        self.assertEqual(preview['body'], {'pageId': '5', 'body': {'representation': 'storage', 'value': '<p>why?</p>'},
+                                           'inlineCommentProperties': {'textSelection': 'alpha',
+                                                                       'textSelectionMatchCount': 2,
+                                                                       'textSelectionMatchIndex': 1}})
+        self.assertEqual(preview['path'], '/wiki/api/v2/inline-comments')
+        counted = self.run_command(['confluence', 'comments', 'add', '5', '--inline', '--selection', 'alpha & gamma',
+                                    '--body', 'x'])  # tags dropped, entities decoded
+        self.assertEqual(counted['body']['inlineCommentProperties']['textSelectionMatchCount'], 1)
+        for argv, message in ((['--selection', 'delta'], "'delta' does not occur in page 5"),
+                              (['--selection', 'alpha', '--match-index', '2'], 'match index 2 is out of range: 2 matches'),
+                              (['--selection', 'alpha', '--match-count', '1', '--match-index', '1'], 'out of range: 1 match')):
+            with self.subTest(argv=argv), self.assertRaisesRegex(JiraError, message):
+                self.run_command(['confluence', 'comments', 'add', '5', '--inline', '--body', 'x', *argv])
+        self.run_command(['confluence', 'comments', 'add', '5', '--inline', '--selection', 'zeta', '--match-count', '3',
+                          '--match-index', '2', '--body', 'x', '--apply'])
+        self.assertEqual(self.writes()[-1][3]['inlineCommentProperties'],
+                         {'textSelection': 'zeta', 'textSelectionMatchCount': 3, 'textSelectionMatchIndex': 2})
+
+    def test_edit_resolve_reopen_and_delete(self):
+        self.run_command(['confluence', 'comments', 'edit', '11', '--body', 'better', '--message', 'm', '--apply'])
+        self.run_command(['confluence', 'comments', 'resolve', '12', '--apply'])
+        self.run_command(['confluence', 'comments', 'reopen', '12', '--apply'])
+        self.run_command(['confluence', 'comments', 'delete', '12', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [
+            ('PUT', 'confluence', '/footer-comments/11', {'version': {'number': 2, 'message': 'm'},
+                                                          'body': {'representation': 'storage', 'value': '<p>better</p>'}}),
+            ('PUT', 'confluence', '/inline-comments/12', {'version': {'number': 2}, 'resolved': True}),
+            ('PUT', 'confluence', '/inline-comments/12', {'version': {'number': 2}, 'resolved': False}),
+            ('DELETE', 'confluence', '/inline-comments/12', None)])
+        with self.assertRaisesRegex(JiraError, 'Comment 11 is a footer comment; only inline comments can be resolved'):
+            self.run_command(['confluence', 'comments', 'resolve', '11'])
+
+    def test_edit_conflict_names_the_comment(self):
+        self.client.replies[('PUT', '/footer-comments/11')] = Mock(side_effect=JiraError('HTTP 409: Conflict', 409, True))
+        states = [FOOTER, dict(FOOTER, version={'number': 3})]
+        self.client.replies[('GET', '/footer-comments/11')] = lambda path, data: states.pop(0) if len(states) > 1 else states[0]
+        with self.assertRaisesRegex(JiraError, 'Version conflict: footer comment 11 is now at version 3'):
+            self.run_command(['confluence', 'comments', 'edit', '11', '--body', 'x', '--apply'])
+
+    def test_comment_rows(self):
+        self.assertEqual(row_of(INLINE), {'id': '12', 'kind': 'inline', 'resolution': 'open', 'author': 'u1',
+                                          'created': '2026-10-22T09:00:00Z', 'text': 'Looks good'})
+        self.assertEqual(row_of(dict(FOOTER, body={}))['text'], '')
+        self.assertEqual(row_of(FOOTER)['kind'], 'footer')
+        self.assertEqual(row_of(FOOTER)['resolution'], '')
+        reply = {k: v for k, v in FOOTER.items() if k not in ('pageId', 'resolutionStatus')}
+        self.assertEqual(row_of(dict(reply, id='13', parentCommentId='12'))['kind'], 'reply')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

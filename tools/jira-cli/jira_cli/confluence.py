@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+import html
 import re
 import time
 from typing import Any
@@ -21,7 +22,10 @@ USER_PAGE = 100
 EXCERPTS = ('highlight', 'indexed', 'none', 'highlight_unescaped', 'indexed_unescaped')
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 USER_FIELD = re.compile(r'(?<![\w.])user(?:\.(?:fullname|accountid|userkey))?\s*(?:!?[=~]|not\s+in\b|in\b)', re.I)
-NOUNS = {'pages': 'page', 'blogposts': 'blog post'}
+NOUNS = {'pages': 'page', 'blogposts': 'blog post', 'footer-comments': 'footer comment',
+         'inline-comments': 'inline comment'}
+COMMENT_PARENTS = ('pageId', 'blogPostId', 'parentCommentId', 'attachmentId', 'customContentId')
+TAG = re.compile(r'<[^>]*>')
 ARCHIVE_NOTE = ('v1 POST /content/archive is marked Experimental; it needs a paid plan (Premium for more than '
                 'one page) and the Archive permission on each page.')
 COPY_PARTS = {'attachments': 'copyAttachments', 'labels': 'copyLabels', 'permissions': 'copyPermissions',
@@ -137,6 +141,15 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The table columns of a Confluence result, or None when `row` is not one."""
     if 'entityType' in row:
         return search_row(row)
+    if 'version' in row and any(key in row for key in COMMENT_PARENTS):
+        version = row.get('version') or {}
+        body = ((row.get('body') or {}).get('storage') or {}).get('value') or ''
+        # Footer rows carry resolutionStatus too; only inline comments carry an inline marker.
+        inline = 'inlineMarkerRef' in (row.get('properties') or {})
+        kind = 'inline' if inline else 'reply' if 'parentCommentId' in row else 'footer'
+        return {'id': row.get('id', ''), 'kind': kind,
+                'resolution': row.get('resolutionStatus', '') if inline else '', 'author': version.get('authorId', ''),
+                'created': version.get('createdAt', ''), 'text': text_of(body)}
     if {'key', 'name', 'type', 'status'} <= row.keys() and 'fields' not in row:
         return {k: row[k] for k in ('id', 'key', 'name', 'type', 'status') if k in row}
     if 'title' in row and 'spaceId' in row and 'type' not in row:
@@ -149,6 +162,11 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
         return {'number': row['number'], 'created': row['createdAt'], 'author': row.get('authorId', ''),
                 'minor': row.get('minorEdit', ''), 'message': row.get('message', '')}
     return None
+
+
+def text_of(markup: str) -> str:
+    """The text of storage or view `markup`: tags dropped, entities decoded."""
+    return html.unescape(TAG.sub('', markup))
 
 
 def search_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -189,6 +207,97 @@ def user_search(client: Client, cql: str, limit: int) -> list[Any]:
         total = response.get('totalSize')
         if not values or (limit and len(out) >= limit) or (isinstance(total, int) and len(out) >= total):
             return out
+
+
+def comment_of(client: Client, comment_id: str, fmt: str | None = None) -> tuple[str, dict[str, Any]]:
+    """('footer-comments' or 'inline-comments', the comment): v2 answers 404 for an id of the other kind."""
+    for collection in ('footer-comments', 'inline-comments'):
+        try:
+            return collection, client.request('GET', query(f'/{collection}/{segment(comment_id)}', {'body-format': fmt}),
+                                              api='confluence')
+        except JiraError as exc:
+            if exc.status != 404:
+                raise
+    raise JiraError(f'Comment {comment_id} not found as a footer or inline comment.', 404)
+
+
+def container(args: argparse.Namespace) -> tuple[str, str, str]:
+    """('pages' or 'blogposts', its id, the create-body key) for the page id or --blogpost given."""
+    if (args.page_id is None) == (args.blogpost is None):
+        raise JiraError('Give a page id or --blogpost ID (one of them).')
+    if args.blogpost is not None:
+        return 'blogposts', args.blogpost, 'blogPostId'
+    return 'pages', args.page_id, 'pageId'
+
+
+def selection(client: Client, args: argparse.Namespace, root: str, ident: str) -> dict[str, Any]:
+    """inlineCommentProperties for --selection; the match count is counted in the rendered page unless given."""
+    count = args.match_count
+    if count is None:
+        page = client.request('GET', query(f'/{root}/{segment(ident)}', {'body-format': 'view'}), api='confluence')
+        count = text_of(((page.get('body') or {}).get('view') or {}).get('value') or '').count(args.selection)
+        if not count:
+            raise JiraError(f'{args.selection!r} does not occur in {NOUNS[root]} {ident}; inline comments anchor to '
+                            'text on the rendered page.')
+    if not 0 <= args.match_index < count:
+        raise JiraError(f'The match index {args.match_index} is out of range: {count} '
+                        f'match{"es" if count != 1 else ""} (the index is zero-based).')
+    return {'textSelection': args.selection, 'textSelectionMatchCount': count, 'textSelectionMatchIndex': args.match_index}
+
+
+def comment_add(args: argparse.Namespace, client: Client) -> Any:
+    """Run comments add: a footer or inline comment on a page or blog post, or a reply of its parent's kind."""
+    if sum(v is not None for v in (args.page_id, args.blogpost, args.reply_to)) != 1:
+        raise JiraError('Give exactly one of a page id, --blogpost or --reply-to.')
+    if args.reply_to is not None:
+        if args.inline:
+            raise JiraError('A reply takes the kind of its parent comment; drop --inline and --selection.')
+        collection, _ = comment_of(client, args.reply_to)
+        return mutate(client, args, 'POST', '/' + collection, {'parentCommentId': args.reply_to, 'body': body_of(args)},
+                      'confluence')
+    if (args.selection is not None or args.match_count is not None or args.match_index) and not args.inline:
+        raise JiraError('--selection, --match-index and --match-count need --inline.')
+    root, ident, key = container(args)
+    body: dict[str, Any] = {key: ident, 'body': body_of(args)}
+    if not args.inline:
+        return mutate(client, args, 'POST', '/footer-comments', body, 'confluence')
+    if not args.selection:
+        raise JiraError('--inline needs --selection TEXT, the text the comment anchors to.')
+    body['inlineCommentProperties'] = selection(client, args, root, ident)
+    return mutate(client, args, 'POST', '/inline-comments', body, 'confluence')
+
+
+def comments(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence comments command."""
+    op = args.op
+    if op == 'list':
+        root, ident, _ = container(args)
+        if args.resolution and args.kind != 'inline':
+            raise JiraError('--resolution applies to inline comments; add --kind inline.')
+        kinds = ('footer', 'inline') if args.kind == 'all' else (args.kind,)
+        out: list[Any] = []
+        for kind in kinds:
+            params = {'body-format': 'storage', 'resolution-status': statuses(args.resolution)}
+            path = query(f'/{root}/{segment(ident)}/{kind}-comments', params)
+            out.extend(client.cursor(path, api='confluence', limit=args.limit))
+        return out
+    if op == 'add':
+        return comment_add(args, client)
+    if op == 'get':
+        return comment_of(client, args.comment_id, args.body_format or 'storage')[1]
+    collection, comment = comment_of(client, args.comment_id)
+    path = f'/{collection}/{segment(args.comment_id)}'
+    version = int((comment.get('version') or {}).get('number') or 0)
+    if op == 'replies':
+        return client.cursor(query(path + '/children', {'body-format': 'storage'}), api='confluence', limit=args.limit)
+    if op == 'delete':
+        return mutate(client, args, 'DELETE', path, api='confluence')
+    if op == 'edit':
+        update = {'version': {'number': version + 1, 'message': args.message or ''}, 'body': body_of(args)}
+        return checked_put(client, args, path, update, path, version)
+    if collection != 'inline-comments':
+        raise JiraError(f'Comment {args.comment_id} is a footer comment; only inline comments can be resolved or reopened.')
+    return checked_put(client, args, path, {'version': {'number': version + 1}, 'resolved': op == 'resolve'}, path, version)
 
 
 def spaces(args: argparse.Namespace, client: Client) -> Any:
@@ -477,6 +586,27 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q = leaf(user_ops, 'search', help='CQL user search (user, user.fullname, user.accountid, user.userkey).')
     q.add_argument('cql'); q.add_argument('--limit', type=nonnegative, default=100, help='Users (default 100; 0 = all).')
 
+    comment_ops = group('comments', help='Footer and inline comments on pages and blog posts, with replies.')
+    q = leaf(comment_ops, 'list'); q.add_argument('page_id', nargs='?'); q.add_argument('--blogpost', help='Blog post id.')
+    q.add_argument('--kind', choices=['footer', 'inline', 'all'], default='all')
+    q.add_argument('--resolution', help='Inline only, comma-separated: open,reopened,resolved,dangling.')
+    q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(comment_ops, 'get'); q.add_argument('comment_id')
+    q.add_argument('--body-format', choices=['storage', 'atlas_doc_format', 'view', 'export_view', 'styled_view', 'editor'])
+    q = leaf(comment_ops, 'replies'); q.add_argument('comment_id'); q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(comment_ops, 'add'); q.add_argument('page_id', nargs='?'); q.add_argument('--blogpost', help='Blog post id.')
+    q.add_argument('--reply-to', help='Comment id to reply to (the reply takes its kind).')
+    q.add_argument('--inline', action='store_true', help='Anchor the comment to --selection on the page.')
+    q.add_argument('--selection', help='Page text the inline comment highlights.')
+    q.add_argument('--match-index', type=nonnegative, default=0, help='Zero-based occurrence of --selection (default 0).')
+    q.add_argument('--match-count', type=positive, help='Occurrences of --selection (default: counted in the rendered page).')
+    body_options(q); writing(q)
+    q = leaf(comment_ops, 'edit'); q.add_argument('comment_id'); q.add_argument('--message', help='Version message.')
+    body_options(q); writing(q)
+    for name in ('resolve', 'reopen'):
+        q = leaf(comment_ops, name); q.add_argument('comment_id'); writing(q)
+    q = leaf(comment_ops, 'delete'); q.add_argument('comment_id'); writing(q, True)
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -522,6 +652,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return spaces(args, client)
     if action == 'search':
         return search(args, client)
+    if action == 'comments':
+        return comments(args, client)
     if action == 'users':
         return user_search(client, args.cql, args.limit)
     if action in ('pages', 'blogposts'):
