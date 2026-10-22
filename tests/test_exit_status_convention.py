@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ST_MAN = ROOT / "bin" / "st-man"
-KNOWN_VIOLATIONS = {"govern": "ST-46"}
+KNOWN_VIOLATIONS: dict[str, str] = {}
 
 
 def exit_status_entries(manpage: str) -> dict[int, str]:
