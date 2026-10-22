@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+import re
 import time
 from typing import Any
 
@@ -16,6 +17,10 @@ Leaf = Callable[..., argparse.ArgumentParser]
 POLL_INTERVAL = 2.0
 MAX_WAIT = 3600
 MAX_ARCHIVE = 300
+USER_PAGE = 100
+EXCERPTS = ('highlight', 'indexed', 'none', 'highlight_unescaped', 'indexed_unescaped')
+QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
+USER_FIELD = re.compile(r'(?<![\w.])user(?:\.(?:fullname|accountid|userkey))?\s*(?:!?[=~]|not\s+in\b|in\b)', re.I)
 NOUNS = {'pages': 'page', 'blogposts': 'blog post'}
 ARCHIVE_NOTE = ('v1 POST /content/archive is marked Experimental; it needs a paid plan (Premium for more than '
                 'one page) and the Archive permission on each page.')
@@ -130,6 +135,8 @@ def plain(text: str) -> dict[str, Any]:
 
 def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The table columns of a Confluence result, or None when `row` is not one."""
+    if 'entityType' in row:
+        return search_row(row)
     if {'key', 'name', 'type', 'status'} <= row.keys() and 'fields' not in row:
         return {k: row[k] for k in ('id', 'key', 'name', 'type', 'status') if k in row}
     if 'title' in row and 'spaceId' in row and 'type' not in row:
@@ -142,6 +149,46 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
         return {'number': row['number'], 'created': row['createdAt'], 'author': row.get('authorId', ''),
                 'minor': row.get('minorEdit', ''), 'message': row.get('message', '')}
     return None
+
+
+def search_row(row: dict[str, Any]) -> dict[str, Any]:
+    """The table columns of one v1 search result: content, space or user."""
+    kind = row['entityType']
+    content, user, found = row.get('content') or {}, row.get('user') or {}, row.get('space') or {}
+    if kind == 'user':
+        ident, title, where = user.get('accountId', ''), user.get('displayName') or row.get('title', ''), ''
+    elif kind == 'space':
+        ident = where = found.get('key', '')
+        title = found.get('name') or row.get('title', '')
+    else:
+        ident, kind, title = content.get('id', ''), content.get('type', kind), content.get('title') or row.get('title', '')
+        where = (row.get('resultGlobalContainer') or {}).get('title', '')
+    return {'id': ident, 'type': kind, 'title': title, 'space': where, 'modified': row.get('lastModified', '')}
+
+
+def search(args: argparse.Namespace, client: Client) -> Any:
+    """Run confluence search: CQL over v1 /search, which no longer takes user fields."""
+    if USER_FIELD.search(QUOTED.sub('""', args.cql)):
+        raise JiraError('CQL on /search no longer supports the user fields (user, user.fullname, user.accountid, '
+                        'user.userkey); use confluence users search for those.')
+    params = {'cql': args.cql, 'excerpt': args.excerpt, 'includeArchivedSpaces': 'true' if args.include_archived_spaces else None}
+    return client.cursor(query('/search', params), api='confluence-v1', limit=args.limit, page_size=100)
+
+
+def user_search(client: Client, cql: str, limit: int) -> list[Any]:
+    """Every user matching `cql` over v1 /search/user, paged by start and limit; `limit` 0 means all."""
+    out: list[Any] = []
+    while True:
+        size = min(USER_PAGE, limit - len(out)) if limit else USER_PAGE
+        response = client.request('GET', query('/search/user', {'cql': cql, 'start': len(out), 'limit': size}),
+                                  api='confluence-v1')
+        values = response.get('results') if isinstance(response, dict) else None
+        if not isinstance(values, list):
+            raise JiraError('Unexpected pagination response.')
+        out.extend(values[:size])
+        total = response.get('totalSize')
+        if not values or (limit and len(out) >= limit) or (isinstance(total, int) and len(out) >= total):
+            return out
 
 
 def spaces(args: argparse.Namespace, client: Client) -> Any:
@@ -422,6 +469,14 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q = leaf(space_ops, 'delete'); q.add_argument('space'); writing(q, True)
     q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the deletion task (default 0).')
 
+    q = leaf(sub, 'search', help='CQL search for content over v1; user fields go to users search.')
+    q.add_argument('cql'); q.add_argument('--limit', type=nonnegative, default=100, help='Results (default 100; 0 = all).')
+    q.add_argument('--excerpt', choices=EXCERPTS, help='Excerpt strategy (Confluence default highlight).')
+    q.add_argument('--include-archived-spaces', action='store_true')
+    user_ops = group('users', help='Confluence users.')
+    q = leaf(user_ops, 'search', help='CQL user search (user, user.fullname, user.accountid, user.userkey).')
+    q.add_argument('cql'); q.add_argument('--limit', type=nonnegative, default=100, help='Users (default 100; 0 = all).')
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -465,6 +520,10 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return convert(client, value_of(args), args.source, args.target, args.wait)
     if action == 'spaces':
         return spaces(args, client)
+    if action == 'search':
+        return search(args, client)
+    if action == 'users':
+        return user_search(client, args.cql, args.limit)
     if action in ('pages', 'blogposts'):
         return pages(args, client)
     raise JiraError('Unknown confluence command.')

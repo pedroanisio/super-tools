@@ -1025,5 +1025,59 @@ class BlogPosts(Base):
                                              {'id': '7', 'status': 'current', 'title': 'News', 'version': {'number': 3}}))
 
 
+HIT = {'entityType': 'content', 'title': '@@@hl@@@Home@@@endhl@@@', 'lastModified': '2026-10-20T19:59:52.000Z',
+       'content': {'id': '5', 'type': 'page', 'title': 'Home', 'status': 'current'},
+       'resultGlobalContainer': {'title': 'Docs', 'displayUrl': '/spaces/DOC'}, 'excerpt': 'x', 'url': '/x'}
+USER_HIT = {'entityType': 'user', 'title': 'Ada', 'lastModified': '', 'excerpt': '',
+            'user': {'accountId': 'u1', 'accountType': 'atlassian', 'displayName': 'Ada', 'type': 'known'}}
+
+
+class Search(Base):
+    def test_cql_search_is_cursor_paginated_over_v1(self):
+        self.run_command(['confluence', 'search', 'type = page AND space = DOC'])
+        self.run_command(['confluence', 'search', 'type = page', '--limit', '0', '--excerpt', 'none',
+                          '--include-archived-spaces'])
+        self.assertEqual(self.client.calls, [
+            ('LIST', 'confluence-v1', '/search?cql=type+%3D+page+AND+space+%3D+DOC', 100),
+            ('LIST', 'confluence-v1', '/search?cql=type+%3D+page&excerpt=none&includeArchivedSpaces=true', 0)])
+
+    def test_user_fields_are_pointed_to_users_search(self):
+        for cql in ('user = "u1"', 'type = page AND user.accountid = u1', 'user.fullname ~ Ada', 'USER.userkey in (a)'):
+            with self.subTest(cql=cql), self.assertRaisesRegex(JiraError, 'confluence users search'):
+                self.run_command(['confluence', 'search', cql])
+        for cql in ('title ~ "user = guide"', "creator = currentUser()", 'label = user'):
+            with self.subTest(cql=cql):
+                self.run_command(['confluence', 'search', cql])
+        self.assertEqual(len(self.client.calls), 3)
+
+    def test_users_search_pages_by_start_and_limit(self):
+        pages = {0: {'results': [USER_HIT, USER_HIT], 'start': 0, 'limit': 2, 'size': 2, 'totalSize': 3},
+                 2: {'results': [USER_HIT], 'start': 2, 'limit': 2, 'size': 1, 'totalSize': 3}}
+        self.client.replies[('GET', '/search/user')] = lambda path, data: pages[int(path.split('start=')[1].split('&')[0])]
+        with patch('jira_cli.confluence.USER_PAGE', 2):
+            result = self.run_command(['confluence', 'users', 'search', 'user.fullname ~ Ada', '--limit', '0'])
+        self.assertEqual(len(result), 3)
+        self.assertEqual([c[2] for c in self.client.calls],
+                         ['/search/user?cql=user.fullname+~+Ada&start=0&limit=2',
+                          '/search/user?cql=user.fullname+~+Ada&start=2&limit=2'])
+        self.client.calls.clear()
+        self.assertEqual(len(self.run_command(['confluence', 'users', 'search', 'type = user', '--limit', '1'])), 1)
+        self.assertEqual([c[2] for c in self.client.calls], ['/search/user?cql=type+%3D+user&start=0&limit=1'])
+
+    def test_users_search_stops_on_an_empty_or_stuck_page(self):
+        self.client.replies[('GET', '/search/user')] = {'results': [], 'start': 0, 'size': 0, 'totalSize': 9}
+        self.assertEqual(self.run_command(['confluence', 'users', 'search', 'type = user', '--limit', '0']), [])
+        self.client.replies[('GET', '/search/user')] = {'results': 'x'}
+        with self.assertRaisesRegex(JiraError, 'Unexpected pagination response'):
+            self.run_command(['confluence', 'users', 'search', 'type = user'])
+
+    def test_search_rows(self):
+        self.assertEqual(row_of(HIT), {'id': '5', 'type': 'page', 'title': 'Home', 'space': 'Docs',
+                                       'modified': '2026-10-20T19:59:52.000Z'})
+        self.assertEqual(row_of(USER_HIT), {'id': 'u1', 'type': 'user', 'title': 'Ada', 'space': '', 'modified': ''})
+        space_hit = {'entityType': 'space', 'title': 'Docs', 'lastModified': 't', 'space': {'id': 98306, 'key': 'DOC'}}
+        self.assertEqual(row_of(space_hit), {'id': 'DOC', 'type': 'space', 'title': 'Docs', 'space': 'DOC', 'modified': 't'})
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -30,6 +30,8 @@
 #     jira-cli confluence longtask list [--limit N] | get TASK_ID [--wait SECONDS]
 #     jira-cli confluence convert --from FORMAT --to FORMAT (--value TEXT | --value-file FILE)
 #              [--wait SECONDS]
+#     jira-cli confluence search CQL [--limit N] [--excerpt STRATEGY] [--include-archived-spaces]
+#     jira-cli confluence users search CQL [--limit N]
 #     jira-cli confluence spaces list [--keys A,B] [--type TYPE] [--status STATUS] [--limit N]
 #     jira-cli confluence spaces get SPACE
 #     jira-cli confluence spaces create --key KEY --name NAME [--description TEXT] [--private]
@@ -140,6 +142,16 @@
 #                         one task: percentageComplete, finished, successful, messages. --wait SECONDS
 #                         (0 to 3600, default 0) polls every 2 s until it finishes, and fails (exit 1)
 #                         when it is still running at the end or finished unsuccessfully
+#     confluence search CQL
+#                         content search over GET /wiki/rest/api/search (v2 has no search), following
+#                         cursor links; --limit N results (default 100, 0 for all). --excerpt highlight|
+#                         indexed|none|highlight_unescaped|indexed_unescaped; --include-archived-spaces adds
+#                         archived spaces. CQL there no longer takes the user fields (user, user.fullname,
+#                         user.accountid, user.userkey): such a query is refused before sending and pointed
+#                         to users search. Table: id, type, title, space, modified
+#     confluence users search CQL
+#                         user search over GET /wiki/rest/api/search/user, paged by start and limit; takes
+#                         only the user fields. --limit N users (default 100, 0 for all)
 #     confluence convert  convert a body with the v1 async converter (POST, then GET
 #                         /wiki/rest/api/contentbody/convert/async/...). Not a write: it changes nothing
 #                         and needs no --apply. --from atlas_doc_format|storage|editor; --to one of
@@ -278,7 +290,8 @@
 #     --value-file, --keys, --status, --key, --name, --private, --homepage, --description (spaces),
 #     --space, --title, --version, --body-out, --overwrite, --depth, --parent, --draft, --message,
 #     --purge, --position, --target, --destination-space, --destination-parent, --replace, --include,
-#     --title-prefix, --title-search and --title-replace, as listed under COMMANDS.
+#     --title-prefix, --title-search, --title-replace, --excerpt and --include-archived-spaces, as listed
+#     under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -
