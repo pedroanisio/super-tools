@@ -5,12 +5,13 @@ import argparse
 from collections.abc import Callable, Sequence
 import json
 import os
-from pathlib import Path
 import sys
 from typing import Any
 
-from . import __version__
-from .client import Client, JiraError, query, segment, validate_path
+from . import __version__, confluence
+from .bodies import flatten
+from .client import API_BASES, Client, JiraError, query, segment, validate_path
+from .common import mutate, nonnegative, positive, read_object, read_text, select, writing
 from .config import Settings, config_path, load, resolve, save_profile
 
 EPIC_LINK = 'com.pyxis.greenhopper.jira:gh-epic-link'
@@ -24,58 +25,6 @@ def adf(text: str) -> dict[str, Any]:
         for line in text.split('\n')]}
 
 
-def flatten(node: Any) -> str:
-    """The plain text of an ADF node; block children of doc and lists are joined by newlines."""
-    if isinstance(node, str):
-        return node
-    if not isinstance(node, dict):
-        return ''
-    if node.get('type') == 'text':
-        return str(node.get('text', ''))
-    parts = [flatten(n) for n in node.get('content', [])]
-    return ('\n' if node.get('type') in ('doc', 'bulletList', 'orderedList') else '').join(parts)
-
-
-def read_text(path: str) -> str:
-    """The UTF-8 text of `path`, or of stdin when `path` is '-'."""
-    return sys.stdin.read() if path == '-' else Path(path).read_text(encoding='utf-8')
-
-
-def read_object(path: str | None) -> dict[str, Any]:
-    """The JSON object in `path` ({} when no path); raise JiraError when it is not an object."""
-    if not path:
-        return {}
-    obj = json.loads(read_text(path))
-    if not isinstance(obj, dict):
-        raise JiraError('JSON file must contain an object.')
-    return obj
-
-
-def select(values: list[dict[str, Any]], target: str, kind: str) -> dict[str, Any]:
-    """The one entry whose id equals `target` or whose name matches it case-insensitively."""
-    matched = [v for v in values if str(v.get('id')) == target or v.get('name', '').casefold() == target.casefold()]
-    if len(matched) != 1:
-        choices = ', '.join(f"{v.get('name')} ({v.get('id')})" for v in values)
-        raise JiraError(f'{kind} {target!r} is missing or ambiguous. Available: {choices}')
-    return matched[0]
-
-
-def positive(value: str) -> int:
-    """argparse type: an integer above 0."""
-    number = int(value)
-    if number <= 0:
-        raise argparse.ArgumentTypeError('must be positive')
-    return number
-
-
-def nonnegative(value: str) -> int:
-    """argparse type: an integer of 0 or more (0 means all)."""
-    number = int(value)
-    if number < 0:
-        raise argparse.ArgumentTypeError('must be >= 0; 0 means all')
-    return number
-
-
 def options(parser: argparse.ArgumentParser, suppressed: bool = False) -> None:
     """Add the global options; `suppressed` levels only override what an outer level set."""
     default = argparse.SUPPRESS if suppressed else None
@@ -84,17 +33,10 @@ def options(parser: argparse.ArgumentParser, suppressed: bool = False) -> None:
     parser.add_argument('--url', default=default)
     parser.add_argument('--email', default=default)
     parser.add_argument('--project', default=default)
+    parser.add_argument('--confluence-url', default=default, help='Confluence base URL (default: derived from --url).')
     parser.add_argument('--format', choices=['json', 'table'], default=argparse.SUPPRESS if suppressed else 'json')
     parser.add_argument('--timeout', type=positive, default=argparse.SUPPRESS if suppressed else 45)
 
-
-def writing(parser: argparse.ArgumentParser, destructive: bool = False) -> None:
-    """Add --apply/--dry-run, and --yes for a deletion."""
-    group = parser.add_mutually_exclusive_group()
-    group.add_argument('--apply', action='store_true', help='Execute this write; default is preview only.')
-    group.add_argument('--dry-run', action='store_true', help='Preview the write; may read metadata, never writes Jira.')
-    if destructive:
-        parser.add_argument('--yes', action='store_true', help='Required with --apply for deletion.')
 
 
 def body_options(parser: argparse.ArgumentParser) -> None:
@@ -170,22 +112,15 @@ def build_parser() -> argparse.ArgumentParser:
     q = leaf(links, 'list'); q.add_argument('key')
     q = leaf(links, 'create'); q.add_argument('source'); q.add_argument('target'); q.add_argument('--type', default='Blocks'); writing(q)
     q = leaf(links, 'delete'); q.add_argument('link_id'); writing(q, True)
-    q = leaf(root, 'api', help='Raw JSON REST v3 request to a relative path. No file/binary uploads.')
+    confluence.add_commands(leaf, group('confluence'))
+    q = leaf(root, 'api', help='Raw JSON request to a path relative to an API family base. No file/binary uploads.')
     q.add_argument('method', choices=['GET', 'POST', 'PUT', 'DELETE'])
-    q.add_argument('path', help='e.g. /project/search, relative to /rest/api/3')
+    q.add_argument('path', help='e.g. /project/search, relative to the --api base')
+    q.add_argument('--api', choices=list(API_BASES), default='jira',
+                   help='jira (/rest/api/3, default), confluence (/wiki/api/v2) or confluence-v1 (/wiki/rest/api).')
     q.add_argument('--data-file', help='JSON object body, or - for stdin.'); writing(q, True)
     return p
 
-
-def mutate(client: Client, args: argparse.Namespace, method: str, path: str, data: Any = None) -> dict[str, Any]:
-    """The write as a preview, or its result when --apply (and --yes for DELETE) was given."""
-    preview = {'dry_run': True, 'method': method, 'path': '/rest/api/3' + path, 'body': data}
-    if not args.apply:
-        return preview
-    if method == 'DELETE' and not getattr(args, 'yes', False):
-        raise JiraError('Deletion requires both --apply and --yes.')
-    result = client.request(method, path, data)
-    return {'applied': True, 'method': method, 'path': '/rest/api/3' + path, 'result': result}
 
 
 def require_project(settings: Settings) -> str:
@@ -256,6 +191,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
     command, action = args.command, getattr(args, 'action', None)
     if command == 'whoami':
         return client.request('GET', '/myself')
+    if command == 'confluence':
+        return confluence.dispatch(args, client, settings)
     if command == 'projects':
         if action == 'list':
             return client.pages('/project/search', limit=args.limit)
@@ -352,8 +289,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         if args.method == 'GET':
             if body is not None:
                 raise JiraError('GET bodies are unsupported; put query parameters in the path.')
-            return client.request('GET', path)
-        return mutate(client, args, args.method, path, body)
+            return client.request('GET', path, api=args.api)
+        return mutate(client, args, args.method, path, body, args.api)
     raise JiraError('Unknown command.')
 
 
@@ -361,6 +298,9 @@ def row_of(row: Any) -> dict[str, Any]:
     """The table columns for one result: issue, comment, link, or the identifying keys of anything else."""
     if not isinstance(row, dict):
         return {'value': str(row)}
+    confluence_row = confluence.row_of(row)
+    if confluence_row is not None:
+        return confluence_row
     if 'fields' in row and 'key' in row:
         f = row['fields']
         return {'key': row['key'], 'type': (f.get('issuetype') or {}).get('name', ''),
@@ -402,7 +342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             result = load(config_path(args))
         else:
             settings = resolve(args)
-            client = Client(settings.url, settings.email, settings.token, args.timeout)
+            client = Client(settings.url, settings.email, settings.token, args.timeout, settings.confluence_url)
             result = dispatch(args, client, settings)
         display(result, args.format)
         return 0
