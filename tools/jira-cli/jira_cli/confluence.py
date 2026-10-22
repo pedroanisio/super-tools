@@ -23,7 +23,7 @@ EXCERPTS = ('highlight', 'indexed', 'none', 'highlight_unescaped', 'indexed_unes
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 USER_FIELD = re.compile(r'(?<![\w.])user(?:\.(?:fullname|accountid|userkey))?\s*(?:!?[=~]|not\s+in\b|in\b)', re.I)
 NOUNS = {'pages': 'page', 'blogposts': 'blog post', 'footer-comments': 'footer comment',
-         'inline-comments': 'inline comment'}
+         'inline-comments': 'inline comment', 'attachments': 'attachment'}
 COMMENT_PARENTS = ('pageId', 'blogPostId', 'parentCommentId', 'attachmentId', 'customContentId')
 TAG = re.compile(r'<[^>]*>')
 ARCHIVE_NOTE = ('v1 POST /content/archive is marked Experimental; it needs a paid plan (Premium for more than '
@@ -141,6 +141,8 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The table columns of a Confluence result, or None when `row` is not one."""
     if 'entityType' in row:
         return search_row(row)
+    if {'prefix', 'name', 'id'} <= row.keys():
+        return {'id': row['id'], 'prefix': row['prefix'], 'name': row['name']}
     if 'mediaType' in row and 'fileSize' in row:
         return {'id': row.get('id', ''), 'title': row.get('title', ''), 'media_type': row['mediaType'],
                 'bytes': row['fileSize'], 'version': (row.get('version') or {}).get('number', ''),
@@ -343,6 +345,55 @@ def attachments(args: argparse.Namespace, client: Client) -> Any:
         return client.download(query(base + '/download', {'version': args.version}), args.out, 'confluence-v1',
                                args.overwrite)
     return upload(client, args, base + '/data', attachment_fields(args), [args.file])
+
+
+def labelled(args: argparse.Namespace) -> tuple[str, str]:
+    """('pages', 'blogposts' or 'attachments', its id) for the page id, --blogpost or --attachment given."""
+    given = [(root, ident) for root, ident in (('pages', args.page_id), ('blogposts', args.blogpost),
+                                                ('attachments', args.attachment)) if ident is not None]
+    if len(given) != 1:
+        raise JiraError('Give exactly one of a page id, --blogpost or --attachment.')
+    return given[0]
+
+
+def label_names(value: str) -> list[str]:
+    """The distinct labels in comma-separated `value`, in order; whitespace is refused, as Confluence does."""
+    names = list(dict.fromkeys(name.strip() for name in value.split(',') if name.strip()))
+    if not names:
+        raise JiraError('Give at least one label.')
+    for name in names:
+        if re.search(r'\s', name):
+            raise JiraError(f'Label {name!r} contains whitespace; Confluence labels are single words.')
+    return names
+
+
+def labels(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence labels command: reads over v2, add and remove over v1 (v2 has no label writes)."""
+    op = args.op
+    if op in ('pages', 'blogposts', 'attachments'):
+        try:
+            found = client.request('GET', query('/label', {'name': args.label}), api='confluence-v1')
+        except JiraError as exc:
+            if exc.status != 404:
+                raise
+            raise JiraError(f'No label named {args.label!r}.', 404) from None
+        params = {'space-id': space_id(client, args.space) if getattr(args, 'space', None) else None}
+        path = query(f'/labels/{segment(found["label"]["id"])}/{op}', params)
+        return client.cursor(path, api='confluence', limit=args.limit)
+    root, ident = labelled(args)
+    if op == 'list':
+        return client.cursor(query(f'/{root}/{segment(ident)}/labels', {'prefix': args.prefix}), api='confluence',
+                             limit=args.limit)
+    path = f'/content/{segment(ident)}/label'
+    if op == 'add':
+        body = [{'prefix': 'global', 'name': name} for name in label_names(args.labels)]
+        return mutate(client, args, 'POST', path, body, 'confluence-v1')
+    status = client.request('GET', f'/{root}/{segment(ident)}', api='confluence').get('status')
+    if status == 'archived':
+        raise JiraError(f'{NOUNS[root].capitalize()} {ident} is archived; Confluence does not remove labels from archived '
+                        'content. Restore it first.')
+    # The query form, not /label/{name}: it is the one that keeps a '/' in the label.
+    return mutate(client, args, 'DELETE', query(path, {'name': args.label}), api='confluence-v1')
 
 
 def spaces(args: argparse.Namespace, client: Client) -> Any:
@@ -675,6 +726,23 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q.add_argument('--purge', action='store_true', help='Permanently delete an attachment already in the trash.')
     writing(q, True)
 
+    label_ops = group('labels', help='Labels on pages, blog posts and attachments, and the content under a label.')
+    for name in ('list', 'add', 'remove'):
+        q = leaf(label_ops, name); q.add_argument('page_id', nargs='?')
+        q.add_argument('--blogpost', help='Blog post id.'); q.add_argument('--attachment', help='Attachment id.')
+        if name == 'list':
+            q.add_argument('--prefix', choices=['global', 'my', 'team', 'system'])
+            q.add_argument('--limit', type=nonnegative, default=0)
+        elif name == 'add':
+            q.add_argument('labels', help='Comma-separated labels; labels already there stay.'); writing(q)
+        else:
+            q.add_argument('label'); writing(q, True)
+    for name in ('pages', 'blogposts', 'attachments'):
+        q = leaf(label_ops, name, help=f'The {name} carrying a label.'); q.add_argument('label')
+        if name != 'attachments':
+            q.add_argument('--space', help='Space key or id.')
+        q.add_argument('--limit', type=nonnegative, default=0)
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -722,6 +790,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return search(args, client)
     if action == 'comments':
         return comments(args, client)
+    if action == 'labels':
+        return labels(args, client)
     if action == 'attachments':
         return attachments(args, client)
     if action == 'users':

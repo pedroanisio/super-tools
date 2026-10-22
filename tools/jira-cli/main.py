@@ -85,6 +85,12 @@
 #              [--replace]
 #     jira-cli confluence attachments update-data ATTACHMENT_ID FILE [--comment TEXT] [--minor]
 #     jira-cli confluence attachments delete ATTACHMENT_ID [--purge]
+#     jira-cli confluence labels list (PAGE_ID | --blogpost ID | --attachment ID)
+#              [--prefix global|my|team|system] [--limit N]
+#     jira-cli confluence labels add (PAGE_ID | --blogpost ID | --attachment ID) LABELS
+#     jira-cli confluence labels remove (PAGE_ID | --blogpost ID | --attachment ID) LABEL
+#     jira-cli confluence labels pages|blogposts LABEL [--space SPACE] [--limit N]
+#     jira-cli confluence labels attachments LABEL [--limit N]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -298,6 +304,19 @@
 #     confluence attachments delete ATTACHMENT_ID
 #                         DELETE /wiki/api/v2/attachments/ID moves it to the trash; --purge removes a trashed
 #                         one. Needs --apply --yes
+#     confluence labels list
+#                         the labels on a page, --blogpost or --attachment over /wiki/api/v2/.../labels,
+#                         optionally one --prefix. Table: id, prefix, name
+#     confluence labels add LABELS
+#                         POST /wiki/rest/api/content/ID/label with the comma-separated LABELS as global
+#                         labels; labels already there stay. A label with whitespace is refused
+#     confluence labels remove LABEL
+#                         DELETE /wiki/rest/api/content/ID/label?name=LABEL, the form that keeps a '/' in
+#                         the label. Archived content is refused first: Confluence does not remove labels
+#                         from it. Needs --apply --yes
+#     confluence labels pages|blogposts|attachments LABEL
+#                         the content carrying LABEL over /wiki/api/v2/labels/ID/..., the label id read
+#                         from GET /wiki/rest/api/label?name=LABEL; --space narrows pages and blog posts
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -349,7 +368,8 @@
 #     --purge, --position, --target, --destination-space, --destination-parent, --replace, --include,
 #     --title-prefix, --title-search, --title-replace, --excerpt, --include-archived-spaces, --kind,
 #     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index, --match-count,
-#     --media-type, --filename, --out, --comment, --minor and --replace, as listed under COMMANDS.
+#     --media-type, --filename, --out, --comment, --minor, --replace, --attachment and --prefix, as
+#     listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

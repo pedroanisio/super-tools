@@ -1295,5 +1295,71 @@ class Attachments(Base):
                                           'version': 2, 'comment': 'first'})
 
 
+LABEL = {'prefix': 'global', 'name': 'jcli-a', 'id': '41'}
+
+
+class Labels(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/pages/5')] = {'id': '5', 'status': 'current'}
+
+    def test_list_reads_page_blog_post_or_attachment_labels(self):
+        self.run_command(['confluence', 'labels', 'list', '5'])
+        self.run_command(['confluence', 'labels', 'list', '--blogpost', '7', '--prefix', 'global', '--limit', '2'])
+        self.run_command(['confluence', 'labels', 'list', '--attachment', 'att9'])
+        self.assertEqual(self.client.calls, [('LIST', 'confluence', '/pages/5/labels', 0),
+                                             ('LIST', 'confluence', '/blogposts/7/labels?prefix=global', 2),
+                                             ('LIST', 'confluence', '/attachments/att9/labels', 0)])
+        for argv in ([], ['5', '--blogpost', '7']):
+            with self.assertRaisesRegex(JiraError, 'Give exactly one of a page id, --blogpost or --attachment'):
+                self.run_command(['confluence', 'labels', 'list', *argv])
+
+    def test_content_by_label_resolves_the_name_over_v1(self):
+        self.client.replies[('GET', '/label?name=')] = {'label': LABEL, 'associatedContents': {}}
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.run_command(['confluence', 'labels', 'pages', 'jcli-a', '--space', 'DOC', '--limit', '5'])
+        self.run_command(['confluence', 'labels', 'attachments', 'a b/c'])
+        self.assertEqual(self.client.calls, [
+            ('GET', 'confluence-v1', '/label?name=jcli-a', None), ('GET', 'confluence', '/spaces?keys=DOC', None),
+            ('LIST', 'confluence', '/labels/41/pages?space-id=98306', 5),
+            ('GET', 'confluence-v1', '/label?name=a+b%2Fc', None), ('LIST', 'confluence', '/labels/41/attachments', 0)])
+
+    def test_content_by_unknown_label_says_so(self):
+        self.client.request = Mock(side_effect=JiraError('HTTP 404: {"message": "...NotFoundException: Label not found"}', 404))
+        with self.assertRaisesRegex(JiraError, "^No label named 'nope'"):
+            self.run_command(['confluence', 'labels', 'pages', 'nope'])
+
+    def test_add_sends_global_labels_without_touching_others(self):
+        self.run_command(['confluence', 'labels', 'add', '5', 'a,b,a', '--apply'])
+        self.assertEqual(self.client.calls, [('POST', 'confluence-v1', '/content/5/label',
+                                              [{'prefix': 'global', 'name': 'a'}, {'prefix': 'global', 'name': 'b'}])])
+        preview = self.run_command(['confluence', 'labels', 'add', '--attachment', 'att9', 'c'])
+        self.assertEqual(preview['path'], '/wiki/rest/api/content/att9/label')
+
+    def test_add_refuses_bad_labels_before_sending(self):
+        with self.assertRaisesRegex(JiraError, "Label 'a b' contains whitespace"):
+            self.run_command(['confluence', 'labels', 'add', '5', 'a b', '--apply'])
+        with self.assertRaisesRegex(JiraError, 'Give at least one label'):
+            self.run_command(['confluence', 'labels', 'add', '5', ',', '--apply'])
+        self.assertEqual(self.client.calls, [])
+
+    def test_remove_uses_the_query_form_so_a_slash_survives(self):
+        with self.assertRaisesRegex(JiraError, 'Deletion requires both --apply and --yes'):
+            self.run_command(['confluence', 'labels', 'remove', '5', 'x/y', '--apply'])
+        self.client.calls.clear()
+        self.run_command(['confluence', 'labels', 'remove', '5', 'x/y', '--apply', '--yes'])
+        self.assertEqual(self.client.calls, [('GET', 'confluence', '/pages/5', None),
+                                             ('DELETE', 'confluence-v1', '/content/5/label?name=x%2Fy', None)])
+
+    def test_remove_refuses_archived_content_clearly(self):
+        self.client.replies[('GET', '/blogposts/7')] = {'id': '7', 'status': 'archived'}
+        with self.assertRaisesRegex(JiraError, 'Blog post 7 is archived; Confluence does not remove labels from archived'):
+            self.run_command(['confluence', 'labels', 'remove', '--blogpost', '7', 'old', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [])
+
+    def test_label_rows(self):
+        self.assertEqual(row_of(LABEL), {'id': '41', 'prefix': 'global', 'name': 'jcli-a'})
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
