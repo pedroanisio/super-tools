@@ -37,25 +37,27 @@ def http_error(code, body=b'', headers=None):
 
 
 class Recorder:
-    """A client stand-in that records (method, api, path, data) and answers from `replies`."""
+    """A client stand-in that records (method, api, path, data) and answers from `replies`, keyed by (method, path prefix)."""
 
     def __init__(self, replies=None):
         self.calls = []
         self.replies = replies or {}
 
+    def reply(self, method, path, data, default):
+        """The reply registered under the longest prefix of `path` for `method`, else `default`."""
+        matches = [(prefix, value) for (m, prefix), value in self.replies.items() if m == method and path.startswith(prefix)]
+        if not matches:
+            return default
+        value = max(matches, key=lambda match: len(match[0]))[1]
+        return value(path, data) if callable(value) else value
+
     def request(self, method, path, data=None, read_only=False, api='jira', **kwargs):
         self.calls.append((method, api, path, data))
-        for (m, prefix), value in self.replies.items():
-            if m == method and path.startswith(prefix):
-                return value(path, data) if callable(value) else value
-        return {'ok': True}
+        return self.reply(method, path, data, {'ok': True})
 
     def cursor(self, path, api='confluence', limit=0, page_size=250, field='results'):
         self.calls.append(('LIST', api, path, limit))
-        for (m, prefix), value in self.replies.items():
-            if m == 'LIST' and path.startswith(prefix):
-                return value
-        return []
+        return self.reply('LIST', path, None, [])
 
 
 class Base(unittest.TestCase):
@@ -691,6 +693,79 @@ class Spaces(Base):
 
     def test_table_rows_show_space_columns(self):
         self.assertEqual(row_of(SPACE), {'id': '98306', 'key': 'DOC', 'name': 'Docs', 'type': 'global', 'status': 'current'})
+
+
+PAGE = {'id': '5', 'status': 'current', 'title': 'Home', 'spaceId': '98306', 'parentId': '4', 'authorId': 'u1',
+        'version': {'number': 3, 'message': ''}, 'body': {'storage': {'representation': 'storage', 'value': '<p>x</p>'}}}
+VERSION = {'number': 3, 'message': 'fix', 'createdAt': '2026-10-01T00:00:00Z', 'authorId': 'u1', 'minorEdit': False}
+
+
+class PagesRead(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.client.replies[('GET', '/pages/5')] = PAGE
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def test_get_with_body_format_and_version(self):
+        self.assertEqual(self.run_command(['confluence', 'pages', 'get', '5']), PAGE)
+        self.run_command(['confluence', 'pages', 'get', '5', '--body-format', 'view', '--version', '2'])
+        self.assertEqual([c[2] for c in self.client.calls], ['/pages/5', '/pages/5?body-format=view&version=2'])
+
+    def test_body_out_writes_only_the_body(self):
+        out = Path(self.dir.name) / 'page.xml'
+        result = self.run_command(['confluence', 'pages', 'get', '5', '--body-out', str(out)])
+        self.assertEqual(self.client.calls[-1][2], '/pages/5?body-format=storage')
+        self.assertEqual(out.read_text(encoding='utf-8'), '<p>x</p>')
+        self.assertEqual(out.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(result['body'], {'representation': 'storage', 'written_to': str(out), 'bytes': 8})
+        self.assertEqual(result['version'], {'number': 3, 'message': ''})
+        with self.assertRaisesRegex(JiraError, 'exists'):
+            self.run_command(['confluence', 'pages', 'get', '5', '--body-out', str(out)])
+        self.run_command(['confluence', 'pages', 'get', '5', '--body-out', str(out), '--overwrite'])
+        self.client.replies[('GET', '/pages/5')] = dict(PAGE, body={})
+        with self.assertRaisesRegex(JiraError, 'no storage body'):
+            self.run_command(['confluence', 'pages', 'get', '5', '--body-out', str(out), '--overwrite'])
+
+    def test_list_in_a_space_or_across_spaces(self):
+        self.run_command(['confluence', 'pages', 'list', '--space', 'DOC', '--title', 'Home', '--status', 'current,archived'])
+        self.run_command(['confluence', 'pages', 'list', '--limit', '3'])
+        lists = [c for c in self.client.calls if c[0] == 'LIST']
+        self.assertEqual(lists, [('LIST', 'confluence', '/spaces/98306/pages?title=Home&status=current&status=archived', 0),
+                                 ('LIST', 'confluence', '/pages', 3)])
+
+    def test_tree_commands(self):
+        self.run_command(['confluence', 'pages', 'children', '5'])
+        self.run_command(['confluence', 'pages', 'descendants', '5', '--depth', '3'])
+        self.run_command(['confluence', 'pages', 'ancestors', '5'])
+        self.assertEqual([c[2] for c in self.client.calls],
+                         ['/pages/5/direct-children', '/pages/5/descendants?depth=3', '/pages/5/ancestors'])
+        for depth in ('0', '11'):
+            with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+                build_parser().parse_args(['confluence', 'pages', 'descendants', '5', '--depth', depth])
+
+    def test_versions(self):
+        self.client.replies[('GET', '/pages/5/versions/3')] = VERSION
+        self.run_command(['confluence', 'pages', 'versions', '5', '--limit', '2'])
+        self.assertEqual(self.run_command(['confluence', 'pages', 'version', '5', '3']), VERSION)
+        self.assertEqual(self.client.calls, [('LIST', 'confluence', '/pages/5/versions', 2),
+                                             ('GET', 'confluence', '/pages/5/versions/3', None)])
+
+    def test_ids_are_path_segments(self):
+        with self.assertRaises(JiraError):
+            self.run_command(['confluence', 'pages', 'get', '..'])
+        self.run_command(['confluence', 'pages', 'get', '5/../x'])
+        self.assertEqual(self.client.calls[-1][2], '/pages/5%2F..%2Fx')
+
+    def test_table_rows_for_pages_and_versions(self):
+        self.assertEqual(row_of(PAGE), {'id': '5', 'title': 'Home', 'status': 'current', 'space': '98306',
+                                        'version': 3, 'parent': '4'})
+        self.assertEqual(row_of(dict(PAGE, parentId=None))['parent'], '')
+        self.assertEqual(row_of(VERSION), {'number': 3, 'created': '2026-10-01T00:00:00Z', 'author': 'u1',
+                                           'minor': False, 'message': 'fix'})
+        self.assertEqual(row_of({'id': '7', 'type': 'folder', 'title': 'F', 'status': 'current'}),
+                         {'id': '7', 'title': 'F', 'status': 'current', 'type': 'folder'})
 
 
 if __name__ == '__main__':

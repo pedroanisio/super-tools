@@ -7,8 +7,8 @@ import time
 from typing import Any
 
 from .bodies import checked_adf, value_of
-from .client import Client, JiraError, query, segment
-from .common import mutate, nonnegative, writing
+from .client import Client, JiraError, atomic_write, query, segment
+from .common import mutate, nonnegative, positive, writing
 from .config import Settings
 
 Leaf = Callable[..., argparse.ArgumentParser]
@@ -116,6 +116,14 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The table columns of a Confluence result, or None when `row` is not one."""
     if {'key', 'name', 'type', 'status'} <= row.keys() and 'fields' not in row:
         return {k: row[k] for k in ('id', 'key', 'name', 'type', 'status') if k in row}
+    if 'title' in row and 'spaceId' in row and 'type' not in row:
+        return {'id': row.get('id', ''), 'title': row['title'], 'status': row.get('status', ''), 'space': row['spaceId'],
+                'version': (row.get('version') or {}).get('number', ''), 'parent': row.get('parentId') or ''}
+    if 'title' in row and 'id' in row:
+        return {k: row.get(k, '') for k in ('id', 'title', 'status', 'type')}
+    if 'number' in row and 'createdAt' in row:
+        return {'number': row['number'], 'created': row['createdAt'], 'author': row.get('authorId', ''),
+                'minor': row.get('minorEdit', ''), 'message': row.get('message', '')}
     return None
 
 
@@ -150,6 +158,48 @@ def spaces(args: argparse.Namespace, client: Client) -> Any:
     return result
 
 
+def statuses(value: str | None) -> list[str] | None:
+    """The comma-separated statuses in `value`, or None."""
+    return [v for v in (value or '').split(',') if v] or None
+
+
+def depth(value: str) -> int:
+    """argparse type: a descendant depth from 1 to 10."""
+    number = int(value)
+    if not 1 <= number <= 10:
+        raise argparse.ArgumentTypeError('must be between 1 and 10')
+    return number
+
+
+def save_body(content: dict[str, Any], fmt: str, dest: str, overwrite: bool) -> dict[str, Any]:
+    """`content` with its `fmt` body value written to `dest` (mode 600) and replaced by where it went."""
+    value = ((content.get('body') or {}).get(fmt) or {}).get('value')
+    if not isinstance(value, str):
+        raise JiraError(f'The response has no {fmt} body to write.')
+    data = value.encode('utf-8')
+    atomic_write(dest, lambda out: out.write(data), overwrite)
+    return dict(content, body={'representation': fmt, 'written_to': dest, 'bytes': len(data)})
+
+
+def pages(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence pages read command."""
+    op = args.op
+    if op == 'list':
+        params = {'title': args.title, 'status': statuses(args.status)}
+        path = '/spaces/' + segment(space_id(client, args.space)) + '/pages' if args.space else '/pages'
+        return client.cursor(query(path, params), api='confluence', limit=args.limit)
+    base = '/pages/' + segment(args.page_id)
+    if op == 'get':
+        fmt = args.body_format or ('storage' if args.body_out else None)
+        page = client.request('GET', query(base, {'body-format': fmt, 'version': args.version}), api='confluence')
+        return save_body(page, fmt, args.body_out, args.overwrite) if args.body_out else page
+    if op == 'version':
+        return client.request('GET', f'{base}/versions/{segment(args.number)}', api='confluence')
+    paths = {'children': base + '/direct-children', 'ancestors': base + '/ancestors', 'versions': base + '/versions',
+             'descendants': query(base + '/descendants', {'depth': getattr(args, 'depth', None)})}
+    return client.cursor(paths[op], api='confluence', limit=args.limit)
+
+
 def add_commands(leaf: Leaf, sub: Any) -> None:
     """Add the confluence subcommands to `sub`; `leaf` adds one parser carrying the global options."""
 
@@ -182,6 +232,20 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q = leaf(space_ops, 'delete'); q.add_argument('space'); writing(q, True)
     q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the deletion task (default 0).')
 
+    page_ops = group('pages', help='Confluence pages over v2.')
+    q = leaf(page_ops, 'list'); q.add_argument('--space', help='Space key or id (default: every space).')
+    q.add_argument('--title', help='Exact page title.'); q.add_argument('--status', help='Comma-separated: current,archived,trashed,deleted.')
+    q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(page_ops, 'get'); q.add_argument('page_id')
+    q.add_argument('--body-format', choices=['storage', 'atlas_doc_format', 'view', 'export_view', 'styled_view', 'editor'])
+    q.add_argument('--version', type=positive, help='Read this version number instead of the current one.')
+    q.add_argument('--body-out', help='Write only the body (default storage) to this file, mode 600.')
+    q.add_argument('--overwrite', action='store_true', help='Replace an existing --body-out file.')
+    for name in ('children', 'ancestors', 'versions', 'descendants'):
+        q = leaf(page_ops, name); q.add_argument('page_id'); q.add_argument('--limit', type=nonnegative, default=0)
+    q.add_argument('--depth', type=depth, help='Levels below the page, 1 to 10 (Confluence default 2).')
+    q = leaf(page_ops, 'version'); q.add_argument('page_id'); q.add_argument('number', type=positive)
+
 
 def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> Any:
     """Run one confluence command and return what it prints."""
@@ -198,4 +262,6 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return convert(client, value_of(args), args.source, args.target, args.wait)
     if action == 'spaces':
         return spaces(args, client)
+    if action == 'pages':
+        return pages(args, client)
     raise JiraError('Unknown confluence command.')

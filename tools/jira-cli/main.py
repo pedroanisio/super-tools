@@ -35,6 +35,12 @@
 #     jira-cli confluence spaces create --key KEY --name NAME [--description TEXT] [--private]
 #     jira-cli confluence spaces update SPACE [--name NAME] [--description TEXT] [--homepage PAGE_ID]
 #     jira-cli confluence spaces delete SPACE [--wait SECONDS]
+#     jira-cli confluence pages list [--space SPACE] [--title TEXT] [--status S1,S2] [--limit N]
+#     jira-cli confluence pages get PAGE_ID [--body-format FORMAT] [--version N]
+#              [--body-out FILE [--overwrite]]
+#     jira-cli confluence pages children|ancestors|versions PAGE_ID [--limit N]
+#     jira-cli confluence pages descendants PAGE_ID [--depth N] [--limit N]
+#     jira-cli confluence pages version PAGE_ID NUMBER
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -135,6 +141,25 @@
 #     confluence spaces delete SPACE
 #                         permanent deletion, not the trash (needs --apply --yes); Confluence runs it as
 #                         a long task, and --wait SECONDS (0 to 3600, default 0) waits for it
+#     confluence pages list
+#                         pages of --space SPACE (GET /wiki/api/v2/spaces/ID/pages), or of every space
+#                         (GET /pages); --title TEXT (exact title), --status current,archived,trashed,
+#                         deleted, --limit N (default 0 = all)
+#     confluence pages get PAGE_ID
+#                         one page (GET /wiki/api/v2/pages/ID); --body-format storage|atlas_doc_format|
+#                         view|export_view|styled_view|editor includes the body, --version N reads an
+#                         older version. --body-out FILE writes only the body value (storage unless
+#                         --body-format says otherwise) to FILE with mode 600, ready to edit and send
+#                         back with pages update --body-file; it refuses an existing FILE without
+#                         --overwrite
+#     confluence pages children PAGE_ID
+#                         direct children of any content type (GET /pages/ID/direct-children)
+#     confluence pages descendants PAGE_ID
+#                         descendants down to --depth N levels (1 to 10, Confluence default 2)
+#     confluence pages ancestors PAGE_ID
+#     confluence pages versions PAGE_ID
+#     confluence pages version PAGE_ID NUMBER
+#                         one version's number, author, date, message and minorEdit flag
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -181,8 +206,8 @@
 #
 #     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
 #     --body, --body-file, --fields-file (issue move), --api, --data-file, --wait, --from, --to, --value,
-#     --value-file, --keys, --status, --key, --name, --private, --homepage and --description (spaces),
-#     as listed under COMMANDS.
+#     --value-file, --keys, --status, --key, --name, --private, --homepage, --description (spaces),
+#     --space, --title, --version, --body-out, --overwrite and --depth, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

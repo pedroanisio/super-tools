@@ -1,7 +1,8 @@
-"""Atlassian Cloud transport for Jira REST v3 and Confluence REST v2/v1. Credentials never follow redirects."""
+"""Atlassian Cloud transport for Jira REST v3 and Confluence REST v2/v1. Credentials never leave the configured origin."""
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 import email.utils
 import json
 import os
@@ -10,7 +11,7 @@ import secrets
 import shutil
 import tempfile
 import time
-from typing import IO, Any
+from typing import IO, Any, TypeVar
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +21,7 @@ from . import __version__
 # Base path of each API family, appended to the site URL.
 API_BASES = {'jira': '/rest/api/3', 'confluence': '/wiki/api/v2', 'confluence-v1': '/wiki/rest/api'}
 MAX_REDIRECTS = 5
+T = TypeVar('T')
 REDIRECTS = (301, 302, 303, 307, 308)
 
 
@@ -139,6 +141,33 @@ def retry_delay(header: str, attempt: int) -> float:
     return float(2 ** attempt)
 
 
+def atomic_write(dest: str, write: Callable[[IO[bytes]], T], overwrite: bool = False) -> tuple[T, int]:
+    """(write(file), size) for a new mode-600 file at `dest`, which appears only once `write` returns.
+
+    An existing `dest` is replaced only when `overwrite`; a failed write leaves nothing behind.
+    """
+    target = Path(dest)
+    if target.exists() and not overwrite:
+        raise JiraError(f'{dest} exists; pass --overwrite to replace it.')
+    fd, temp = tempfile.mkstemp(dir=target.parent, prefix=f'.{target.name}.', suffix='.part')
+    try:
+        with os.fdopen(fd, 'wb') as out:
+            result = write(out)
+            size = out.tell()
+        if overwrite:
+            os.replace(temp, target)
+        else:
+            os.link(temp, target)
+            os.unlink(temp)
+    except FileExistsError:
+        os.unlink(temp)
+        raise JiraError(f'{dest} exists; pass --overwrite to replace it.') from None
+    except BaseException:
+        os.unlink(temp)
+        raise
+    return result, size
+
+
 class Client:
     """Basic-auth JSON client for one Atlassian Cloud site."""
 
@@ -240,33 +269,18 @@ class Client:
         An existing `dest` is replaced only when `overwrite`; nothing is left behind on failure.
         """
         validate_path(path)
-        target = Path(dest)
-        if target.exists() and not overwrite:
-            raise JiraError(f'{dest} exists; pass --overwrite to replace it.')
         url = self.base(api) + path
         origin = urllib.parse.urlsplit(url)[:2]
-        fd, temp = tempfile.mkstemp(dir=target.parent or '.', prefix=f'.{target.name}.', suffix='.part')
-        try:
-            with os.fdopen(fd, 'wb') as out:
-                def save(response: Any) -> str:
-                    out.seek(0)
-                    out.truncate()
-                    shutil.copyfileobj(response, out)
-                    return str(response.headers.get('Content-Type', ''))
-                content_type = self.attempts(lambda: self.open_following(url, origin), save, True)
-                size = out.tell()
-            if overwrite:
-                os.replace(temp, target)
-            else:
-                os.link(temp, target)
-                os.unlink(temp)
-        except FileExistsError:
-            os.unlink(temp)
-            raise JiraError(f'{dest} exists; pass --overwrite to replace it.') from None
-        except BaseException:
-            os.unlink(temp)
-            raise
-        return {'path': str(target), 'bytes': size, 'content_type': content_type}
+
+        def fetch(out: IO[bytes]) -> str:
+            def save(response: Any) -> str:
+                out.seek(0)
+                out.truncate()
+                shutil.copyfileobj(response, out)
+                return str(response.headers.get('Content-Type', ''))
+            return str(self.attempts(lambda: self.open_following(url, origin), save, True))
+        content_type, size = atomic_write(dest, fetch, overwrite)
+        return {'path': dest, 'bytes': size, 'content_type': content_type}
 
     def pages(self, path: str, field: str = 'values', limit: int = 0) -> list[Any]:
         """Every item of an offset-paginated listing under `field`; `limit` 0 means all."""
