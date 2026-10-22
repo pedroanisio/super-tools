@@ -155,4 +155,4 @@ jira-cli api GET '/spaces?limit=5' --api confluence
 
 ## Tests
 
-`python3 test_jira_cli.py` and `python3 test_confluence.py`, run from this directory, test the commands against a fake client and the transport against a patched opener. They need no network and no credentials. `make check` runs both.
+`python3 test_jira_cli.py` and `python3 test_confluence.py`, run from this directory, test the commands against a fake client and the transport against a patched opener. `python3 test_e2e.py` runs the real CLI over TLS against a local fake of the Jira and Confluence routes (`testdata/localhost.pem` is its self-signed test certificate): cursor pagination, a 409 version conflict, 429 with `Retry-After`, a download redirected to another host, and multipart upload parsing, with `time.sleep` mocked. None of them needs network or credentials. `make check` runs all three.
