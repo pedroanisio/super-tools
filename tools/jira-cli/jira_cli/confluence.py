@@ -16,6 +16,7 @@ Leaf = Callable[..., argparse.ArgumentParser]
 POLL_INTERVAL = 2.0
 MAX_WAIT = 3600
 MAX_ARCHIVE = 300
+NOUNS = {'pages': 'page', 'blogposts': 'blog post'}
 ARCHIVE_NOTE = ('v1 POST /content/archive is marked Experimental; it needs a paid plan (Premium for more than '
                 'one page) and the Archive permission on each page.')
 COPY_PARTS = {'attachments': 'copyAttachments', 'labels': 'copyLabels', 'permissions': 'copyPermissions',
@@ -133,7 +134,8 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
         return {k: row[k] for k in ('id', 'key', 'name', 'type', 'status') if k in row}
     if 'title' in row and 'spaceId' in row and 'type' not in row:
         return {'id': row.get('id', ''), 'title': row['title'], 'status': row.get('status', ''), 'space': row['spaceId'],
-                'version': (row.get('version') or {}).get('number', ''), 'parent': row.get('parentId') or ''}
+                'version': (row.get('version') or {}).get('number', ''),
+                **({'parent': row['parentId'] or ''} if 'parentId' in row else {})}
     if 'title' in row and 'id' in row:
         return {k: row.get(k, '') for k in ('id', 'title', 'status', 'type')}
     if 'number' in row and 'createdAt' in row:
@@ -206,7 +208,8 @@ def checked_put(client: Client, args: argparse.Namespace, path: str, body: dict[
         if exc.status != 409:
             raise
         current = (client.request('GET', content, api='confluence').get('version') or {}).get('number')
-        noun = content.strip('/').replace('s/', ' ', 1)  # '/pages/5' -> 'page 5'
+        collection, _, ident = content.strip('/').partition('/')
+        noun = f'{NOUNS.get(collection, collection)} {ident}'  # '/blogposts/7' -> 'blog post 7'
         if current != base_version or 'version must be incremented' in str(exc).lower():
             raise JiraError(f'Version conflict: {noun} is now at version {current}; '
                             f'this edit was based on version {base_version}. Re-read it and apply the edit again. '
@@ -284,30 +287,32 @@ def page_archive(args: argparse.Namespace, client: Client) -> Any:
 
 
 def page_restore(args: argparse.Namespace, client: Client) -> Any:
-    """Run pages restore: put a trashed or deleted page back to current, leaving its content as it is."""
-    path = '/pages/' + segment(args.page_id)
+    """Run pages or blogposts restore: put trashed or deleted content back to current, leaving it as it is."""
+    noun = NOUNS[args.action].capitalize()
+    path = f'/{args.action}/' + segment(args.page_id)
     page = client.request('GET', path, api='confluence')
     status = page.get('status')
     if status == 'archived':
-        raise JiraError(f'Page {args.page_id} is archived; the Confluence REST API documents no restore for archived '
+        raise JiraError(f'{noun} {args.page_id} is archived; the Confluence REST API documents no restore for archived '
                         'pages. Restore it from the space\'s archived pages in Confluence.')
     if status not in ('trashed', 'deleted'):
-        raise JiraError(f'Page {args.page_id} is {status}; only trashed or deleted pages can be restored.')
+        raise JiraError(f'{noun} {args.page_id} is {status}; only trashed or deleted {args.action} can be restored.')
     base = page['version']['number']
     body = {'id': args.page_id, 'status': 'current', 'title': page['title'], 'version': {'number': base + 1}}
     return checked_put(client, args, path, body, path, base)
 
 
 def page_write(args: argparse.Namespace, client: Client) -> Any:
-    """Run one confluence pages write command."""
+    """Run one confluence pages or blogposts create, update, rename or delete."""
+    root = '/' + args.action
     if args.op == 'create':
         body: dict[str, Any] = {'spaceId': space_id(client, args.space), 'status': 'draft' if args.draft else 'current',
                                 'title': args.title}
-        if args.parent:
+        if getattr(args, 'parent', None):
             body['parentId'] = args.parent
         body['body'] = body_of(args)
-        return mutate(client, args, 'POST', '/pages', body, 'confluence')
-    base = '/pages/' + segment(args.page_id)
+        return mutate(client, args, 'POST', root, body, 'confluence')
+    base = f'{root}/' + segment(args.page_id)
     if args.op == 'delete':
         return mutate(client, args, 'DELETE', query(base, {'purge': 'true' if args.purge else None}), api='confluence')
     if args.op == 'rename':
@@ -322,7 +327,8 @@ def page_write(args: argparse.Namespace, client: Client) -> Any:
     version = int((page.get('version') or {}).get('number') or 0)
     current_body = ((page.get('body') or {}).get('storage') or {}).get('value')
     if new_body is None and not isinstance(current_body, str):
-        raise JiraError(f'Page {args.page_id} returned no storage body to keep; give --body or --body-file.')
+        raise JiraError(f'{NOUNS[args.action].capitalize()} {args.page_id} returned no storage body to keep; '
+                        'give --body or --body-file.')
     status = page.get('status') if page.get('status') in ('current', 'draft') else 'current'
     update = {'id': str(page.get('id', args.page_id)), 'status': status, 'title': args.title or page.get('title'),
               'body': new_body or {'representation': 'storage', 'value': current_body},
@@ -331,7 +337,7 @@ def page_write(args: argparse.Namespace, client: Client) -> Any:
 
 
 def pages(args: argparse.Namespace, client: Client) -> Any:
-    """Run one confluence pages command."""
+    """Run one confluence pages or blogposts command; blog posts share the page contract where v2 does."""
     op = args.op
     if op in ('create', 'update', 'rename', 'delete'):
         return page_write(args, client)
@@ -345,9 +351,9 @@ def pages(args: argparse.Namespace, client: Client) -> Any:
         return page_restore(args, client)
     if op == 'list':
         params = {'title': args.title, 'status': statuses(args.status)}
-        path = '/spaces/' + segment(space_id(client, args.space)) + '/pages' if args.space else '/pages'
+        path = f'/spaces/{segment(space_id(client, args.space))}/{args.action}' if args.space else '/' + args.action
         return client.cursor(query(path, params), api='confluence', limit=args.limit)
-    base = '/pages/' + segment(args.page_id)
+    base = f'/{args.action}/' + segment(args.page_id)
     if op == 'get':
         fmt = args.body_format or ('storage' if args.body_out else None)
         page = client.request('GET', query(base, {'body-format': fmt, 'version': args.version}), api='confluence')
@@ -357,6 +363,31 @@ def pages(args: argparse.Namespace, client: Client) -> Any:
     paths = {'children': base + '/direct-children', 'ancestors': base + '/ancestors', 'versions': base + '/versions',
              'descendants': query(base + '/descendants', {'depth': getattr(args, 'depth', None)})}
     return client.cursor(paths[op], api='confluence', limit=args.limit)
+
+
+def content_commands(leaf: Leaf, ops: Any, noun: str, listed: str) -> None:
+    """Add to `ops` the commands pages and blog posts share; `listed` names the statuses list accepts."""
+    ident = noun + '_id'
+    q = leaf(ops, 'list'); q.add_argument('--space', help='Space key or id (default: every space).')
+    q.add_argument('--title', help=f'Exact {noun} title.'); q.add_argument('--status', help='Comma-separated: ' + listed + '.')
+    q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(ops, 'get'); q.add_argument('page_id', metavar=ident)
+    q.add_argument('--body-format', choices=['storage', 'atlas_doc_format', 'view', 'export_view', 'styled_view', 'editor'])
+    q.add_argument('--version', type=positive, help='Read this version number instead of the current one.')
+    q.add_argument('--body-out', help='Write only the body (default storage) to this file, mode 600.')
+    q.add_argument('--overwrite', action='store_true', help='Replace an existing --body-out file.')
+    q = leaf(ops, 'versions'); q.add_argument('page_id', metavar=ident); q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(ops, 'version'); q.add_argument('page_id', metavar=ident); q.add_argument('number', type=positive)
+    q = leaf(ops, 'create'); q.add_argument('--space', required=True); q.add_argument('--title', required=True)
+    if noun == 'page':
+        q.add_argument('--parent', help='Parent page id.')
+    q.add_argument('--draft', action='store_true'); body_options(q); writing(q)
+    q = leaf(ops, 'update'); q.add_argument('page_id', metavar=ident); q.add_argument('--title')
+    q.add_argument('--message', help='Version message.'); body_options(q, required=False); writing(q)
+    q = leaf(ops, 'delete'); q.add_argument('page_id', metavar=ident)
+    q.add_argument('--purge', action='store_true', help=f'Permanently delete a {noun} already in the trash.')
+    writing(q, True)
+    q = leaf(ops, 'restore'); q.add_argument('page_id', metavar=ident); writing(q)
 
 
 def add_commands(leaf: Leaf, sub: Any) -> None:
@@ -392,26 +423,14 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the deletion task (default 0).')
 
     page_ops = group('pages', help='Confluence pages over v2.')
-    q = leaf(page_ops, 'list'); q.add_argument('--space', help='Space key or id (default: every space).')
-    q.add_argument('--title', help='Exact page title.'); q.add_argument('--status', help='Comma-separated: current,archived,trashed,deleted.')
-    q.add_argument('--limit', type=nonnegative, default=0)
-    q = leaf(page_ops, 'get'); q.add_argument('page_id')
-    q.add_argument('--body-format', choices=['storage', 'atlas_doc_format', 'view', 'export_view', 'styled_view', 'editor'])
-    q.add_argument('--version', type=positive, help='Read this version number instead of the current one.')
-    q.add_argument('--body-out', help='Write only the body (default storage) to this file, mode 600.')
-    q.add_argument('--overwrite', action='store_true', help='Replace an existing --body-out file.')
-    for name in ('children', 'ancestors', 'versions', 'descendants'):
+    post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
+    for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
+                              (post_ops, 'blogpost', 'current,trashed,deleted')):
+        content_commands(leaf, ops, noun, listed)
+    for name in ('children', 'ancestors', 'descendants'):
         q = leaf(page_ops, name); q.add_argument('page_id'); q.add_argument('--limit', type=nonnegative, default=0)
     q.add_argument('--depth', type=depth, help='Levels below the page, 1 to 10 (Confluence default 2).')
-    q = leaf(page_ops, 'version'); q.add_argument('page_id'); q.add_argument('number', type=positive)
-    q = leaf(page_ops, 'create'); q.add_argument('--space', required=True); q.add_argument('--title', required=True)
-    q.add_argument('--parent', help='Parent page id.'); q.add_argument('--draft', action='store_true')
-    body_options(q); writing(q)
-    q = leaf(page_ops, 'update'); q.add_argument('page_id'); q.add_argument('--title')
-    q.add_argument('--message', help='Version message.'); body_options(q, required=False); writing(q)
     q = leaf(page_ops, 'rename'); q.add_argument('page_id'); q.add_argument('title'); writing(q)
-    q = leaf(page_ops, 'delete'); q.add_argument('page_id')
-    q.add_argument('--purge', action='store_true', help='Permanently delete a page already in the trash.'); writing(q, True)
     q = leaf(page_ops, 'move'); q.add_argument('page_id')
     q.add_argument('--position', required=True, choices=['before', 'after', 'append'])
     q.add_argument('--target', required=True, help='Page id the position is relative to.'); writing(q, True)
@@ -429,7 +448,6 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the copy task (default 0).')
     q = leaf(page_ops, 'archive'); q.add_argument('page_ids', nargs='+', metavar='page_id'); writing(q)
     q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the archive task (default 0).')
-    q = leaf(page_ops, 'restore'); q.add_argument('page_id'); writing(q)
 
 
 def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> Any:
@@ -447,6 +465,6 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return convert(client, value_of(args), args.source, args.target, args.wait)
     if action == 'spaces':
         return spaces(args, client)
-    if action == 'pages':
+    if action in ('pages', 'blogposts'):
         return pages(args, client)
     raise JiraError('Unknown confluence command.')

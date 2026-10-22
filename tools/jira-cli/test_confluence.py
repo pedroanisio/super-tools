@@ -961,5 +961,69 @@ class ArchiveRestore(Base):
         self.assertEqual(self.writes(), [])
 
 
+POST = {'id': '7', 'status': 'current', 'title': 'News', 'spaceId': '98306', 'authorId': 'u1',
+        'version': {'number': 2, 'message': ''}, 'body': {'storage': {'representation': 'storage', 'value': '<p>n</p>'}}}
+
+
+class BlogPosts(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.client.replies[('GET', '/blogposts/7')] = POST
+
+    def test_reads_share_the_pages_contract(self):
+        self.assertEqual(self.run_command(['confluence', 'blogposts', 'get', '7', '--body-format', 'view']), POST)
+        self.run_command(['confluence', 'blogposts', 'list', '--space', 'DOC', '--title', 'News', '--status', 'current,trashed'])
+        self.run_command(['confluence', 'blogposts', 'list', '--limit', '2'])
+        self.run_command(['confluence', 'blogposts', 'versions', '7'])
+        self.run_command(['confluence', 'blogposts', 'version', '7', '1'])
+        self.assertEqual(self.client.calls, [
+            ('GET', 'confluence', '/blogposts/7?body-format=view', None),
+            ('GET', 'confluence', '/spaces?keys=DOC', None),
+            ('LIST', 'confluence', '/spaces/98306/blogposts?title=News&status=current&status=trashed', 0),
+            ('LIST', 'confluence', '/blogposts', 2),
+            ('LIST', 'confluence', '/blogposts/7/versions', 0),
+            ('GET', 'confluence', '/blogposts/7/versions/1', None)])
+        self.assertEqual(row_of(POST), {'id': '7', 'title': 'News', 'status': 'current', 'space': '98306', 'version': 2})
+
+    def test_body_out_names_the_blog_post(self):
+        self.client.replies[('GET', '/blogposts/7')] = dict(POST, body={})
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(JiraError, 'no storage body'):
+            self.run_command(['confluence', 'blogposts', 'get', '7', '--body-out', str(Path(tmp) / 'p.xml')])
+
+    def test_create_update_and_delete(self):
+        self.run_command(['confluence', 'blogposts', 'create', '--space', 'DOC', '--title', 'Hi', '--body', 'x', '--draft',
+                          '--apply'])
+        self.run_command(['confluence', 'blogposts', 'update', '7', '--title', 'Hello', '--message', 'm', '--apply'])
+        self.run_command(['confluence', 'blogposts', 'delete', '7', '--purge', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [
+            ('POST', 'confluence', '/blogposts', {'spaceId': '98306', 'status': 'draft', 'title': 'Hi',
+                                                  'body': {'representation': 'storage', 'value': '<p>x</p>'}}),
+            ('PUT', 'confluence', '/blogposts/7', {'id': '7', 'status': 'current', 'title': 'Hello',
+                                                   'body': {'representation': 'storage', 'value': '<p>n</p>'},
+                                                   'version': {'number': 3, 'message': 'm'}}),
+            ('DELETE', 'confluence', '/blogposts/7?purge=true', None)])
+        with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+            build_parser().parse_args(['confluence', 'blogposts', 'create', '--space', 'DOC', '--title', 'x', '--parent', '4',
+                                       '--body', 'x'])
+        with self.assertRaisesRegex(JiraError, '--yes'):
+            self.run_command(['confluence', 'blogposts', 'delete', '7', '--apply'])
+
+    def test_conflict_and_restore_name_the_blog_post(self):
+        self.client.replies[('PUT', '/blogposts/7')] = Mock(side_effect=JiraError('HTTP 409: Conflict', 409, True))
+        states = [POST, dict(POST, version={'number': 4})]
+        self.client.replies[('GET', '/blogposts/7')] = lambda path, data: states.pop(0) if len(states) > 1 else states[0]
+        with self.assertRaisesRegex(JiraError, 'Version conflict: blog post 7 is now at version 4'):
+            self.run_command(['confluence', 'blogposts', 'update', '7', '--body', 'y', '--apply'])
+        self.client.replies[('GET', '/blogposts/7')] = POST
+        with self.assertRaisesRegex(JiraError, 'Blog post 7 is current; only trashed or deleted'):
+            self.run_command(['confluence', 'blogposts', 'restore', '7'])
+        self.client.replies[('GET', '/blogposts/7')] = dict(POST, status='trashed')
+        del self.client.replies[('PUT', '/blogposts/7')]
+        self.run_command(['confluence', 'blogposts', 'restore', '7', '--apply'])
+        self.assertEqual(self.writes()[-1], ('PUT', 'confluence', '/blogposts/7',
+                                             {'id': '7', 'status': 'current', 'title': 'News', 'version': {'number': 3}}))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

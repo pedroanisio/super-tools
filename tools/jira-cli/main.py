@@ -54,6 +54,17 @@
 #              [--title-search TEXT --title-replace TEXT] [--include PARTS] [--wait SECONDS]
 #     jira-cli confluence pages archive PAGE_ID... [--wait SECONDS]
 #     jira-cli confluence pages restore PAGE_ID
+#     jira-cli confluence blogposts list [--space SPACE] [--title TITLE] [--status A,B] [--limit N]
+#     jira-cli confluence blogposts get BLOGPOST_ID [--body-format FORMAT] [--version N]
+#              [--body-out FILE [--overwrite]]
+#     jira-cli confluence blogposts versions BLOGPOST_ID [--limit N]
+#     jira-cli confluence blogposts version BLOGPOST_ID NUMBER
+#     jira-cli confluence blogposts create --space SPACE --title TITLE [--draft]
+#              (--body TEXT | --body-file FILE [--body-format FORMAT])
+#     jira-cli confluence blogposts update BLOGPOST_ID [--title TITLE] [--message TEXT]
+#              [--body TEXT | --body-file FILE [--body-format FORMAT]]
+#     jira-cli confluence blogposts delete BLOGPOST_ID [--purge]
+#     jira-cli confluence blogposts restore BLOGPOST_ID
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -213,6 +224,11 @@
 #                         PUT /wiki/api/v2/pages/ID with status current: puts a trashed or deleted page
 #                         back, content unchanged. The API documents no restore for archived pages, so
 #                         those are refused
+#     confluence blogposts list|get|versions|version|create|update|delete|restore
+#                         the pages commands of the same name over /wiki/api/v2/blogposts and
+#                         /wiki/api/v2/spaces/ID/blogposts, with the same version and 409 handling.
+#                         Blog posts have no parent, rename, tree, move, copy or archive; rename one with
+#                         update --title. list --status takes current, trashed and deleted
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
