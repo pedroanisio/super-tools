@@ -20,6 +20,7 @@ POLL_INTERVAL = 2.0
 MAX_WAIT = 3600
 MAX_ARCHIVE = 300
 USER_PAGE = 100
+USERS_BULK = 100  # account ids per POST /users-bulk
 EXCERPTS = ('highlight', 'indexed', 'none', 'highlight_unescaped', 'indexed_unescaped')
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 USER_FIELD = re.compile(r'(?<![\w.])user(?:\.(?:fullname|accountid|userkey))?\s*(?:!?[=~]|not\s+in\b|in\b)', re.I)
@@ -173,6 +174,11 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
         return {'id': row.get('id', ''), 'title': row.get('title', ''), 'media_type': row['mediaType'],
                 'bytes': row['fileSize'], 'version': (row.get('version') or {}).get('number', ''),
                 'comment': row.get('comment') or ''}
+    if 'localId' in row and 'status' in row and ('pageId' in row or 'blogPostId' in row):
+        on = f"page {row['pageId']}" if row.get('pageId') else f"blogpost {row.get('blogPostId') or ''}"
+        body = ((row.get('body') or {}).get('storage') or {}).get('value') or ''
+        return {'id': row.get('id', ''), 'status': row['status'], 'on': on, 'assignee': row.get('assignedTo') or '',
+                'due': row.get('dueAt') or '', 'text': text_of(body)}
     if 'version' in row and any(key in row for key in COMMENT_PARENTS):
         version = row.get('version') or {}
         body = ((row.get('body') or {}).get('storage') or {}).get('value') or ''
@@ -239,6 +245,59 @@ def user_search(client: Client, cql: str, limit: int) -> list[Any]:
         total = response.get('totalSize')
         if not values or (limit and len(out) >= limit) or (isinstance(total, int) and len(out) >= total):
             return out
+
+
+def users_bulk(client: Client, value: str) -> list[Any]:
+    """The v2 users for the comma-separated account ids in `value`, deduplicated, USERS_BULK ids per request."""
+    ids = list(dict.fromkeys(a.strip() for a in value.split(',') if a.strip()))
+    if not ids:
+        raise JiraError('Give at least one account id.')
+    out: list[Any] = []
+    for start in range(0, len(ids), USERS_BULK):
+        response = client.request('POST', '/users-bulk', {'accountIds': ids[start:start + USERS_BULK]},
+                                  read_only=True, api='confluence')
+        found = response.get('results') if isinstance(response, dict) else None
+        if not isinstance(found, list):
+            raise JiraError('Unexpected users-bulk response.')
+        out.extend(found)
+    return out
+
+
+def users(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence users command; account ids are given, never looked up from names."""
+    if args.op == 'search':
+        return user_search(client, args.cql, args.limit)
+    if args.op == 'get':
+        return client.request('GET', query('/user', {'accountId': args.account_id}), api='confluence-v1')
+    return users_bulk(client, args.account_ids)
+
+
+def groups(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence groups command over v1, addressing groups by id."""
+    if args.op == 'list':
+        return client.cursor('/group', api='confluence-v1', limit=args.limit, page_size=100)
+    if args.op == 'members':
+        path = f'/group/{segment(args.group_id)}/membersByGroupId'
+        return client.cursor(path, api='confluence-v1', limit=args.limit, page_size=100)
+    if args.op == 'add-member':
+        path = query('/group/userByGroupId', {'groupId': args.group_id})
+        return mutate(client, args, 'POST', path, {'accountId': args.account_id}, 'confluence-v1')
+    path = query('/group/userByGroupId', {'groupId': args.group_id, 'accountId': args.account_id})
+    return mutate(client, args, 'DELETE', path, api='confluence-v1')
+
+
+def tasks(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence tasks command over the v2 inline task group."""
+    if args.op == 'list':
+        params = {'body-format': 'storage', 'space-id': space_id(client, args.space) if args.space else None,
+                  'page-id': args.page, 'blogpost-id': args.blogpost, 'assigned-to': args.assignee,
+                  'status': args.status}
+        return client.cursor(query('/tasks', params), api='confluence', limit=args.limit)
+    base = '/tasks/' + segment(args.task_id)
+    if args.op == 'get':
+        return client.request('GET', query(base, {'body-format': 'storage'}), api='confluence')
+    status = 'complete' if args.op == 'complete' else 'incomplete'
+    return mutate(client, args, 'PUT', base, {'status': status}, 'confluence')
 
 
 def comment_of(client: Client, comment_id: str, fmt: str | None = None) -> tuple[str, dict[str, Any]]:
@@ -850,6 +909,23 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     user_ops = group('users', help='Confluence users.')
     q = leaf(user_ops, 'search', help='CQL user search (user, user.fullname, user.accountid, user.userkey).')
     q.add_argument('cql'); q.add_argument('--limit', type=nonnegative, default=100, help='Users (default 100; 0 = all).')
+    q = leaf(user_ops, 'get', help='One user by account id over v1.'); q.add_argument('account_id')
+    q = leaf(user_ops, 'bulk', help='Users by account id over v2 POST /users-bulk.')
+    q.add_argument('account_ids', help='Comma-separated account ids.')
+    group_ops = group('groups', help='Confluence groups over v1, by group id; member changes need site admin.')
+    q = leaf(group_ops, 'list'); q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(group_ops, 'members'); q.add_argument('group_id'); q.add_argument('--limit', type=nonnegative, default=0)
+    for name in ('add-member', 'remove-member'):
+        q = leaf(group_ops, name); q.add_argument('group_id'); q.add_argument('--account-id', required=True)
+        writing(q, name == 'remove-member')
+    task_ops = group('tasks', help='Inline tasks on pages and blog posts over v2.')
+    q = leaf(task_ops, 'list'); q.add_argument('--space', help='Space key or id.')
+    q.add_argument('--page', help='Page id.'); q.add_argument('--blogpost', help='Blog post id.')
+    q.add_argument('--assignee', help='Assignee account id.'); q.add_argument('--status', choices=['incomplete', 'complete'])
+    q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(task_ops, 'get'); q.add_argument('task_id')
+    for name in ('complete', 'reopen'):
+        q = leaf(task_ops, name); q.add_argument('task_id'); writing(q)
 
     comment_ops = group('comments', help='Footer and inline comments on pages and blog posts, with replies.')
     q = leaf(comment_ops, 'list'); q.add_argument('page_id', nargs='?'); q.add_argument('--blogpost', help='Blog post id.')
@@ -1041,7 +1117,11 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
     if action in CONTAINERS:
         return containers(args, client)
     if action == 'users':
-        return user_search(client, args.cql, args.limit)
+        return users(args, client)
+    if action == 'groups':
+        return groups(args, client)
+    if action == 'tasks':
+        return tasks(args, client)
     if action in ('pages', 'blogposts'):
         return pages(args, client)
     raise JiraError('Unknown confluence command.')

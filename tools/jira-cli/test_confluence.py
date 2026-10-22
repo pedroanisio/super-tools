@@ -1593,5 +1593,97 @@ class Containers(Base):
         self.assertEqual(row_of(folder), {'id': '7', 'title': 'Plans', 'status': 'current', 'type': 'folder'})
 
 
+TASK = {'id': '1', 'localId': '16', 'spaceId': '98306', 'pageId': '5', 'blogPostId': None, 'status': 'incomplete',
+        'body': {'storage': {'value': '<span>Ship &amp; tell</span>'}}, 'createdBy': 'u1', 'assignedTo': 'u2',
+        'completedBy': None, 'createdAt': '2026-10-20T19:59:49.426Z', 'dueAt': '2026-11-01T00:00:00.000Z',
+        'completedAt': None, 'updatedAt': None}
+
+
+class Tasks(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+
+    def test_list_filters_map_to_v2_parameters(self):
+        self.run_command(['confluence', 'tasks', 'list', '--space', 'DOC', '--page', '5', '--assignee', 'u2',
+                          '--status', 'complete', '--limit', '9'])
+        self.run_command(['confluence', 'tasks', 'list', '--blogpost', '8'])
+        self.assertEqual(self.client.calls[1:], [
+            ('LIST', 'confluence', query('/tasks', {'body-format': 'storage', 'space-id': '98306', 'page-id': '5',
+                                                    'assigned-to': 'u2', 'status': 'complete'}), 9),
+            ('LIST', 'confluence', '/tasks?body-format=storage&blogpost-id=8', 0)])
+
+    def test_get_reads_one_task(self):
+        self.run_command(['confluence', 'tasks', 'get', '1'])
+        self.assertEqual(self.client.calls, [('GET', 'confluence', '/tasks/1?body-format=storage', None)])
+
+    def test_complete_and_reopen_put_the_status(self):
+        preview = self.run_command(['confluence', 'tasks', 'complete', '1'])
+        self.assertEqual((preview['method'], preview['body']), ('PUT', {'status': 'complete'}))
+        self.run_command(['confluence', 'tasks', 'complete', '1', '--apply'])
+        self.run_command(['confluence', 'tasks', 'reopen', '1', '--apply'])
+        self.assertEqual(self.writes(), [('PUT', 'confluence', '/tasks/1', {'status': 'complete'}),
+                                         ('PUT', 'confluence', '/tasks/1', {'status': 'incomplete'})])
+
+    def test_status_choices_are_enforced(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_command(['confluence', 'tasks', 'list', '--status', 'done'])
+
+    def test_task_row(self):
+        self.assertEqual(row_of(TASK), {'id': '1', 'status': 'incomplete', 'on': 'page 5', 'assignee': 'u2',
+                                        'due': '2026-11-01T00:00:00.000Z', 'text': 'Ship & tell'})
+        post = {**TASK, 'pageId': None, 'blogPostId': '8', 'body': None, 'assignedTo': None, 'dueAt': None}
+        self.assertEqual(row_of(post), {'id': '1', 'status': 'incomplete', 'on': 'blogpost 8', 'assignee': '',
+                                        'due': '', 'text': ''})
+
+
+class Users(Base):
+    def test_get_reads_v1_user_by_account_id(self):
+        self.run_command(['confluence', 'users', 'get', '712020:abc'])
+        self.assertEqual(self.client.calls, [('GET', 'confluence-v1', '/user?accountId=712020%3Aabc', None)])
+
+    def test_bulk_posts_account_ids_as_a_read_in_batches(self):
+        ids = [f'a{n}' for n in range(205)]
+        self.client.replies[('POST', '/users-bulk')] = lambda path, data: {'results': [
+            {'accountId': a} for a in data['accountIds']]}
+        out = self.run_command(['confluence', 'users', 'bulk', ','.join(ids + ['a0'])])
+        self.assertEqual([len(c[3]['accountIds']) for c in self.client.calls], [100, 100, 5])
+        self.assertEqual({c[:3] for c in self.client.calls}, {('POST', 'confluence', '/users-bulk')})
+        self.assertEqual([u['accountId'] for u in out], ids)
+
+    def test_bulk_needs_an_account_id(self):
+        with self.assertRaisesRegex(JiraError, 'Give at least one account id'):
+            self.run_command(['confluence', 'users', 'bulk', ' , '])
+
+    def test_bulk_refuses_an_unexpected_reply(self):
+        self.client.replies[('POST', '/users-bulk')] = {'oops': 1}
+        with self.assertRaisesRegex(JiraError, 'Unexpected users-bulk response'):
+            self.run_command(['confluence', 'users', 'bulk', 'a1'])
+
+    def test_search_still_routes_to_user_search(self):
+        self.client.replies[('GET', '/search/user')] = {'results': [], 'totalSize': 0}
+        self.run_command(['confluence', 'users', 'search', 'user.fullname~"Ana"'])
+        self.assertTrue(self.client.calls[0][2].startswith('/search/user?cql='))
+
+
+class Groups(Base):
+    def test_list_and_members_page_v1(self):
+        self.run_command(['confluence', 'groups', 'list', '--limit', '3'])
+        self.run_command(['confluence', 'groups', 'members', 'g/1'])
+        self.assertEqual(self.client.calls, [('LIST', 'confluence-v1', '/group', 3),
+                                             ('LIST', 'confluence-v1', '/group/g%2F1/membersByGroupId', 0)])
+
+    def test_add_and_remove_member_by_group_id(self):
+        self.run_command(['confluence', 'groups', 'add-member', 'g1', '--account-id', 'acc1', '--apply'])
+        self.run_command(['confluence', 'groups', 'remove-member', 'g1', '--account-id', 'acc1', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [
+            ('POST', 'confluence-v1', '/group/userByGroupId?groupId=g1', {'accountId': 'acc1'}),
+            ('DELETE', 'confluence-v1', '/group/userByGroupId?groupId=g1&accountId=acc1', None)])
+        with self.assertRaisesRegex(JiraError, 'Deletion requires both --apply and --yes'):
+            self.run_command(['confluence', 'groups', 'remove-member', 'g1', '--account-id', 'acc1', '--apply'])
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_command(['confluence', 'groups', 'add-member', 'g1'])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

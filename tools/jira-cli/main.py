@@ -32,6 +32,14 @@
 #              [--wait SECONDS]
 #     jira-cli confluence search CQL [--limit N] [--excerpt STRATEGY] [--include-archived-spaces]
 #     jira-cli confluence users search CQL [--limit N]
+#     jira-cli confluence users get ACCOUNT_ID
+#     jira-cli confluence users bulk ACCOUNT_ID[,ACCOUNT_ID...]
+#     jira-cli confluence groups list [--limit N]
+#     jira-cli confluence groups members GROUP_ID [--limit N]
+#     jira-cli confluence groups add-member|remove-member GROUP_ID --account-id ACCOUNT_ID
+#     jira-cli confluence tasks list [--space SPACE] [--page ID] [--blogpost ID] [--assignee ACCOUNT_ID]
+#              [--status incomplete|complete] [--limit N]
+#     jira-cli confluence tasks get|complete|reopen TASK_ID
 #     jira-cli confluence spaces list [--keys A,B] [--type TYPE] [--status STATUS] [--limit N]
 #     jira-cli confluence spaces get SPACE
 #     jira-cli confluence spaces create --key KEY --name NAME [--description TEXT] [--private]
@@ -199,6 +207,19 @@
 #     confluence users search CQL
 #                         user search over GET /wiki/rest/api/search/user, paged by start and limit; takes
 #                         only the user fields. --limit N users (default 100, 0 for all)
+#     confluence users get|bulk
+#                         get is GET /wiki/rest/api/user?accountId=ID. bulk is POST /wiki/api/v2/users-bulk
+#                         with the comma-separated account ids, deduplicated, 100 per request; a read, so
+#                         no --apply. Account ids are never looked up from names. Table: displayName,
+#                         accountId
+#     confluence groups   v1 /wiki/rest/api/group (list) and /group/ID/membersByGroupId (members),
+#                         paged. add-member is POST /group/userByGroupId?groupId=ID {accountId};
+#                         remove-member is DELETE with --apply --yes. Member changes need site admin,
+#                         Confluence refuses them for app accounts, and they can take seconds to show
+#     confluence tasks    inline tasks over v2 /wiki/api/v2/tasks with the storage body. list filters
+#                         by --space, --page, --blogpost, --assignee and --status. complete and reopen
+#                         PUT /tasks/ID {status}, which also adds a version to the page. Table: id,
+#                         status, on, assignee, due, text
 #     confluence convert  convert a body with the v1 async converter (POST, then GET
 #                         /wiki/rest/api/contentbody/convert/async/...). Not a write: it changes nothing
 #                         and needs no --apply. --from atlas_doc_format|storage|editor; --to one of
@@ -437,8 +458,8 @@
 #     --title-prefix, --title-search, --title-replace, --excerpt, --include-archived-spaces, --kind,
 #     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index, --match-count,
 #     --media-type, --filename, --out, --comment, --minor, --replace, --attachment, --prefix, --on,
-#     --user, --group, --operation, --all, --allow-self-lockout, --target and --embed-url, as listed under
-#     COMMANDS.
+#     --user, --group, --operation, --all, --allow-self-lockout, --target, --embed-url, --page,
+#     --assignee and --account-id, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

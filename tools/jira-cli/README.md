@@ -69,6 +69,8 @@ jira-cli confluence whoami
 - `/folders/ID/children` (CONFCLOUD-84275), which returns 404. `children` uses `/direct-children` instead.
 - Folders, whiteboards, databases and smart links in the page `/children` endpoints (CONFCLOUD-84803). `confluence pages children` uses `/direct-children`, which does list them with their `type`.
 
+`confluence tasks complete` and `reopen` change the task through v2 `PUT /tasks/ID`, and Confluence records each change as a new version of the page that holds the task. `confluence groups add-member` and `remove-member` need site admin. Confluence refuses them for app accounts with `UserModificationNotAllowed`, and a change can take a few seconds to appear in `groups members`.
+
 ## Writes preview by default
 
 Every write prints the method, path and body it would send, and changes nothing. `--apply` sends it. Every deletion also needs `--yes`.
