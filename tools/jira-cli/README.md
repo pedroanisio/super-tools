@@ -61,6 +61,8 @@ jira-cli confluence whoami
 
 `confluence pages archive` uses `POST /wiki/rest/api/content/archive`, which Atlassian marks Experimental. It needs a paid plan, Premium to archive more than one page per request, and the Archive permission on each page. `confluence pages restore` returns trashed pages to current. The REST API documents no restore for archived pages.
 
+`confluence permissions` manages content restrictions through the v2 `restriction-state` and `permissions` endpoints. `confluence space-permissions` reads over v2 and adds or removes over v1, because v2 has no write for space permissions. On the Free plan, Confluence refuses both kinds of permission write, so only the reads work there. A write that would remove your own access is rejected unless you pass `--allow-self-lockout` together with `--yes`.
+
 ## Writes preview by default
 
 Every write prints the method, path and body it would send, and changes nothing. `--apply` sends it. Every deletion also needs `--yes`.

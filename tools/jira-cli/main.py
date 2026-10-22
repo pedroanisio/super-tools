@@ -95,6 +95,19 @@
 #     jira-cli confluence properties get|delete ID KEY [--on KIND]
 #     jira-cli confluence properties set ID KEY (--value JSON | --value-file FILE) [--on KIND]
 #              [--message TEXT]
+#     jira-cli confluence permissions get CONTENT_ID [--on KIND]
+#     jira-cli confluence permissions list CONTENT_ID [--on KIND] [--operation read|update]
+#              [--user ACCOUNT_ID | --group GROUP_ID] [--limit N]
+#     jira-cli confluence permissions state CONTENT_ID [OPEN|EDIT_RESTRICTED|VIEW_RESTRICTED] [--on KIND]
+#              [--allow-self-lockout --yes]
+#     jira-cli confluence permissions add|set CONTENT_ID --operation read|update
+#              (--user ACCOUNT_ID | --group GROUP_ID)... [--on KIND] [--allow-self-lockout --yes]
+#     jira-cli confluence permissions remove CONTENT_ID ((--user ACCOUNT_ID | --group GROUP_ID)
+#              [--operation read|update] | --all) [--on KIND] [--allow-self-lockout]
+#     jira-cli confluence space-permissions available|list [SPACE] [--limit N]
+#     jira-cli confluence space-permissions add SPACE (--user ACCOUNT_ID | --group GROUP)
+#              --operation KEY --target TARGET
+#     jira-cli confluence space-permissions remove SPACE PERMISSION_ID
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -329,6 +342,34 @@
 #                         --message); the value is JSON from --value or --value-file and is refused unless
 #                         it parses. A 409 is reported as a version conflict. delete needs --apply --yes.
 #                         Table: id, key, version, value
+#     confluence permissions get|list|state
+#                         direct restrictions over /wiki/api/v2/{KIND}/ID/restriction-state and
+#                         .../permissions; --on page (default), blogpost, database, whiteboard or folder.
+#                         get returns {state, permissions}; list filters by --operation and one --user or
+#                         --group (table: operation, principal_type, principal_id, created); state reads
+#                         the state, or sets OPEN, EDIT_RESTRICTED or VIEW_RESTRICTED with a PUT
+#     confluence permissions add|set
+#                         add (POST) grants --operation to each --user and --group and keeps the other
+#                         principals; a principal holds one operation, so adding read to one that has
+#                         update downgrades it. set (PUT) replaces every direct permission with the ones
+#                         given
+#     confluence permissions remove
+#                         DELETE .../permissions for one --user or --group (only that --operation when
+#                         given), or --all for every direct permission. Needs --apply --yes
+#                         Confluence rejects a write that removes your own access unless
+#                         --allow-self-lockout is given, and the tool requires --yes with it. The Free
+#                         plan refuses permission writes
+#     confluence space-permissions available|list
+#                         GET /wiki/api/v2/space-permissions (the permissions the site defines) or
+#                         /wiki/api/v2/spaces/ID/permissions (assignments; table: id, principal_type,
+#                         principal_id, operation, target)
+#     confluence space-permissions add|remove
+#                         POST /wiki/rest/api/space/KEY/permission with one --user or --group (name or id)
+#                         and an --operation/--target pair v1 documents: create and delete on page,
+#                         blogpost, comment or attachment (delete also space), read, export, administer
+#                         and restrict_content on space, archive on page; other pairs are refused before
+#                         sending. remove is DELETE .../permission/ID with --apply --yes. Needs space
+#                         admin; removing read space removes all of a principal's space permissions
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -380,8 +421,8 @@
 #     --purge, --position, --target, --destination-space, --destination-parent, --replace, --include,
 #     --title-prefix, --title-search, --title-replace, --excerpt, --include-archived-spaces, --kind,
 #     --resolution, --blogpost, --reply-to, --inline, --selection, --match-index, --match-count,
-#     --media-type, --filename, --out, --comment, --minor, --replace, --attachment, --prefix and --on, as
-#     listed under COMMANDS.
+#     --media-type, --filename, --out, --comment, --minor, --replace, --attachment, --prefix, --on,
+#     --user, --group, --operation, --all, --allow-self-lockout and --target, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

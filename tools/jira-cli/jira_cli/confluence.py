@@ -26,6 +26,13 @@ USER_FIELD = re.compile(r'(?<![\w.])user(?:\.(?:fullname|accountid|userkey))?\s*
 NOUNS = {'pages': 'page', 'blogposts': 'blog post', 'footer-comments': 'footer comment',
          'inline-comments': 'inline comment', 'attachments': 'attachment', 'comments': 'comment', 'spaces': 'space',
          'whiteboards': 'whiteboard', 'databases': 'database', 'folders': 'folder', 'custom-content': 'custom content'}
+RESTRICTABLE = {'page': 'pages', 'blogpost': 'blogposts', 'database': 'databases', 'whiteboard': 'whiteboards',
+                'folder': 'folders'}
+RESTRICTION_STATES = ('OPEN', 'EDIT_RESTRICTED', 'VIEW_RESTRICTED')
+# The operation/target pairs v1 POST /space/{key}/permission documents.
+SPACE_OPERATIONS = {'create': ('page', 'blogpost', 'comment', 'attachment'), 'read': ('space',),
+                    'delete': ('page', 'blogpost', 'comment', 'attachment', 'space'), 'export': ('space',),
+                    'administer': ('space',), 'archive': ('page',), 'restrict_content': ('space',)}
 PROPERTY_OWNERS = {'page': 'pages', 'blogpost': 'blogposts', 'attachment': 'attachments', 'comment': 'comments',
                    'space': 'spaces', 'whiteboard': 'whiteboards', 'database': 'databases', 'folder': 'folders',
                    'custom-content': 'custom-content'}
@@ -146,6 +153,14 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The table columns of a Confluence result, or None when `row` is not one."""
     if 'entityType' in row:
         return search_row(row)
+    if isinstance(row.get('principal'), dict) and 'operation' in row:
+        principal, operation = row['principal'], row['operation']
+        if isinstance(operation, dict):  # a v2 space permission assignment
+            return {'id': row.get('id', ''), 'principal_type': principal.get('type', ''),
+                    'principal_id': principal.get('id', ''), 'operation': operation.get('key', ''),
+                    'target': operation.get('targetType', '')}
+        return {'operation': operation, 'principal_type': principal.get('principalType', ''),
+                'principal_id': principal.get('principalId', ''), 'created': row.get('createdAt', '')}
     if {'key', 'value', 'version'} <= row.keys():
         return {'id': row.get('id', ''), 'key': row['key'], 'version': (row['version'] or {}).get('number', ''),
                 'value': json.dumps(row['value'])}
@@ -446,6 +461,75 @@ def properties(args: argparse.Namespace, client: Client) -> Any:
         raise JiraError(f'Version conflict: property {args.key} on {NOUNS[root]} {args.target} is now at version '
                         f'{current}; this change was based on version {base}. Re-read it and set it again. '
                         f'Server said: {exc}', 409) from None
+
+
+def principals(args: argparse.Namespace) -> list[dict[str, str]]:
+    """The v2 principals named by --user and --group, users first."""
+    return ([{'principalType': 'user', 'principalId': p} for p in args.user or []]
+            + [{'principalType': 'group', 'principalId': p} for p in args.group or []])
+
+
+def lockout(args: argparse.Namespace) -> dict[str, Any]:
+    """The allow-self-lockout query for a permission write; opting in needs --yes with --apply."""
+    if not args.allow_self_lockout:
+        return {}
+    if args.apply and not args.yes:
+        raise JiraError('--allow-self-lockout can remove your own access; add --yes to confirm.')
+    return {'allow-self-lockout': 'true'}
+
+
+def permissions(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence permissions command over the v2 restriction-state and permissions endpoints."""
+    op = args.op
+    base = f'/{RESTRICTABLE[args.on]}/{segment(args.content_id)}'
+    if op == 'get':
+        return {'state': client.request('GET', base + '/restriction-state', api='confluence').get('state'),
+                'permissions': client.cursor(base + '/permissions', api='confluence')}
+    if op == 'state':
+        if args.state is None:
+            return client.request('GET', base + '/restriction-state', api='confluence')
+        return mutate(client, args, 'PUT', query(base + '/restriction-state', lockout(args)), {'state': args.state},
+                      'confluence')
+    who = principals(args)
+    if op == 'list':
+        if len(who) > 1:
+            raise JiraError('Give at most one --user or --group.')
+        params = {'operation': args.operation, 'principal-type': who[0]['principalType'] if who else None,
+                  'principal-id': who[0]['principalId'] if who else None}
+        return client.cursor(query(base + '/permissions', params), api='confluence', limit=args.limit)
+    if op == 'remove':
+        if not (len(who) == 1 and not args.all) and not (args.all and not who and not args.operation):
+            raise JiraError('Give one --user or --group, or --all alone (every direct permission).')
+        params = {} if args.all else {'operation': args.operation, 'principal-type': who[0]['principalType'],
+                                      'principal-id': who[0]['principalId']}
+        return mutate(client, args, 'DELETE', query(base + '/permissions', {**params, **lockout(args)}), api='confluence')
+    if not who:
+        raise JiraError('Give at least one --user or --group.')
+    body = {'permissions': [{'operation': args.operation, 'principals': who}]}
+    return mutate(client, args, 'POST' if op == 'add' else 'PUT', query(base + '/permissions', lockout(args)), body,
+                  'confluence')
+
+
+def space_permissions(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence space-permissions command: reads over v2, add and remove over v1 (v2 has no writes)."""
+    if args.op == 'available':
+        return client.cursor('/space-permissions', api='confluence', limit=args.limit)
+    if args.op == 'list':
+        return client.cursor(f'/spaces/{segment(space_id(client, args.space))}/permissions', api='confluence',
+                             limit=args.limit)
+    path = '/space/' + segment(space_key(client, args.space)) + '/permission'
+    if args.op == 'remove':
+        return mutate(client, args, 'DELETE', f'{path}/{segment(args.permission_id)}', api='confluence-v1')
+    subjects = [('user', u) for u in args.user or []] + [('group', g) for g in args.group or []]
+    if len(subjects) != 1:
+        raise JiraError('Give exactly one --user or --group.')
+    targets = SPACE_OPERATIONS[args.operation]
+    if args.target not in targets:
+        raise JiraError(f'Operation {args.operation!r} does not apply to target {args.target!r}; '
+                        f'it takes: {", ".join(targets)}.')
+    body = {'subject': {'type': subjects[0][0], 'identifier': subjects[0][1]},
+            'operation': {'key': args.operation, 'target': args.target}}
+    return mutate(client, args, 'POST', path, body, 'confluence-v1')
 
 
 def spaces(args: argparse.Namespace, client: Client) -> Any:
@@ -812,6 +896,39 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
         if name in ('set', 'delete'):
             writing(q, name == 'delete')
 
+    permission_ops = group('permissions', help='Content restrictions on pages, blog posts, databases, whiteboards '
+                           'and folders over v2.')
+    for name in ('get', 'list', 'state', 'add', 'set', 'remove'):
+        q = leaf(permission_ops, name); q.add_argument('content_id')
+        q.add_argument('--on', choices=list(RESTRICTABLE), default='page', help='What the id names (default page).')
+        if name == 'state':
+            q.add_argument('state', nargs='?', choices=RESTRICTION_STATES, help='Set this state (omit to read it).')
+        if name in ('list', 'add', 'set', 'remove'):
+            q.add_argument('--user', action='append', help='Account id (repeatable for add and set).')
+            q.add_argument('--group', action='append', help='Group id (repeatable for add and set).')
+            q.add_argument('--operation', choices=['read', 'update'], required=name in ('add', 'set'))
+        if name == 'list':
+            q.add_argument('--limit', type=nonnegative, default=0)
+        if name == 'remove':
+            q.add_argument('--all', action='store_true', help='Remove every direct permission.')
+        if name in ('state', 'add', 'set', 'remove'):
+            q.add_argument('--allow-self-lockout', action='store_true',
+                           help='Let the write remove your own access (needs --yes).')
+            if name == 'remove':
+                writing(q, True)
+            else:
+                q.add_argument('--yes', action='store_true', help='Confirm --allow-self-lockout.'); writing(q)
+    space_permission_ops = group('space-permissions', help='Space permissions: read over v2, add and remove over v1.')
+    q = leaf(space_permission_ops, 'available', help='The space permissions this site defines.')
+    q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(space_permission_ops, 'list'); q.add_argument('space'); q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(space_permission_ops, 'add'); q.add_argument('space')
+    q.add_argument('--user', action='append', help='Account id.'); q.add_argument('--group', action='append', help='Group name or id.')
+    q.add_argument('--operation', required=True, choices=list(SPACE_OPERATIONS))
+    q.add_argument('--target', required=True, choices=sorted({t for ts in SPACE_OPERATIONS.values() for t in ts}))
+    writing(q)
+    q = leaf(space_permission_ops, 'remove'); q.add_argument('space'); q.add_argument('permission_id'); writing(q, True)
+
     page_ops = group('pages', help='Confluence pages over v2.')
     post_ops = group('blogposts', help='Confluence blog posts over v2, with the pages contract where it applies.')
     for ops, noun, listed in ((page_ops, 'page', 'current,archived,trashed,deleted'),
@@ -859,6 +976,10 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return search(args, client)
     if action == 'comments':
         return comments(args, client)
+    if action == 'permissions':
+        return permissions(args, client)
+    if action == 'space-permissions':
+        return space_permissions(args, client)
     if action == 'properties':
         return properties(args, client)
     if action == 'labels':

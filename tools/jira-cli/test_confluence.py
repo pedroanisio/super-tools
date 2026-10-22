@@ -1424,5 +1424,105 @@ class Properties(Base):
         self.assertEqual(row_of(PROPERTY), {'id': 'p1', 'key': 'color', 'version': 2, 'value': '{"a": 1}'})
 
 
+GRANT = {'operation': 'read', 'principal': {'principalType': 'user', 'principalId': 'acc1'},
+         'createdAt': '2026-10-22T09:00:00Z', 'createdBy': 'acc0'}
+ASSIGNMENT = {'id': '327705', 'principal': {'type': 'group', 'id': 'g1'}, 'operation': {'key': 'create', 'targetType': 'page'}}
+
+
+class Permissions(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/pages/5/restriction-state')] = {'state': 'VIEW_RESTRICTED'}
+        self.client.replies[('LIST', '/pages/5/permissions')] = [GRANT]
+
+    def test_get_combines_state_and_direct_permissions(self):
+        self.assertEqual(self.run_command(['confluence', 'permissions', 'get', '5']),
+                         {'state': 'VIEW_RESTRICTED', 'permissions': [GRANT]})
+
+    def test_list_filters_by_operation_and_principal(self):
+        self.run_command(['confluence', 'permissions', 'list', '9', '--on', 'folder', '--operation', 'update',
+                          '--group', 'g1', '--limit', '3'])
+        self.assertEqual(self.client.calls, [('LIST', 'confluence',
+                                              '/folders/9/permissions?operation=update&principal-type=group&principal-id=g1', 3)])
+        with self.assertRaisesRegex(JiraError, 'Give at most one --user or --group'):
+            self.run_command(['confluence', 'permissions', 'list', '5', '--user', 'a', '--user', 'b'])
+
+    def test_state_reads_or_sets_the_restriction_state(self):
+        self.assertEqual(self.run_command(['confluence', 'permissions', 'state', '5']), {'state': 'VIEW_RESTRICTED'})
+        preview = self.run_command(['confluence', 'permissions', 'state', '7', 'EDIT_RESTRICTED', '--on', 'blogpost'])
+        self.assertEqual(preview, {'dry_run': True, 'method': 'PUT', 'path': '/wiki/api/v2/blogposts/7/restriction-state',
+                                   'body': {'state': 'EDIT_RESTRICTED'}})
+
+    def test_add_and_set_send_principals_per_operation(self):
+        self.run_command(['confluence', 'permissions', 'add', '5', '--operation', 'update', '--user', 'acc1',
+                          '--group', 'g1', '--apply'])
+        body = {'permissions': [{'operation': 'update', 'principals': [
+            {'principalType': 'user', 'principalId': 'acc1'}, {'principalType': 'group', 'principalId': 'g1'}]}]}
+        self.assertEqual(self.client.calls[-1], ('POST', 'confluence', '/pages/5/permissions', body))
+        self.run_command(['confluence', 'permissions', 'set', '5', '--operation', 'read', '--user', 'acc1', '--apply'])
+        self.assertEqual(self.client.calls[-1][:3], ('PUT', 'confluence', '/pages/5/permissions'))
+        with self.assertRaisesRegex(JiraError, 'Give at least one --user or --group'):
+            self.run_command(['confluence', 'permissions', 'add', '5', '--operation', 'read'])
+
+    def test_remove_one_principal_or_all(self):
+        self.run_command(['confluence', 'permissions', 'remove', '5', '--user', 'acc1', '--operation', 'read',
+                          '--apply', '--yes'])
+        self.run_command(['confluence', 'permissions', 'remove', '5', '--all', '--apply', '--yes'])
+        self.assertEqual([c[2] for c in self.client.calls], [
+            '/pages/5/permissions?operation=read&principal-type=user&principal-id=acc1', '/pages/5/permissions'])
+        with self.assertRaisesRegex(JiraError, 'Deletion requires both --apply and --yes'):
+            self.run_command(['confluence', 'permissions', 'remove', '5', '--user', 'acc1', '--apply'])
+        for argv in (['--all', '--user', 'a'], [], ['--operation', 'read', '--all']):
+            with self.assertRaisesRegex(JiraError, 'Give one --user or --group, or --all'):
+                self.run_command(['confluence', 'permissions', 'remove', '5', *argv])
+
+    def test_self_lockout_is_opt_in_and_needs_yes(self):
+        with self.assertRaisesRegex(JiraError, '--allow-self-lockout can remove your own access; add --yes'):
+            self.run_command(['confluence', 'permissions', 'state', '5', 'VIEW_RESTRICTED', '--allow-self-lockout',
+                              '--apply'])
+        self.assertEqual(self.writes(), [])
+        self.run_command(['confluence', 'permissions', 'set', '5', '--operation', 'read', '--group', 'g1',
+                          '--allow-self-lockout', '--apply', '--yes'])
+        self.assertEqual(self.client.calls[-1][2], '/pages/5/permissions?allow-self-lockout=true')
+
+    def test_permission_rows(self):
+        self.assertEqual(row_of(GRANT), {'operation': 'read', 'principal_type': 'user', 'principal_id': 'acc1',
+                                         'created': '2026-10-22T09:00:00Z'})
+        self.assertEqual(row_of(ASSIGNMENT), {'id': '327705', 'principal_type': 'group', 'principal_id': 'g1',
+                                              'operation': 'create', 'target': 'page'})
+
+
+class SpacePermissions(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+
+    def test_list_and_available_read_v2(self):
+        self.run_command(['confluence', 'space-permissions', 'list', 'DOC'])
+        self.run_command(['confluence', 'space-permissions', 'available'])
+        self.assertEqual(self.client.calls, [('GET', 'confluence', '/spaces?keys=DOC', None),
+                                             ('LIST', 'confluence', '/spaces/98306/permissions', 0),
+                                             ('LIST', 'confluence', '/space-permissions', 0)])
+
+    def test_add_posts_a_v1_subject_and_operation(self):
+        self.run_command(['confluence', 'space-permissions', 'add', 'DOC', '--group', 'g1', '--operation', 'create',
+                          '--target', 'blogpost', '--apply'])
+        self.assertEqual(self.client.calls[-1], ('POST', 'confluence-v1', '/space/DOC/permission',
+                                                 {'subject': {'type': 'group', 'identifier': 'g1'},
+                                                  'operation': {'key': 'create', 'target': 'blogpost'}}))
+
+    def test_add_refuses_an_undocumented_pair(self):
+        with self.assertRaisesRegex(JiraError, "Operation 'export' does not apply to target 'page'; it takes: space"):
+            self.run_command(['confluence', 'space-permissions', 'add', 'DOC', '--user', 'a', '--operation', 'export',
+                              '--target', 'page'])
+        with self.assertRaisesRegex(JiraError, 'Give exactly one --user or --group'):
+            self.run_command(['confluence', 'space-permissions', 'add', 'DOC', '--operation', 'read', '--target', 'space'])
+
+    def test_remove_deletes_by_id_over_v1_by_key(self):
+        self.client.replies[('GET', '/spaces/98306')] = SPACE
+        self.run_command(['confluence', 'space-permissions', 'remove', '98306', '2154', '--apply', '--yes'])
+        self.assertEqual(self.client.calls[-1], ('DELETE', 'confluence-v1', '/space/DOC/permission/2154', None))
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
