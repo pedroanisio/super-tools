@@ -28,6 +28,8 @@
 #     jira-cli links delete LINK_ID [--apply --yes | --dry-run]
 #     jira-cli confluence whoami
 #     jira-cli confluence longtask list [--limit N] | get TASK_ID [--wait SECONDS]
+#     jira-cli confluence convert --from FORMAT --to FORMAT (--value TEXT | --value-file FILE)
+#              [--wait SECONDS]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -103,6 +105,15 @@
 #                         one task: percentageComplete, finished, successful, messages. --wait SECONDS
 #                         (0 to 3600, default 0) polls every 2 s until it finishes, and fails (exit 1)
 #                         when it is still running at the end or finished unsuccessfully
+#     confluence convert  convert a body with the v1 async converter (POST, then GET
+#                         /wiki/rest/api/contentbody/convert/async/...). Not a write: it changes nothing
+#                         and needs no --apply. --from atlas_doc_format|storage|editor; --to one of
+#                         atlas_doc_format, editor, export_view, storage, styled_view, view. Supported:
+#                         atlas_doc_format and storage to any other listed format, editor to storage;
+#                         others fail before any request. --value TEXT or --value-file FILE (- for
+#                         stdin) is the input, unchanged; ADF input must be a doc node. --wait SECONDS
+#                         (0 to 3600, default 30) polls every 2 s; a result still pending at the end
+#                         fails (exit 1) and stays available for 5 minutes
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -126,6 +137,14 @@
 #     --dry-run           preview only (the default, stated explicitly)
 #     --yes               required with --apply for any deletion
 #
+#     Confluence body options (pages, blog posts, comments):
+#     --body TEXT         plain text, one <p> per line, XML-escaped and sent as storage; Markdown and
+#                         markup are not interpreted
+#     --body-file FILE    UTF-8 file, or - for stdin, read in --body-format
+#     --body-format plain|storage|atlas_doc_format|wiki
+#                         format of --body-file (default plain, converted like --body); the others are
+#                         sent unchanged, after checking that ADF is a doc node
+#
 #     Field options (issue create, issue edit):
 #     --summary TEXT
 #     --description TEXT | --description-file FILE
@@ -140,8 +159,8 @@
 #     --priority NAME
 #
 #     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
-#     --body, --body-file, --fields-file (issue move), --api, --data-file and --wait, as listed under
-#     COMMANDS.
+#     --body, --body-file, --fields-file (issue move), --api, --data-file, --wait, --from, --to, --value
+#     and --value-file, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

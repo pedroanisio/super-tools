@@ -6,6 +6,7 @@ from collections.abc import Callable
 import time
 from typing import Any
 
+from .bodies import checked_adf, value_of
 from .client import Client, JiraError, segment
 from .common import nonnegative
 from .config import Settings
@@ -14,6 +15,12 @@ Leaf = Callable[..., argparse.ArgumentParser]
 
 POLL_INTERVAL = 2.0
 MAX_WAIT = 3600
+CONVERSIONS = {
+    'atlas_doc_format': ('editor', 'export_view', 'storage', 'styled_view', 'view'),
+    'storage': ('atlas_doc_format', 'editor', 'export_view', 'styled_view', 'view'),
+    'editor': ('storage',),
+}
+TARGETS = sorted({t for targets in CONVERSIONS.values() for t in targets})
 
 
 def wait_seconds(value: str) -> int:
@@ -56,6 +63,29 @@ def await_task(client: Client, task_id: str, wait: float) -> dict[str, Any]:
     return dict(task)
 
 
+def convert(client: Client, value: str, source: str, target: str, wait: float) -> dict[str, Any]:
+    """`value` converted from `source` to `target` by the v1 async converter, polling up to `wait` seconds."""
+    if target not in CONVERSIONS.get(source, ()):
+        supported = '; '.join(f"{s} to {', '.join(t)}" for s, t in CONVERSIONS.items())
+        raise JiraError(f'Unsupported conversion {source} to {target}. Supported: {supported}.')
+    if source == 'atlas_doc_format':
+        checked_adf(value)
+    started = client.request('POST', '/contentbody/convert/async/' + segment(target),
+                             {'representation': source, 'value': value}, api='confluence-v1')
+    async_id = started.get('asyncId') if isinstance(started, dict) else None
+    if not isinstance(async_id, str) or not async_id:
+        raise JiraError('Conversion response has no asyncId.')
+    result, done = poll(lambda: client.request('GET', '/contentbody/convert/async/' + segment(async_id),
+                                               api='confluence-v1'),
+                        lambda r: r.get('status') in ('COMPLETED', 'FAILED'), wait)
+    if not done:
+        raise JiraError(f'Conversion {async_id} still {result.get("status")} after {wait:g} s; its result is kept '
+                        f'for 5 minutes at /contentbody/convert/async/{async_id} (api --api confluence-v1).')
+    if result.get('status') == 'FAILED':
+        raise JiraError(f'Conversion {async_id} failed: {result.get("error") or "no message"}')
+    return dict(result)
+
+
 def add_commands(leaf: Leaf, sub: Any) -> None:
     """Add the confluence subcommands to `sub`; `leaf` adds one parser carrying the global options."""
 
@@ -67,6 +97,13 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     q = leaf(tasks, 'list'); q.add_argument('--limit', type=nonnegative, default=0)
     q = leaf(tasks, 'get'); q.add_argument('task_id')
     q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the task to finish (default 0).')
+    q = leaf(sub, 'convert', help='Convert a body between storage, atlas_doc_format, editor and view formats.')
+    q.add_argument('--from', dest='source', required=True, choices=list(CONVERSIONS))
+    q.add_argument('--to', dest='target', required=True, choices=TARGETS)
+    value = q.add_mutually_exclusive_group(required=True)
+    value.add_argument('--value', help='The body, in the --from format.')
+    value.add_argument('--value-file', help='UTF-8 file, or - for stdin, in the --from format.')
+    q.add_argument('--wait', type=wait_seconds, default=30, help='Seconds to wait for the result (default 30).')
 
 
 def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> Any:
@@ -80,4 +117,6 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         if args.wait:
             return await_task(client, args.task_id, args.wait)
         return client.request('GET', '/longtask/' + segment(args.task_id), api='confluence-v1')
+    if action == 'convert':
+        return convert(client, value_of(args), args.source, args.target, args.wait)
     raise JiraError('Unknown confluence command.')

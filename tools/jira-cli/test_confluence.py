@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Confluence tests for jira-cli against fake clients and a patched opener; no network, no credentials."""
+import argparse
 import contextlib
 import io
 import json
@@ -13,6 +14,7 @@ import urllib.error
 from jira_cli.cli import build_parser, dispatch, main
 from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, validate_confluence_url
 from jira_cli.config import Settings, resolve, save_profile
+from jira_cli.bodies import body_of, body_options, storage
 from jira_cli.confluence import await_task, poll
 
 SETTINGS = Settings(url='https://example.atlassian.net', email='me@example.com', project='TEST', token='t')
@@ -374,6 +376,110 @@ class LongTasks(Base):
         for value in ('-1', '3601', 'x'):
             with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
                 build_parser().parse_args(['confluence', 'longtask', 'get', 't1', '--wait', value])
+
+
+CONVERTING = {'status': 'WORKING'}
+CONVERTED = {'status': 'COMPLETED', 'value': '<p>a</p>', 'representation': 'view'}
+
+
+class Bodies(unittest.TestCase):
+    def body(self, argv, required=True):
+        parser = argparse.ArgumentParser()
+        body_options(parser, required)
+        return body_of(parser.parse_args(argv))
+
+    def file(self, text):
+        handle = tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False, encoding='utf-8')
+        handle.write(text)
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return handle.name
+
+    def test_plain_text_becomes_escaped_storage_paragraphs(self):
+        self.assertEqual(storage('a < b & c > d\n\n"q" \'s\''),
+                         '<p>a &lt; b &amp; c &gt; d</p><p></p><p>"q" \'s\'</p>')
+        self.assertEqual(storage('one\r\ntwo\n'), '<p>one</p><p>two</p>')
+        self.assertEqual(storage('<ac:structured-macro ac:name="x"/>'), '<p>&lt;ac:structured-macro ac:name="x"/&gt;</p>')
+
+    def test_text_outside_xml_is_refused(self):
+        for text in ('bell\x07', 'nul\x00', 'fffe\ufffe'):
+            with self.assertRaisesRegex(JiraError, 'not allowed in XML'):
+                storage(text)
+        self.assertEqual(storage('tab\tend'), '<p>tab\tend</p>')
+
+    def test_body_option_is_plain_text_in_storage(self):
+        self.assertEqual(self.body(['--body', 'x & y']), {'representation': 'storage', 'value': '<p>x &amp; y</p>'})
+        self.assertEqual(self.body(['--body-file', self.file('line\n')]), {'representation': 'storage', 'value': '<p>line</p>'})
+
+    def test_body_file_formats_pass_through_unchanged(self):
+        raw = '<p>Already <strong>storage</strong></p>\n'
+        self.assertEqual(self.body(['--body-file', self.file(raw), '--body-format', 'storage']),
+                         {'representation': 'storage', 'value': raw})
+        self.assertEqual(self.body(['--body-file', self.file('h1. Title'), '--body-format', 'wiki']),
+                         {'representation': 'wiki', 'value': 'h1. Title'})
+        doc = '{"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": []}]}'
+        self.assertEqual(self.body(['--body-file', self.file(doc), '--body-format', 'atlas_doc_format']),
+                         {'representation': 'atlas_doc_format', 'value': doc})
+
+    def test_adf_must_be_a_doc_node(self):
+        bad = ['not json', '[]', '{"type": "paragraph", "version": 1, "content": []}',
+               '{"type": "doc", "version": 1}', '{"type": "doc", "version": 1, "content": {}}',
+               '{"type": "doc", "version": "1", "content": []}']
+        for text in bad:
+            with self.assertRaisesRegex(JiraError, 'ADF', msg=text):
+                self.body(['--body-file', self.file(text), '--body-format', 'atlas_doc_format'])
+
+    def test_format_needs_a_file_and_bodies_must_not_be_empty(self):
+        with self.assertRaisesRegex(JiraError, '--body-format needs --body-file'):
+            self.body(['--body', 'x', '--body-format', 'wiki'])
+        for argv in (['--body', ''], ['--body-file', self.file('\n'), '--body-format', 'storage']):
+            with self.assertRaisesRegex(JiraError, 'must not be empty'):
+                self.body(argv)
+        self.assertIsNone(self.body([], required=False))
+        with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+            self.body([])
+
+
+class Convert(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('POST', '/contentbody/convert/async/')] = {'asyncId': 'a:1'}
+
+    def test_convert_posts_then_polls_the_result(self):
+        self.client.replies[('GET', '/contentbody/convert/async/a%3A1')] = tasks(CONVERTING, CONVERTED)
+        with patch('jira_cli.confluence.time.sleep') as sleep:
+            result = self.run_command(['confluence', 'convert', '--from', 'storage', '--to', 'view', '--value', '<p>a</p>'])
+        self.assertEqual(result, CONVERTED)
+        self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(self.client.calls[0], ('POST', 'confluence-v1', '/contentbody/convert/async/view',
+                                                {'representation': 'storage', 'value': '<p>a</p>'}))
+
+    def test_convert_reads_a_file(self):
+        self.client.replies[('GET', '/contentbody/convert/async/')] = CONVERTED
+        name = Bodies.file(self, '{"type": "doc", "version": 1, "content": []}')
+        self.run_command(['confluence', 'convert', '--from', 'atlas_doc_format', '--to', 'storage', '--value-file', name])
+        self.assertEqual(self.client.calls[0][3]['value'], '{"type": "doc", "version": 1, "content": []}')
+
+    def test_unsupported_conversion_is_refused_before_sending(self):
+        for source, target in (('editor', 'view'), ('atlas_doc_format', 'atlas_doc_format'), ('storage', 'storage')):
+            with self.assertRaisesRegex(JiraError, 'Unsupported conversion'):
+                self.run_command(['confluence', 'convert', '--from', source, '--to', target, '--value', 'x'])
+        self.assertEqual(self.client.calls, [])
+
+    def test_conversion_timeout_and_failure_are_clean_errors(self):
+        self.client.replies[('GET', '/contentbody/convert/async/')] = tasks(CONVERTING)
+        with patch('jira_cli.confluence.time.sleep') as sleep, \
+                self.assertRaisesRegex(JiraError, r'Conversion a:1 still WORKING after 4 s'):
+            self.run_command(['confluence', 'convert', '--from', 'storage', '--to', 'view', '--value', 'x', '--wait', '4'])
+        self.assertEqual(sleep.call_count, 2)
+        self.client.replies[('GET', '/contentbody/convert/async/')] = {'status': 'FAILED', 'error': 'bad macro'}
+        with self.assertRaisesRegex(JiraError, 'Conversion a:1 failed: bad macro'):
+            self.run_command(['confluence', 'convert', '--from', 'storage', '--to', 'view', '--value', 'x'])
+
+    def test_missing_async_id_is_an_error(self):
+        self.client.replies[('POST', '/contentbody/convert/async/')] = {'unexpected': True}
+        with self.assertRaisesRegex(JiraError, 'asyncId'):
+            self.run_command(['confluence', 'convert', '--from', 'storage', '--to', 'view', '--value', 'x'])
 
 
 if __name__ == '__main__':
