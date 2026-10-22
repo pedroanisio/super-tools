@@ -91,8 +91,10 @@ def segment(value: object) -> str:
 
 
 def query(path: str, params: dict[str, Any]) -> str:
-    """`path` with the non-None `params` appended as a query string."""
+    """`path` with the non-None `params` appended as a query string; `path` itself when there are none."""
     values = {k: v for k, v in params.items() if v is not None}
+    if not values:
+        return path
     return path + ('&' if '?' in path else '?') + urllib.parse.urlencode(values, doseq=True)
 
 

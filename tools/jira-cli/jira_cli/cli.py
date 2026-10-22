@@ -314,6 +314,9 @@ def row_of(row: Any) -> dict[str, Any]:
     """The table columns for one result: issue, comment, link, or the identifying keys of anything else."""
     if not isinstance(row, dict):
         return {'value': str(row)}
+    confluence_row = confluence.row_of(row)
+    if confluence_row is not None:
+        return confluence_row
     if 'fields' in row and 'key' in row:
         f = row['fields']
         return {'key': row['key'], 'type': (f.get('issuetype') or {}).get('name', ''),

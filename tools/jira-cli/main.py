@@ -30,6 +30,11 @@
 #     jira-cli confluence longtask list [--limit N] | get TASK_ID [--wait SECONDS]
 #     jira-cli confluence convert --from FORMAT --to FORMAT (--value TEXT | --value-file FILE)
 #              [--wait SECONDS]
+#     jira-cli confluence spaces list [--keys A,B] [--type TYPE] [--status STATUS] [--limit N]
+#     jira-cli confluence spaces get SPACE
+#     jira-cli confluence spaces create --key KEY --name NAME [--description TEXT] [--private]
+#     jira-cli confluence spaces update SPACE [--name NAME] [--description TEXT] [--homepage PAGE_ID]
+#     jira-cli confluence spaces delete SPACE [--wait SECONDS]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -114,6 +119,22 @@
 #                         stdin) is the input, unchanged; ADF input must be a doc node. --wait SECONDS
 #                         (0 to 3600, default 30) polls every 2 s; a result still pending at the end
 #                         fails (exit 1) and stays available for 5 minutes
+#     confluence spaces list
+#                         spaces over v2 (GET /wiki/api/v2/spaces); --keys A,B, --type
+#                         global|collaboration|knowledge_base|personal, --status current|archived,
+#                         --limit N (default 0 = all)
+#     confluence spaces get SPACE
+#                         one space. SPACE is a space key, or a numeric space id (digits only); every
+#                         command that takes a space resolves a key to its id with GET /spaces?keys=KEY
+#     confluence spaces create
+#                         POST /wiki/rest/api/space with --key and --name, and --description TEXT as
+#                         plain text; --private creates a space only you can see (/space/_private)
+#     confluence spaces update SPACE
+#                         PUT /wiki/rest/api/space/KEY with only the given --name, --description and
+#                         --homepage PAGE_ID
+#     confluence spaces delete SPACE
+#                         permanent deletion, not the trash (needs --apply --yes); Confluence runs it as
+#                         a long task, and --wait SECONDS (0 to 3600, default 0) waits for it
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -159,8 +180,9 @@
 #     --priority NAME
 #
 #     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
-#     --body, --body-file, --fields-file (issue move), --api, --data-file, --wait, --from, --to, --value
-#     and --value-file, as listed under COMMANDS.
+#     --body, --body-file, --fields-file (issue move), --api, --data-file, --wait, --from, --to, --value,
+#     --value-file, --keys, --status, --key, --name, --private, --homepage and --description (spaces),
+#     as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

@@ -7,8 +7,8 @@ import time
 from typing import Any
 
 from .bodies import checked_adf, value_of
-from .client import Client, JiraError, segment
-from .common import nonnegative
+from .client import Client, JiraError, query, segment
+from .common import mutate, nonnegative, writing
 from .config import Settings
 
 Leaf = Callable[..., argparse.ArgumentParser]
@@ -86,6 +86,70 @@ def convert(client: Client, value: str, source: str, target: str, wait: float) -
     return dict(result)
 
 
+def space(client: Client, ref: str) -> dict[str, Any]:
+    """The v2 space that `ref` names: a numeric id, else a space key; raise JiraError when there is none."""
+    if ref.isdigit():
+        return dict(client.request('GET', '/spaces/' + segment(ref), api='confluence'))
+    found = client.request('GET', query('/spaces', {'keys': ref}), api='confluence').get('results') or []
+    matched = [s for s in found if s.get('key') == ref] or [s for s in found if str(s.get('key')).casefold() == ref.casefold()]
+    if len(matched) != 1:
+        raise JiraError(f'Space {ref!r} not found.')
+    return dict(matched[0])
+
+
+def space_id(client: Client, ref: str) -> str:
+    """The numeric v2 id of the space that `ref` names; an id is returned without a request."""
+    return ref if ref.isdigit() else str(space(client, ref)['id'])
+
+
+def space_key(client: Client, ref: str) -> str:
+    """The key of the space that `ref` names, for the v1 endpoints that address spaces by key."""
+    return str(space(client, ref)['key']) if ref.isdigit() else ref
+
+
+def plain(text: str) -> dict[str, Any]:
+    """A v1 plain-text description."""
+    return {'plain': {'value': text, 'representation': 'plain'}}
+
+
+def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The table columns of a Confluence result, or None when `row` is not one."""
+    if {'key', 'name', 'type', 'status'} <= row.keys() and 'fields' not in row:
+        return {k: row[k] for k in ('id', 'key', 'name', 'type', 'status') if k in row}
+    return None
+
+
+def spaces(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence spaces command."""
+    if args.op == 'list':
+        keys = [k for k in (args.keys or '').split(',') if k] or None
+        return client.cursor(query('/spaces', {'keys': keys, 'type': args.type, 'status': args.status}),
+                             api='confluence', limit=args.limit)
+    if args.op == 'get':
+        return space(client, args.space)
+    if args.op == 'create':
+        body: dict[str, Any] = {'key': args.key, 'name': args.name}
+        if args.description is not None:
+            body['description'] = plain(args.description)
+        return mutate(client, args, 'POST', '/space/_private' if args.private else '/space', body, 'confluence-v1')
+    path = '/space/' + segment(space_key(client, args.space))
+    if args.op == 'update':
+        body = {}
+        if args.name is not None:
+            body['name'] = args.name
+        if args.description is not None:
+            body['description'] = plain(args.description)
+        if args.homepage is not None:
+            body['homepage'] = {'id': args.homepage}
+        if not body:
+            raise JiraError('Nothing to update; give --name, --description or --homepage.')
+        return mutate(client, args, 'PUT', path, body, 'confluence-v1')
+    result = mutate(client, args, 'DELETE', path, api='confluence-v1')
+    if args.apply and args.wait:
+        result['task'] = await_task(client, str((result.get('result') or {}).get('id')), args.wait)
+    return result
+
+
 def add_commands(leaf: Leaf, sub: Any) -> None:
     """Add the confluence subcommands to `sub`; `leaf` adds one parser carrying the global options."""
 
@@ -105,6 +169,19 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
     value.add_argument('--value-file', help='UTF-8 file, or - for stdin, in the --from format.')
     q.add_argument('--wait', type=wait_seconds, default=30, help='Seconds to wait for the result (default 30).')
 
+    space_ops = group('spaces', help='Confluence spaces: list and get over v2; create, update and delete over v1.')
+    q = leaf(space_ops, 'list'); q.add_argument('--keys', help='Comma-separated space keys.')
+    q.add_argument('--type', choices=['global', 'collaboration', 'knowledge_base', 'personal'])
+    q.add_argument('--status', choices=['current', 'archived']); q.add_argument('--limit', type=nonnegative, default=0)
+    q = leaf(space_ops, 'get'); q.add_argument('space', help='Space key, or numeric space id.')
+    q = leaf(space_ops, 'create'); q.add_argument('--key', required=True); q.add_argument('--name', required=True)
+    q.add_argument('--description'); q.add_argument('--private', action='store_true', help='Visible only to you.')
+    writing(q)
+    q = leaf(space_ops, 'update'); q.add_argument('space'); q.add_argument('--name'); q.add_argument('--description')
+    q.add_argument('--homepage', help='Page id of the new space homepage.'); writing(q)
+    q = leaf(space_ops, 'delete'); q.add_argument('space'); writing(q, True)
+    q.add_argument('--wait', type=wait_seconds, default=0, help='Seconds to wait for the deletion task (default 0).')
+
 
 def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> Any:
     """Run one confluence command and return what it prints."""
@@ -119,4 +196,6 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         return client.request('GET', '/longtask/' + segment(args.task_id), api='confluence-v1')
     if action == 'convert':
         return convert(client, value_of(args), args.source, args.target, args.wait)
+    if action == 'spaces':
+        return spaces(args, client)
     raise JiraError('Unknown confluence command.')

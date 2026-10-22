@@ -11,12 +11,12 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
-from jira_cli.cli import build_parser, dispatch, main
-from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, multipart, validate_confluence_url
+from jira_cli.cli import build_parser, dispatch, main, row_of
+from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, multipart, query, validate_confluence_url
 from jira_cli.common import upload
 from jira_cli.config import Settings, resolve, save_profile
 from jira_cli.bodies import body_of, body_options, storage
-from jira_cli.confluence import await_task, poll
+from jira_cli.confluence import await_task, poll, space_id
 
 SETTINGS = Settings(url='https://example.atlassian.net', email='me@example.com', project='TEST', token='t')
 
@@ -622,6 +622,75 @@ class Transfers(unittest.TestCase):
         applied = upload(recorder, argparse.Namespace(apply=True), '/content/1/child/attachment', {}, [str(source)])
         self.assertEqual(applied['result'], {'results': [{'id': 'att1'}]})
         self.assertEqual(recorder.upload.call_args.args[2], [('file', 'notes.txt', 'text/plain', b'hello')])
+
+
+SPACE = {'id': '98306', 'key': 'DOC', 'name': 'Docs', 'type': 'global', 'status': 'current', 'authorId': 'u1',
+         'homepageId': '99000'}
+
+
+class Spaces(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.client.replies[('GET', '/spaces?keys=')] = {'results': []}
+        self.client.replies[('GET', '/spaces/98306')] = SPACE
+
+    def test_query_without_parameters_keeps_the_path(self):
+        self.assertEqual(query('/spaces', {'type': None}), '/spaces')
+        self.assertEqual(query('/spaces', {'keys': ['A', 'B']}), '/spaces?keys=A&keys=B')
+
+    def test_list_passes_filters_to_v2(self):
+        self.client.replies[('LIST', '/spaces')] = [SPACE]
+        self.assertEqual(self.run_command(['confluence', 'spaces', 'list']), [SPACE])
+        self.run_command(['confluence', 'spaces', 'list', '--keys', 'A,B', '--type', 'global', '--status', 'current',
+                          '--limit', '5'])
+        self.assertEqual(self.client.calls, [('LIST', 'confluence', '/spaces', 0),
+                                             ('LIST', 'confluence', '/spaces?keys=A&keys=B&type=global&status=current', 5)])
+
+    def test_resolver_maps_keys_to_ids(self):
+        self.assertEqual(space_id(self.client, '98306'), '98306')
+        self.assertEqual(self.client.calls, [])
+        self.assertEqual(space_id(self.client, 'DOC'), '98306')
+        self.assertEqual(self.client.calls, [('GET', 'confluence', '/spaces?keys=DOC', None)])
+        with self.assertRaisesRegex(JiraError, "Space 'NOPE' not found"):
+            self.client.replies[('GET', '/spaces?keys=NOPE')] = {'results': []}
+            space_id(self.client, 'NOPE')
+
+    def test_get_by_key_or_id(self):
+        self.assertEqual(self.run_command(['confluence', 'spaces', 'get', 'DOC']), SPACE)
+        self.assertEqual(self.run_command(['confluence', 'spaces', 'get', '98306']), SPACE)
+        self.assertEqual([c[2] for c in self.client.calls], ['/spaces?keys=DOC', '/spaces/98306'])
+
+    def test_create_previews_then_applies_over_v1(self):
+        argv = ['confluence', 'spaces', 'create', '--key', 'DOC', '--name', 'Docs', '--description', 'About']
+        body = {'key': 'DOC', 'name': 'Docs', 'description': {'plain': {'value': 'About', 'representation': 'plain'}}}
+        self.assertEqual(self.run_command(argv), {'dry_run': True, 'method': 'POST', 'path': '/wiki/rest/api/space', 'body': body})
+        self.assertEqual(self.client.calls, [])
+        self.run_command(argv + ['--private', '--apply'])
+        self.assertEqual(self.client.calls, [('POST', 'confluence-v1', '/space/_private', body)])
+
+    def test_update_sends_only_given_fields(self):
+        self.run_command(['confluence', 'spaces', 'update', 'DOC', '--name', 'New', '--homepage', '123', '--apply'])
+        self.assertEqual(self.writes(), [('PUT', 'confluence-v1', '/space/DOC', {'name': 'New', 'homepage': {'id': '123'}})])
+        preview = self.run_command(['confluence', 'spaces', 'update', '98306', '--description', 'x'])
+        self.assertEqual(preview['path'], '/wiki/rest/api/space/DOC')
+        with self.assertRaisesRegex(JiraError, 'Nothing to update'):
+            self.run_command(['confluence', 'spaces', 'update', 'DOC'])
+
+    def test_delete_needs_yes_and_can_wait_for_the_task(self):
+        with self.assertRaisesRegex(JiraError, '--apply and --yes'):
+            self.run_command(['confluence', 'spaces', 'delete', 'DOC', '--apply'])
+        self.assertEqual(self.writes(), [])
+        self.assertTrue(self.run_command(['confluence', 'spaces', 'delete', 'DOC'])['dry_run'])
+        self.client.replies[('DELETE', '/space/DOC')] = {'id': 't1', 'links': {'status': '/rest/api/longtask/t1'}}
+        self.client.replies[('GET', '/longtask/t1')] = tasks(RUNNING, DONE)
+        with patch('jira_cli.confluence.time.sleep'):
+            result = self.run_command(['confluence', 'spaces', 'delete', 'DOC', '--apply', '--yes', '--wait', '10'])
+        self.assertEqual(result['task'], DONE)
+        self.assertEqual(self.writes(), [('DELETE', 'confluence-v1', '/space/DOC', None)])
+
+    def test_table_rows_show_space_columns(self):
+        self.assertEqual(row_of(SPACE), {'id': '98306', 'key': 'DOC', 'name': 'Docs', 'type': 'global', 'status': 'current'})
 
 
 if __name__ == '__main__':
