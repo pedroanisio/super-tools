@@ -59,19 +59,26 @@ Confluence commands use the same account and token. With a classic token, Conflu
 jira-cli confluence whoami
 ```
 
-`confluence pages archive` uses `POST /wiki/rest/api/content/archive`, which Atlassian marks Experimental. It needs a paid plan, Premium to archive more than one page per request, and the Archive permission on each page. `confluence pages restore` returns trashed pages to current. The REST API documents no restore for archived pages.
+`confluence permissions` manages content restrictions through the v2 `restriction-state` and `permissions` endpoints. `confluence space-permissions` reads over v2 and adds or removes over v1. A write that would remove your own access is rejected unless you pass `--allow-self-lockout` together with `--yes`.
 
-`confluence permissions` manages content restrictions through the v2 `restriction-state` and `permissions` endpoints. `confluence space-permissions` reads over v2 and adds or removes over v1, because v2 has no write for space permissions. On the Free plan, Confluence refuses both kinds of permission write, so only the reads work there. A write that would remove your own access is rejected unless you pass `--allow-self-lockout` together with `--yes`.
+`confluence folders`, `whiteboards`, `databases` and `smart-links` cover the v2 `/folders`, `/whiteboards`, `/databases` and `/embeds` groups: get, create, delete, children, ancestors and descendants. A v2 delete only moves the item to the trash. `--purge` permanently deletes a trashed item through v1 `DELETE /content/ID?status=trashed`, because a v2 delete of a trashed whiteboard returns 404. `list --space` runs the CQL search `type=folder and space="KEY"` (or the other type), so it shows only what the search index has picked up, and `children` uses `/direct-children`, which lists every content type with its `type`.
 
-`confluence folders`, `whiteboards`, `databases` and `smart-links` cover the v2 `/folders`, `/whiteboards`, `/databases` and `/embeds` groups: get, create, delete, children, ancestors and descendants. A v2 delete only moves the item to the trash. `--purge` permanently deletes a trashed item through v1 `DELETE /content/ID?status=trashed`, because a v2 delete of a trashed whiteboard returns 404. Confluence does not expose the following:
+`confluence tasks complete` and `reopen` change the task through v2 `PUT /tasks/ID`, and Confluence records each change as a new version of the page that holds the task. `confluence groups add-member` and `remove-member` need site admin, and a change can take a few seconds to appear in `groups members`.
 
-- A v2 list of folders, or of the other types, in a space (CONFCLOUD-84275). `/spaces/ID/folders` returns 404 and `/folders?space-id=` returns 500. Instead, `list --space` runs the CQL search `type=folder and space="KEY"`, so it shows only what the search index has picked up.
-- `/folders/ID/children` (CONFCLOUD-84275), which returns 404. `children` uses `/direct-children` instead.
-- Folders, whiteboards, databases and smart links in the page `/children` endpoints (CONFCLOUD-84803). `confluence pages children` uses `/direct-children`, which does list them with their `type`.
+`confluence templates update` reads the template and sends all of it back with the changes. Templates take storage bodies only. `confluence pages create --template ID` copies the template's storage body and leaves template variables unfilled. The watch endpoints pass the XSRF check because the tool sends a JSON content type. On a request without a content type, both `X-Atlassian-Token: nocheck` and `no-check` are accepted. `confluence states set --name --color` also saves the state among your custom states. Each state change adds a page version.
 
-`confluence tasks complete` and `reopen` change the task through v2 `PUT /tasks/ID`, and Confluence records each change as a new version of the page that holds the task. `confluence groups add-member` and `remove-member` need site admin. Confluence refuses them for app accounts with `UserModificationNotAllowed`, and a change can take a few seconds to appear in `groups members`.
+### Known Confluence API gaps
 
-`confluence templates update` reads the template and sends all of it back with the changes, because a partial `PUT /template` fails with HTTP 500. Templates take storage bodies only. `confluence pages create --template ID` copies the template's storage body and leaves template variables unfilled. Confluence does not create or update blueprints over REST. The watch endpoints pass the XSRF check because the tool sends a JSON content type. On a request without a content type, both `X-Atlassian-Token: nocheck` and `no-check` are accepted. `confluence states set --name --color` also saves the state among your custom states; the v1 content-state reference documents no call that removes one. Each state change adds a page version.
+These are limits of the Confluence REST API, not of the tool:
+
+- v2 has no search. `confluence search` uses v1 `/search`, whose CQL no longer takes the user fields (`user`, `user.fullname`, `user.accountid`, `user.userkey`); `confluence users search` uses `/search/user` for those.
+- Archiving (`POST /wiki/rest/api/content/archive`, used by `confluence pages archive`) is marked Experimental. It needs a paid plan, Premium to archive more than one page per request, and the Archive permission on each page. The REST API documents no restore for archived pages; `confluence pages restore` returns trashed pages only.
+- v2 has no write for space permissions, so `confluence space-permissions add` and `remove` use v1. On the Free plan, Confluence refuses both content restriction and space permission writes; only the reads work there.
+- v2 lists neither folders nor the other container types in a space (CONFCLOUD-84275): `/spaces/ID/folders` returns 404 and `/folders?space-id=` returns 500. `/folders/ID/children` also returns 404.
+- The page `/children` endpoints leave out folders, whiteboards, databases and smart links (CONFCLOUD-84803). `confluence pages children` uses `/direct-children`, which lists them with their `type`.
+- A partial `PUT /template` fails with HTTP 500, and Confluence does not create or update blueprints over REST.
+- The v1 content-state reference documents no call that removes a custom state.
+- Group membership changes are refused for app accounts with `UserModificationNotAllowed`.
 
 ## Writes preview by default
 
@@ -102,6 +109,13 @@ A write that fails or times out is never retried, because it may already have ha
 | `issue assign` | Assign an exact account id, or unassign |
 | `comments list/add/edit/delete` | Issue comments |
 | `links types/list/create/delete` | Dependencies and other link types |
+| `confluence spaces`, `pages`, `blogposts` | Spaces; pages and blog posts: list, get, versions, create, update, rename, move, copy, archive, restore, delete |
+| `confluence search`, `users`, `groups` | CQL content search, user search and lookup, groups and members |
+| `confluence comments`, `attachments`, `labels`, `properties` | Footer and inline comments with replies, attachment upload and download, labels, content properties |
+| `confluence permissions`, `space-permissions` | Content restrictions and space permissions |
+| `confluence folders`, `whiteboards`, `databases`, `smart-links` | Container content types |
+| `confluence tasks`, `templates`, `watching`/`watch`/`unwatch`, `states` | Inline tasks, page templates, watches, content states |
+| `confluence convert`, `longtask`, `whoami` | Body format conversion, long-running tasks, identity |
 | `api METHOD PATH [--api FAMILY]` | Any other JSON request to Jira REST v3 (default) or, with `--api confluence` or `--api confluence-v1`, Confluence REST v2 or v1 |
 
 <!-- readme-example: skip: calls the Jira API (network and credentials) -->
@@ -118,7 +132,20 @@ jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
 jira-cli api GET '/spaces?limit=5' --api confluence
 ```
 
-`examples/` holds sample inputs for `--fields-file`, `--description-file`, `--body-file` and `--data-file`. A fields file is a bare fields object, with no `{"fields": ...}` wrapper. Explicit options override the same keys in the file.
+<!-- readme-example: skip: calls the Confluence API (network and credentials) -->
+```sh
+jira-cli confluence pages list --space DOC --format table
+jira-cli confluence pages create --space DOC --title Notes --parent 4 \
+  --body-file tools/jira-cli/examples/page-body.storage.html --body-format storage --apply
+jira-cli confluence pages update 5 --body-file tools/jira-cli/examples/page-body.adf.json \
+  --body-format atlas_doc_format --message 'Rewrite intro' --apply
+jira-cli confluence search 'type = page AND space = DOC AND text ~ "release"' --format table
+jira-cli confluence comments add 5 --body 'Looks good' --apply
+jira-cli confluence attachments upload 5 notes.pdf --comment 'First draft' --apply
+jira-cli api POST /space/DOC/permission --api confluence-v1 --data-file tools/jira-cli/examples/space-permission.json
+```
+
+`examples/` holds sample inputs for `--fields-file`, `--description-file`, `--body-file` and `--data-file`: Jira fields and text, a Confluence page body in storage format (`page-body.storage.html`) and in ADF (`page-body.adf.json`), and a v1 space permission (`space-permission.json`). A fields file is a bare fields object, with no `{"fields": ...}` wrapper. Explicit options override the same keys in the file.
 
 ## Issue fields
 

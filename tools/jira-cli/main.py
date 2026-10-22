@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""jira-cli — read and change Jira Cloud issues, comments, transitions and links from the command line."""
+"""jira-cli — read and change Jira Cloud issues and Confluence Cloud content from the command line."""
 # MANPAGE >>>
 # NAME
-#     jira-cli — read and change Jira Cloud projects, issues, comments, transitions and links over REST API v3
+#     jira-cli — read and change Jira Cloud issues and Confluence Cloud spaces, pages and comments over REST
 # SYNOPSIS
 #     jira-cli [GLOBAL OPTIONS] COMMAND [ARGS] [GLOBAL OPTIONS]
 #     jira-cli configure [--profile NAME] --url URL --email EMAIL [--project KEY] [--confluence-url URL]
@@ -134,7 +134,8 @@
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
-#     A Jira Cloud client with no dependencies beyond the Python standard library. Results are JSON on
+#     A Jira Cloud (REST API v3) and Confluence Cloud (REST API v2, and v1 where v2 has no equivalent)
+#     client with no dependencies beyond the Python standard library. Results are JSON on
 #     stdout (or a table with --format table); errors are one JSON object on stderr:
 #     {"error": ..., "http_status": ..., "write_outcome_uncertain": ...}. For an HTTP failure, error is
 #     "HTTP STATUS: " and the messages of the response body: Jira errorMessages and field errors,
@@ -509,9 +510,12 @@
 #                         {"profiles": {"NAME": {"url": ..., "email": ..., "project": ...,
 #                         "confluence_url": ...}}}
 #     tools/jira-cli/examples/
-#                         sample --fields-file, --description-file, --body-file and --data-file inputs
+#                         sample --fields-file, --description-file, --body-file and --data-file inputs:
+#                         page-body.storage.html (--body-format storage), page-body.adf.json
+#                         (--body-format atlas_doc_format) and space-permission.json (a v1 space
+#                         permission for api POST /space/KEY/permission --api confluence-v1)
 # EXIT STATUS
-#     0 success or preview; 1 Jira API, network or validation error (JSON on stderr); 2 invalid
+#     0 success or preview; 1 Jira or Confluence API, network or validation error (JSON on stderr); 2 invalid
 #     arguments; 130 interrupted.
 # EXAMPLES
 #     jira-cli configure --url https://example.atlassian.net --email me@example.com --project KAN
@@ -523,10 +527,20 @@
 #     jira-cli issue move KAN-10 "Start work" --apply
 #     jira-cli links create KAN-10 KAN-11 --type Blocks --apply
 #     jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
+#     jira-cli confluence pages list --space DOC --format table
+#     jira-cli confluence pages create --space DOC --title Notes --parent 4 \
+#         --body-file tools/jira-cli/examples/page-body.storage.html --body-format storage --apply
+#     jira-cli confluence pages update 5 --body-file tools/jira-cli/examples/page-body.adf.json \
+#         --body-format atlas_doc_format --message 'Rewrite intro' --apply
+#     jira-cli confluence search 'type = page AND space = DOC AND text ~ "release"' --format table
+#     jira-cli confluence attachments download att9 --out notes.pdf
 # KEYWORDS
 #     jira atlassian issue ticket tracker jql search epic comment transition workflow assign link api cli
+#     confluence wiki space page blogpost cql attachment label restriction template
 # SEE ALSO
-#     confluence-export - st-man - https://developer.atlassian.com/cloud/jira/platform/rest/v3/
+#     confluence-export - st-man - https://developer.atlassian.com/cloud/jira/platform/rest/v3/ -
+#     https://developer.atlassian.com/cloud/confluence/rest/v2/ -
+#     https://developer.atlassian.com/cloud/confluence/rest/v1/
 # MANPAGE <<<
 from __future__ import annotations
 

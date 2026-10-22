@@ -1,0 +1,4 @@
+{
+  "subject": {"type": "group", "identifier": "YOUR_GROUP_ID"},
+  "operation": {"key": "read", "target": "space"}
+}

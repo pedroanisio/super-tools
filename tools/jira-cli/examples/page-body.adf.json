@@ -1,0 +1,15 @@
+{
+  "type": "doc",
+  "version": 1,
+  "content": [
+    {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Release notes"}]},
+    {"type": "paragraph", "content": [
+      {"type": "text", "text": "This page was written in "},
+      {"type": "text", "text": "Atlassian Document Format", "marks": [{"type": "strong"}]},
+      {"type": "text", "text": "."}
+    ]},
+    {"type": "bulletList", "content": [
+      {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Edit the list items before applying."}]}]}
+    ]}
+  ]
+}
