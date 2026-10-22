@@ -199,8 +199,10 @@ and optionally faster-whisper (offline transcription with
 
 Outputs default to `generated/video-rea/<random-run-id>/`; `-o DIR` overrides
 this. Directories use mode `700`, files `600`. Progress and errors go to
-stderr; successful stdout is the command's JSON. Typed failures exit `2` with a
-JSON error object.
+stderr; successful stdout is the command's JSON. Typed failures exit `1` with a
+JSON error object. Exit `2` is reserved for usage errors: an unknown or missing
+argument, or a `--start`, `--duration` or `--fidelity` outside the range its
+option states.
 
 ## Evidence contract
 

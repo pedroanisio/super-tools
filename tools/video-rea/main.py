@@ -92,7 +92,7 @@
 #     video-rea orchestrate input.mp4 --start 39 --duration 15 --rights licensed -o out
 #     video-rea recreate out/evidence.json -o out --fidelity 0.9
 # EXIT STATUS
-#     0 success; 2 invalid arguments, input, authoring, render, verification or MCP failure
+#     0 success; 1 input, authoring, render, verification or MCP failure (JSON error on stderr); 2 usage error
 # ENVIRONMENT
 #     SCENE_RENDER           path of the scene-render binary when --engine is absent
 # KEYWORDS
@@ -104,6 +104,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -139,6 +140,31 @@ def rev(
     return report
 
 
+def bounded(name: str, low: float, high: float | None, closed_low: bool) -> Any:
+    """An argparse type: a finite float above low (or at it when closed_low) and at most high; else a usage error."""
+    span = (
+        (">=" if closed_low else ">")
+        + f" {low:g}"
+        + ("" if high is None else f" and <= {high:g}")
+    )
+
+    def parse(text: str) -> float:
+        try:
+            value = float(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                f"{name} must be a number, got {text!r}"
+            ) from None
+        inside = value >= low if closed_low else value > low
+        if not (math.isfinite(value) and inside and (high is None or value <= high)):
+            raise argparse.ArgumentTypeError(
+                f"{name} must be finite and {span}, got {text}"
+            )
+        return value
+
+    return parse
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The argparse tree for the seven subcommands."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -146,8 +172,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     def interval(command: argparse.ArgumentParser) -> None:
         command.add_argument("video", type=Path)
-        command.add_argument("--start", type=float, required=True)
-        command.add_argument("--duration", type=float, required=True)
+        command.add_argument(
+            "--start", type=bounded("--start", 0, None, True), required=True
+        )
+        command.add_argument(
+            "--duration", type=bounded("--duration", 0, None, False), required=True
+        )
         command.add_argument(
             "--rights", choices=["own", "licensed", "third-party"], required=True
         )
@@ -156,7 +186,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     def rendering(command: argparse.ArgumentParser) -> None:
         command.add_argument("--engine", type=Path)
-        command.add_argument("--fidelity", type=float, default=0.95)
+        command.add_argument(
+            "--fidelity", type=bounded("--fidelity", 0, 1, False), default=0.95
+        )
         command.add_argument("--allow-raster", action="store_true")
 
     interval(commands.add_parser("measure"))
@@ -184,7 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Dispatch a subcommand and serialize typed failures to stderr as JSON."""
+    """Dispatch a subcommand; a typed failure is JSON on stderr and exit 1, a usage error exits 2 (argparse)."""
     args = build_parser().parse_args(argv)
     try:
         if args.command == "measure":
@@ -247,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             json.dumps(dict(error=dict(code=code, message=str(exc)))), file=sys.stderr
         )
-        return 2
+        return 1
     print(json.dumps(result, indent=2, allow_nan=False))
     return 0
 

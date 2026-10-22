@@ -344,7 +344,7 @@ class VideoReaTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        self.assertEqual(p.returncode, 2)
+        self.assertEqual(p.returncode, 1)
         self.assertEqual(json.loads(p.stderr)["error"]["code"], "probe_failed")
 
     def test_third_party_evidence_has_no_scene_or_assets(self):
@@ -414,7 +414,7 @@ class VideoReaTests(unittest.TestCase):
                     "own",
                 ]
             )
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 1)
         self.assertEqual(
             json.loads(error.getvalue())["error"]["code"], "start_past_end"
         )
