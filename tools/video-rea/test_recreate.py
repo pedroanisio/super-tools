@@ -3149,14 +3149,14 @@ class CliTests(Base):
             code = CLI.main(argv)
         return code, out.getvalue(), err.getvalue()
 
-    def test_typed_failures_exit_2_with_json(self):
+    def test_typed_failures_exit_1_with_json(self):
         code, _, err = self.run_cli(["recreate", str(self.dir / "missing.json")])
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 1)
         self.assertEqual(json.loads(err)["error"]["code"], "invalid_evidence")
         code, _, err = self.run_cli(
             ["verify", str(self.dir / "missing.json"), str(self.dir / "r.mp4")]
         )
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 1)
         code, _, err = self.run_cli(
             [
                 "measure",
@@ -3169,8 +3169,47 @@ class CliTests(Base):
                 "own",
             ]
         )
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 1)
         self.assertIn("error", json.loads(err))
+
+    def test_out_of_range_options_are_usage_errors_exit_2(self):
+        interval = ["--duration", "1", "--rights", "own"]
+        for argv, flag in [
+            (["measure", "v.mp4", "--start", "-1", *interval], "--start"),
+            (["measure", "v.mp4", "--start", "nan", *interval], "--start"),
+            (
+                ["rev", "v.mp4", "--start", "0", "--duration", "0", "--rights", "own"],
+                "--duration",
+            ),
+            (
+                [
+                    "orchestrate",
+                    "v.mp4",
+                    "--start",
+                    "0",
+                    "--duration",
+                    "inf",
+                    "--rights",
+                    "own",
+                ],
+                "--duration",
+            ),
+            (["recreate", "e.json", "--fidelity", "0"], "--fidelity"),
+            (
+                ["rev", "v.mp4", "--start", "0", *interval, "--fidelity", "1.5"],
+                "--fidelity",
+            ),
+        ]:
+            with self.subTest(argv=argv):
+                err = io.StringIO()
+                with (
+                    contextlib.redirect_stderr(err),
+                    self.assertRaises(SystemExit) as ctx,
+                ):
+                    CLI.main(argv)
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("usage:", err.getvalue())
+                self.assertIn(f"argument {flag}", err.getvalue())
 
     def test_rev_runs_the_whole_pipeline_and_writes_a_report(self):
         source = self.clip(self.motion_graphics(), audio=True)
@@ -3857,7 +3896,7 @@ class OrchestrationTests(Base):
                 str(self.dir / "o"),
             ]
         )
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 1)
         self.assertEqual(json.loads(err)["error"]["code"], "probe_failed")
 
 
