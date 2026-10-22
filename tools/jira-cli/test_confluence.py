@@ -768,5 +768,83 @@ class PagesRead(Base):
                          {'id': '7', 'title': 'F', 'status': 'current', 'type': 'folder'})
 
 
+class PagesWrite(Base):
+    def setUp(self):
+        super().setUp()
+        self.client.replies[('GET', '/spaces?keys=DOC')] = {'results': [SPACE]}
+        self.client.replies[('GET', '/pages/5')] = PAGE
+
+    def test_create_previews_the_body_and_applies(self):
+        argv = ['confluence', 'pages', 'create', '--space', 'DOC', '--title', 'New', '--parent', '4', '--body', 'a & b']
+        body = {'spaceId': '98306', 'status': 'current', 'title': 'New', 'parentId': '4',
+                'body': {'representation': 'storage', 'value': '<p>a &amp; b</p>'}}
+        self.assertEqual(self.run_command(argv), {'dry_run': True, 'method': 'POST', 'path': '/wiki/api/v2/pages', 'body': body})
+        self.assertEqual(self.writes(), [])
+        self.run_command(argv + ['--draft', '--apply'])
+        self.assertEqual(self.writes(), [('POST', 'confluence', '/pages', dict(body, status='draft'))])
+        with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+            build_parser().parse_args(['confluence', 'pages', 'create', '--space', 'DOC', '--title', 'x'])
+
+    def test_update_increments_the_version_and_keeps_what_is_not_given(self):
+        preview = self.run_command(['confluence', 'pages', 'update', '5', '--message', 'tidy'])
+        self.assertEqual(self.client.calls[0], ('GET', 'confluence', '/pages/5?body-format=storage', None))
+        self.assertEqual(preview['body'], {'id': '5', 'status': 'current', 'title': 'Home',
+                                           'body': {'representation': 'storage', 'value': '<p>x</p>'},
+                                           'version': {'number': 4, 'message': 'tidy'}})
+        self.run_command(['confluence', 'pages', 'update', '5', '--title', 'Start', '--body', 'new', '--apply'])
+        self.assertEqual(self.writes(), [('PUT', 'confluence', '/pages/5', {
+            'id': '5', 'status': 'current', 'title': 'Start', 'body': {'representation': 'storage', 'value': '<p>new</p>'},
+            'version': {'number': 4, 'message': ''}})])
+
+    def test_update_needs_a_change(self):
+        with self.assertRaisesRegex(JiraError, 'Nothing to update'):
+            self.run_command(['confluence', 'pages', 'update', '5'])
+
+    def conflict(self, current_after, message='Conflict'):
+        """A PUT that fails with 409, then a page re-read at version `current_after`."""
+        self.client.replies[('PUT', '/pages/5')] = Mock(side_effect=JiraError(f'HTTP 409: {message}', 409, True))
+        states = [PAGE, dict(PAGE, version={'number': current_after})]
+        self.client.replies[('GET', '/pages/5')] = lambda path, data: states.pop(0) if len(states) > 1 else states[0]
+
+    def test_version_conflict_reports_the_current_version_and_is_not_retried(self):
+        self.conflict(5)
+        with self.assertRaises(JiraError) as ctx:
+            self.run_command(['confluence', 'pages', 'update', '5', '--body', 'x', '--apply'])
+        self.assertRegex(str(ctx.exception), r'Version conflict: page 5 is now at version 5; this edit was based on version 3')
+        self.assertEqual((ctx.exception.status, ctx.exception.uncertain), (409, False))
+        self.assertEqual(len([c for c in self.client.calls if c[0] == 'PUT']), 1)
+        self.conflict(3, 'Version must be incremented when updating a page. Current Version: [3]. Provided version: [2]')
+        with self.assertRaisesRegex(JiraError, 'Version conflict'):
+            self.run_command(['confluence', 'pages', 'update', '5', '--body', 'x', '--apply'])
+
+    def test_approval_required_is_distinguished_from_a_conflict(self):
+        self.conflict(3)
+        with self.assertRaisesRegex(JiraError, 'requires approval'):
+            self.run_command(['confluence', 'pages', 'update', '5', '--body', 'x', '--apply'])
+        self.conflict(3)
+        with self.assertRaisesRegex(JiraError, 'requires approval'):
+            self.run_command(['confluence', 'pages', 'rename', '5', 'Other', '--apply'])
+
+    def test_other_errors_pass_through(self):
+        self.client.replies[('PUT', '/pages/5')] = Mock(side_effect=JiraError('HTTP 400: bad', 400))
+        with self.assertRaisesRegex(JiraError, 'HTTP 400: bad'):
+            self.run_command(['confluence', 'pages', 'update', '5', '--body', 'x', '--apply'])
+
+    def test_rename_keeps_the_status(self):
+        self.client.replies[('GET', '/pages/5')] = dict(PAGE, status='draft')
+        self.run_command(['confluence', 'pages', 'rename', '5', 'Other', '--apply'])
+        self.assertEqual(self.writes(), [('PUT', 'confluence', '/pages/5/title', {'status': 'draft', 'title': 'Other'})])
+
+    def test_delete_trash_and_purge_need_yes(self):
+        for extra in ([], ['--purge']):
+            with self.assertRaisesRegex(JiraError, '--apply and --yes'):
+                self.run_command(['confluence', 'pages', 'delete', '5', '--apply'] + extra)
+        self.assertEqual(self.writes(), [])
+        self.run_command(['confluence', 'pages', 'delete', '5', '--apply', '--yes'])
+        self.run_command(['confluence', 'pages', 'delete', '5', '--purge', '--apply', '--yes'])
+        self.assertEqual(self.writes(), [('DELETE', 'confluence', '/pages/5', None),
+                                         ('DELETE', 'confluence', '/pages/5?purge=true', None)])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

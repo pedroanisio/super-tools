@@ -41,6 +41,12 @@
 #     jira-cli confluence pages children|ancestors|versions PAGE_ID [--limit N]
 #     jira-cli confluence pages descendants PAGE_ID [--depth N] [--limit N]
 #     jira-cli confluence pages version PAGE_ID NUMBER
+#     jira-cli confluence pages create --space SPACE --title TITLE [--parent PAGE_ID] [--draft]
+#              (--body TEXT | --body-file FILE [--body-format FORMAT])
+#     jira-cli confluence pages update PAGE_ID [--title TITLE] [--message TEXT]
+#              [--body TEXT | --body-file FILE [--body-format FORMAT]]
+#     jira-cli confluence pages rename PAGE_ID TITLE
+#     jira-cli confluence pages delete PAGE_ID [--purge]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -160,6 +166,21 @@
 #     confluence pages versions PAGE_ID
 #     confluence pages version PAGE_ID NUMBER
 #                         one version's number, author, date, message and minorEdit flag
+#     confluence pages create
+#                         POST /wiki/api/v2/pages in --space, under --parent PAGE_ID when given, as a
+#                         draft with --draft; the body comes from the Confluence body options
+#     confluence pages update PAGE_ID
+#                         reads the page, then PUT /wiki/api/v2/pages/ID with version.number = current + 1.
+#                         --title, the body options and --message (version message) replace only what is
+#                         given; the current title and storage body are kept otherwise. v2 has no
+#                         minor-edit flag. HTTP 409 is never retried and is reported either as a version
+#                         conflict (someone saved first; the error names the current version) or, when
+#                         the version did not move, as a space that requires approval for published pages
+#     confluence pages rename PAGE_ID TITLE
+#                         PUT /wiki/api/v2/pages/ID/title, keeping the page status; 409 as for update
+#     confluence pages delete PAGE_ID
+#                         moves the page to the trash; --purge permanently deletes a page already in
+#                         the trash. Both need --apply --yes
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -207,7 +228,8 @@
 #     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
 #     --body, --body-file, --fields-file (issue move), --api, --data-file, --wait, --from, --to, --value,
 #     --value-file, --keys, --status, --key, --name, --private, --homepage, --description (spaces),
-#     --space, --title, --version, --body-out, --overwrite and --depth, as listed under COMMANDS.
+#     --space, --title, --version, --body-out, --overwrite, --depth, --parent, --draft, --message and
+#     --purge, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -

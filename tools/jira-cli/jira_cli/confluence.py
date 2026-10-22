@@ -6,7 +6,7 @@ from collections.abc import Callable
 import time
 from typing import Any
 
-from .bodies import checked_adf, value_of
+from .bodies import body_of, body_options, checked_adf, value_of
 from .client import Client, JiraError, atomic_write, query, segment
 from .common import mutate, nonnegative, positive, writing
 from .config import Settings
@@ -181,9 +181,66 @@ def save_body(content: dict[str, Any], fmt: str, dest: str, overwrite: bool) -> 
     return dict(content, body={'representation': fmt, 'written_to': dest, 'bytes': len(data)})
 
 
+def checked_put(client: Client, args: argparse.Namespace, path: str, body: dict[str, Any], content: str,
+                base_version: int) -> dict[str, Any]:
+    """mutate() a PUT to `content`, telling a version conflict from an approval-required space on HTTP 409.
+
+    A 409 changes nothing, so it is never retried. The content is re-read: a newer version means someone
+    else saved first; an unchanged version means the space requires approval for published content.
+    """
+    try:
+        return mutate(client, args, 'PUT', path, body, 'confluence')
+    except JiraError as exc:
+        if exc.status != 409:
+            raise
+        current = (client.request('GET', content, api='confluence').get('version') or {}).get('number')
+        noun = content.strip('/').replace('s/', ' ', 1)  # '/pages/5' -> 'page 5'
+        if current != base_version or 'version must be incremented' in str(exc).lower():
+            raise JiraError(f'Version conflict: {noun} is now at version {current}; '
+                            f'this edit was based on version {base_version}. Re-read it and apply the edit again. '
+                            f'Server said: {exc}', 409) from None
+        raise JiraError(f'{noun.capitalize()} was not changed: its space requires '
+                        'approval before published content changes. Save the change as a draft and complete the '
+                        f'approval workflow in Confluence. Server said: {exc}', 409) from None
+
+
+def page_write(args: argparse.Namespace, client: Client) -> Any:
+    """Run one confluence pages write command."""
+    if args.op == 'create':
+        body: dict[str, Any] = {'spaceId': space_id(client, args.space), 'status': 'draft' if args.draft else 'current',
+                                'title': args.title}
+        if args.parent:
+            body['parentId'] = args.parent
+        body['body'] = body_of(args)
+        return mutate(client, args, 'POST', '/pages', body, 'confluence')
+    base = '/pages/' + segment(args.page_id)
+    if args.op == 'delete':
+        return mutate(client, args, 'DELETE', query(base, {'purge': 'true' if args.purge else None}), api='confluence')
+    if args.op == 'rename':
+        page = client.request('GET', base, api='confluence')
+        status = page.get('status') if page.get('status') in ('current', 'draft') else 'current'
+        version = (page.get('version') or {}).get('number')
+        return checked_put(client, args, base + '/title', {'status': status, 'title': args.title}, base, version)
+    new_body = body_of(args)
+    if new_body is None and args.title is None and args.message is None:
+        raise JiraError('Nothing to update; give --title, --body, --body-file or --message.')
+    page = client.request('GET', query(base, {'body-format': 'storage'}), api='confluence')
+    version = int((page.get('version') or {}).get('number') or 0)
+    current_body = ((page.get('body') or {}).get('storage') or {}).get('value')
+    if new_body is None and not isinstance(current_body, str):
+        raise JiraError(f'Page {args.page_id} returned no storage body to keep; give --body or --body-file.')
+    status = page.get('status') if page.get('status') in ('current', 'draft') else 'current'
+    update = {'id': str(page.get('id', args.page_id)), 'status': status, 'title': args.title or page.get('title'),
+              'body': new_body or {'representation': 'storage', 'value': current_body},
+              'version': {'number': version + 1, 'message': args.message or ''}}
+    return checked_put(client, args, base, update, base, version)
+
+
 def pages(args: argparse.Namespace, client: Client) -> Any:
-    """Run one confluence pages read command."""
+    """Run one confluence pages command."""
     op = args.op
+    if op in ('create', 'update', 'rename', 'delete'):
+        return page_write(args, client)
     if op == 'list':
         params = {'title': args.title, 'status': statuses(args.status)}
         path = '/spaces/' + segment(space_id(client, args.space)) + '/pages' if args.space else '/pages'
@@ -245,6 +302,14 @@ def add_commands(leaf: Leaf, sub: Any) -> None:
         q = leaf(page_ops, name); q.add_argument('page_id'); q.add_argument('--limit', type=nonnegative, default=0)
     q.add_argument('--depth', type=depth, help='Levels below the page, 1 to 10 (Confluence default 2).')
     q = leaf(page_ops, 'version'); q.add_argument('page_id'); q.add_argument('number', type=positive)
+    q = leaf(page_ops, 'create'); q.add_argument('--space', required=True); q.add_argument('--title', required=True)
+    q.add_argument('--parent', help='Parent page id.'); q.add_argument('--draft', action='store_true')
+    body_options(q); writing(q)
+    q = leaf(page_ops, 'update'); q.add_argument('page_id'); q.add_argument('--title')
+    q.add_argument('--message', help='Version message.'); body_options(q, required=False); writing(q)
+    q = leaf(page_ops, 'rename'); q.add_argument('page_id'); q.add_argument('title'); writing(q)
+    q = leaf(page_ops, 'delete'); q.add_argument('page_id')
+    q.add_argument('--purge', action='store_true', help='Permanently delete a page already in the trash.'); writing(q, True)
 
 
 def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> Any:
