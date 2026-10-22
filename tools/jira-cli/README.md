@@ -29,7 +29,7 @@ A command line for Jira Cloud over REST API v3, and for Confluence Cloud over RE
 - a `confluence` command group that uses the same profile and token;
 - a raw `api` escape hatch for any other JSON endpoint.
 
-It uses only the Python standard library. Results are JSON on stdout, or a table with `--format table`. Errors are one JSON object on stderr. `jira-cli --help` prints the manpage, and `jira-cli COMMAND --help` prints that command's options.
+It uses only the Python standard library. Results are JSON on stdout, or a table with `--format table`. Errors are one JSON object on stderr; an HTTP failure reads `HTTP STATUS: ` followed by the messages from the response body, whichever of the Jira, Confluence v1 and Confluence v2 error shapes it uses, and a 429 also names `Retry-After` and, when Confluence sends it, `RateLimit-Reason`. `jira-cli --help` prints the manpage, and `jira-cli COMMAND --help` prints that command's options.
 
 <!-- readme-example: cwd=repo -->
 ```sh

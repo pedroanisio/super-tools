@@ -136,7 +136,10 @@
 # DESCRIPTION
 #     A Jira Cloud client with no dependencies beyond the Python standard library. Results are JSON on
 #     stdout (or a table with --format table); errors are one JSON object on stderr:
-#     {"error": ..., "http_status": ..., "write_outcome_uncertain": ...}.
+#     {"error": ..., "http_status": ..., "write_outcome_uncertain": ...}. For an HTTP failure, error is
+#     "HTTP STATUS: " and the messages of the response body: Jira errorMessages and field errors,
+#     Confluence v1 message (without the server's exception class) and data.errors, Confluence v2
+#     errors[] as "code: title (detail)"; a body with none of these is shown as received.
 #
 #     Every write PREVIEWS by default: it prints the method, path and body it would send and changes
 #     nothing. --apply sends it. Deletions (issue delete, comments delete, links delete, api DELETE) need
@@ -153,7 +156,8 @@
 #     is not interpreted); give an ADF document in --fields-file or through api for rich text.
 #
 #     Reads that get 429, 502, 503 or 504 are retried up to 4 attempts, waiting Retry-After or 1, 2,
-#     4 s; a Retry-After above 60 s is reported instead of waited for. HTTPS is required, redirects are
+#     4 s; a Retry-After above 60 s is reported instead of waited for. A 429 error names Retry-After and,
+#     when Confluence sends it, RateLimit-Reason. HTTPS is required, redirects are
 #     refused (so credentials never leave the configured host), and the token is redacted from error
 #     text. api paths stay relative to the base of their API family on the configured host.
 #
@@ -201,7 +205,8 @@
 #     links delete LINK_ID
 #     confluence whoami   the authenticated Confluence account (GET /wiki/rest/api/user/current)
 #     confluence longtask list
-#                         long-running tasks (copy, archive, space delete); --limit N (default 0 = all)
+#                         long-running tasks (copy, archive, space delete); --limit N (default 0 = all).
+#                         Table: id, name, status, percent, elapsed
 #     confluence longtask get TASK_ID
 #                         one task: percentageComplete, finished, successful, messages. --wait SECONDS
 #                         (0 to 3600, default 0) polls every 2 s until it finishes, and fails (exit 1)
@@ -219,8 +224,8 @@
 #     confluence users get|bulk
 #                         get is GET /wiki/rest/api/user?accountId=ID. bulk is POST /wiki/api/v2/users-bulk
 #                         with the comma-separated account ids, deduplicated, 100 per request; a read, so
-#                         no --apply. Account ids are never looked up from names. Table: displayName,
-#                         accountId
+#                         no --apply. Account ids are never looked up from names. Table: account_id,
+#                         name, type, email, status
 #     confluence groups   v1 /wiki/rest/api/group (list) and /group/ID/membersByGroupId (members),
 #                         paged. add-member is POST /group/userByGroupId?groupId=ID {accountId};
 #                         remove-member is DELETE with --apply --yes. Member changes need site admin,

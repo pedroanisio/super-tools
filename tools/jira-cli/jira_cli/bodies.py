@@ -1,4 +1,4 @@
-"""Confluence body formats: plain text to storage XHTML, and checked pass-through of storage, ADF and wiki markup."""
+"""Body formats: plain text to storage XHTML, checked pass-through of storage, ADF and wiki markup, and ADF to text."""
 from __future__ import annotations
 
 import argparse
@@ -32,6 +32,18 @@ def checked_adf(text: str) -> str:
             and isinstance(doc.get('content'), list)):
         raise JiraError('ADF body must be a doc node: {"type": "doc", "version": 1, "content": [...]}.')
     return text
+
+
+def flatten(node: Any) -> str:
+    """The plain text of an ADF node; block children of doc and lists are joined by newlines."""
+    if isinstance(node, str):
+        return node
+    if not isinstance(node, dict):
+        return ''
+    if node.get('type') == 'text':
+        return str(node.get('text', ''))
+    parts = [flatten(n) for n in node.get('content', [])]
+    return ('\n' if node.get('type') in ('doc', 'bulletList', 'orderedList') else '').join(parts)
 
 
 def body_options(parser: argparse.ArgumentParser, required: bool = True) -> Any:

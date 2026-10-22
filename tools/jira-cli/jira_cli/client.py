@@ -7,6 +7,7 @@ import email.utils
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import tempfile
@@ -23,6 +24,7 @@ API_BASES = {'jira': '/rest/api/3', 'confluence': '/wiki/api/v2', 'confluence-v1
 MAX_REDIRECTS = 5
 T = TypeVar('T')
 REDIRECTS = (301, 302, 303, 307, 308)
+JAVA_EXCEPTION = re.compile(r'^(?:[\w$]+\.)+[\w$]*Exception: ')
 
 
 class JiraError(Exception):
@@ -128,6 +130,35 @@ def multipart(fields: dict[str, str], files: list[tuple[str, str, str, bytes]],
     return bytes(out), f'multipart/form-data; boundary={mark}'
 
 
+def error_text(body: str) -> str:
+    """The messages of an Atlassian error body (Jira, Confluence v1 or v2), or `body` when it carries none."""
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return body
+    if not isinstance(doc, dict):
+        return body
+    messages: list[str] = []
+    errors, data = doc.get('errors'), doc.get('data')
+    if isinstance(errors, list):  # Confluence v2: [{status, code, title, detail}]
+        for error in errors:
+            if isinstance(error, dict) and error.get('title'):
+                text = f"{error['code']}: {error['title']}" if error.get('code') else str(error['title'])
+                messages.append(text + (f" ({error['detail']})" if error.get('detail') else ''))
+    if isinstance(doc.get('errorMessages'), list):  # Jira
+        messages += [str(text) for text in doc['errorMessages']]
+    if isinstance(errors, dict):  # Jira field errors
+        messages += [f'{field}: {text}' for field, text in errors.items()]
+    if isinstance(doc.get('message'), str):  # Confluence v1 prefixes the server's exception class
+        messages.append(JAVA_EXCEPTION.sub('', doc['message']))
+    if isinstance(data, dict) and isinstance(data.get('errors'), list):  # Confluence v1 validation errors
+        for error in data['errors']:
+            message = error.get('message') if isinstance(error, dict) else None
+            if isinstance(message, dict):
+                messages.append(str(message.get('translation') or message.get('key') or ''))
+    return '; '.join(dict.fromkeys(text for text in messages if text)) or body
+
+
 def retry_delay(header: str, attempt: int) -> float:
     """Seconds to wait before retry `attempt`: Retry-After as seconds or an HTTP date, else 1, 2, 4 s."""
     try:
@@ -227,12 +258,13 @@ class Client:
                 if safe and exc.code in (429, 502, 503, 504) and attempt < 3 and delay <= 60:
                     time.sleep(delay)
                     continue
-                detail = exc.read(8192).decode('utf-8', errors='replace')
+                detail = error_text(exc.read(8192).decode('utf-8', errors='replace'))
                 detail = detail.replace(self.auth, '[REDACTED]').replace(self.token, '[REDACTED]')
                 uncertain = not safe and (exc.code >= 500 or exc.code in (408, 409))
                 suffix = ' Write outcome may be uncertain; inspect Jira before retrying.' if uncertain else ''
                 if exc.code == 429:
-                    suffix += f' Rate limited; Retry-After={retry or "not provided"}.'
+                    reason = exc.headers.get('RateLimit-Reason') if exc.headers else None
+                    suffix += f' Rate limited; Retry-After={retry or "not provided"}' + (f'; RateLimit-Reason={reason}' if reason else '') + '.'
                 raise JiraError(f'HTTP {exc.code}: {detail}{suffix}', exc.code, uncertain) from None
             except (urllib.error.URLError, TimeoutError, OSError, ValueError):
                 suffix = ' Inspect Jira before retrying: the write may have succeeded.' if not safe else ''

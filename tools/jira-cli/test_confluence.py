@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 import urllib.error
 
-from jira_cli.cli import build_parser, dispatch, main, row_of
+from jira_cli.cli import build_parser, dispatch, display, main, row_of
 from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, multipart, query, validate_confluence_url
 from jira_cli.common import upload
 from jira_cli.config import Settings, resolve, save_profile
@@ -1808,6 +1808,123 @@ class ContentStates(Base):
         self.run_command(['confluence', 'states', 'clear', '5', '--apply', '--yes'])
         self.assertEqual(self.writes(), [('DELETE', 'confluence-v1', '/content/5/state?status=current', None)])
 
+
+
+V2_ERROR = b'{"errors":[{"status":404,"code":"NOT_FOUND","title":"Cannot find a page with id [9]","detail":null}]}'
+V1_ERROR = (b'{"statusCode":404,"data":{"authorized":true,"valid":false,"errors":[{"message":{"key":"Can\'t find Content '
+            b'Template","args":[]}}],"successful":false},"message":"com.atlassian.confluence.api.service.exceptions.api.'
+            b'NotFoundException: Cannot get template with id: 9"}')
+
+
+class ErrorMessages(unittest.TestCase):
+    def setUp(self):
+        self.client = Client('https://example.atlassian.net', 'me@example.com', 'test-secret')
+
+    def failure(self, error, method='GET', api='confluence'):
+        """The JiraError raised when the request answers `error`."""
+        with patch.object(self.client.opener, 'open', side_effect=error), patch('jira_cli.client.time.sleep'):
+            with self.assertRaises(JiraError) as ctx:
+                self.client.request(method, '/x', {} if method != 'GET' else None, api=api)
+        return ctx.exception
+
+    def test_v2_errors_are_normalised(self):
+        exc = self.failure(http_error(404, V2_ERROR))
+        self.assertEqual((str(exc), exc.status, exc.uncertain), ('HTTP 404: NOT_FOUND: Cannot find a page with id [9]', 404, False))
+        body = b'{"errors":[{"status":400,"code":"INVALID_REQUEST_PARAMETER","title":"Bad title","detail":"too long"},' \
+               b'{"status":400,"code":"INVALID_REQUEST_PARAMETER","title":"Bad parent","detail":null}]}'
+        self.assertEqual(str(self.failure(http_error(400, body))),
+                         'HTTP 400: INVALID_REQUEST_PARAMETER: Bad title (too long); INVALID_REQUEST_PARAMETER: Bad parent')
+
+    def test_v1_errors_are_normalised_without_the_exception_class(self):
+        exc = self.failure(http_error(404, V1_ERROR), api='confluence-v1')
+        self.assertEqual(str(exc), "HTTP 404: Cannot get template with id: 9; Can't find Content Template")
+        body = (b'{"statusCode":400,"data":{"authorized":true,"valid":true,"errors":[],"successful":true},"message":'
+                b'"com.atlassian.confluence.api.service.exceptions.api.BadRequestException: Expecting a value for operator"}')
+        self.assertEqual(str(self.failure(http_error(400, body), api='confluence-v1')), 'HTTP 400: Expecting a value for operator')
+        body = b'{"statusCode":400,"message":"Bad","data":{"errors":[{"message":{"translation":"Title is taken","key":"k"}}]}}'
+        self.assertEqual(str(self.failure(http_error(400, body), api='confluence-v1')), 'HTTP 400: Bad; Title is taken')
+
+    def test_jira_errors_are_normalised(self):
+        body = b'{"errorMessages":["Issue does not exist."],"errors":{"summary":"Summary is required."}}'
+        self.assertEqual(str(self.failure(http_error(400, body), api='jira')),
+                         'HTTP 400: Issue does not exist.; summary: Summary is required.')
+
+    def test_unknown_bodies_pass_through(self):
+        for body, text in [(b'<html>Bad gateway</html>', '<html>Bad gateway</html>'), (b'[1]', '[1]'),
+                           (b'{"other":1}', '{"other":1}'), (b'{"errors":["x", 3]}', '{"errors":["x", 3]}'), (b'', '')]:
+            self.assertEqual(str(self.failure(http_error(400, body))), f'HTTP 400: {text}')
+
+    def test_secrets_are_redacted_after_decoding(self):
+        body = b'{"errors":[{"status":400,"code":"BAD","title":"token test\\u002dsecret","detail":null}]}'
+        self.assertNotIn('test-secret', str(self.failure(http_error(400, body))))
+
+    def test_write_errors_keep_the_uncertainty_note(self):
+        exc = self.failure(http_error(500, V2_ERROR), method='POST')
+        self.assertTrue(str(exc).startswith('HTTP 500: NOT_FOUND: Cannot find a page with id [9] Write outcome may be uncertain'))
+        self.assertTrue(exc.uncertain)
+
+    def test_rate_limit_reports_retry_after_and_reason(self):
+        headers = {'Retry-After': '120', 'RateLimit-Reason': 'confluence-quota-based', 'X-RateLimit-Remaining': '0'}
+        exc = self.failure(http_error(429, b'{"message":"Rate limited"}', headers))
+        self.assertEqual(str(exc), 'HTTP 429: Rate limited Rate limited; Retry-After=120; RateLimit-Reason=confluence-quota-based.')
+        exc = self.failure(http_error(429, b'', {}), method='POST')
+        self.assertEqual(str(exc), 'HTTP 429:  Rate limited; Retry-After=not provided.')
+
+    def test_errors_reach_stderr_as_json(self):
+        with patch('jira_cli.cli.Client.request', side_effect=JiraError('HTTP 404: NOT_FOUND: Cannot find a page', 404)):
+            err = io.StringIO()
+            with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(err), patch.dict(os.environ, {
+                        'JIRA_URL': 'https://example.atlassian.net', 'JIRA_EMAIL': 'a@b.com', 'JIRA_API_TOKEN': 't'}):
+                code = main(['--config', str(Path(tmp) / 'none.json'), 'confluence', 'pages', 'get', '9'])
+        self.assertEqual((code, json.loads(err.getvalue())), (1, {
+            'error': 'HTTP 404: NOT_FOUND: Cannot find a page', 'http_status': 404, 'write_outcome_uncertain': False}))
+
+
+LONG_TASK = {'id': '786687', 'name': {'key': 'com.atlassian.confluence.pages.CopyPageTask', 'args': []},
+             'elapsedTime': 5, 'percentageComplete': 100, 'successful': True, 'finished': True,
+             'messages': [{'translation': '', 'args': []}], 'status': 'FINISH_SUCCESS', 'errors': []}
+USER = {'type': 'known', 'accountId': 'u1', 'accountType': 'atlassian', 'email': 'ada@example.com', 'publicName': 'Ada',
+        'displayName': 'Ada L', 'accountStatus': 'active'}
+
+
+class TableRows(unittest.TestCase):
+    def test_long_task_rows(self):
+        self.assertEqual(row_of(LONG_TASK), {'id': '786687', 'name': 'com.atlassian.confluence.pages.CopyPageTask',
+                                             'status': 'FINISH_SUCCESS', 'percent': 100, 'elapsed': 5})
+        named = dict(LONG_TASK, name={'key': 'k', 'translation': 'Copy page'})
+        self.assertEqual(row_of(named)['name'], 'Copy page')
+
+    def test_user_rows(self):
+        self.assertEqual(row_of(USER), {'account_id': 'u1', 'name': 'Ada L', 'type': 'atlassian',
+                                        'email': 'ada@example.com', 'status': 'active'})
+        self.assertEqual(row_of({'accountId': 'u2', 'publicName': 'Bo'}),
+                         {'account_id': 'u2', 'name': 'Bo', 'type': '', 'email': '', 'status': ''})
+
+    def test_ancestor_rows_show_the_type(self):
+        self.assertEqual(row_of({'id': '4', 'type': 'folder'}), {'id': '4', 'type': 'folder'})
+
+    def test_comment_bodies_flatten_from_adf_and_view(self):
+        adf = json.dumps({'type': 'doc', 'version': 1, 'content': [
+            {'type': 'paragraph', 'content': [{'type': 'text', 'text': 'one'}]},
+            {'type': 'paragraph', 'content': [{'type': 'text', 'text': 'two'}]}]})
+        comment = {'id': '11', 'pageId': '5', 'version': {'authorId': 'u1', 'createdAt': 'c'},
+                   'body': {'atlas_doc_format': {'representation': 'atlas_doc_format', 'value': adf}}}
+        self.assertEqual(row_of(comment)['text'], 'one\ntwo')
+        comment['body'] = {'view': {'representation': 'view', 'value': '<p>a &amp; b</p>'}}
+        self.assertEqual(row_of(comment)['text'], 'a & b')
+        comment['body'] = {'atlas_doc_format': {'value': 'not json'}}
+        self.assertEqual(row_of(comment)['text'], 'not json')
+
+    def test_table_snapshot(self):
+        lines = []
+        display([LONG_TASK], 'table', lines.append)
+        self.assertEqual(lines, ['ID      NAME                                         STATUS          PERCENT  ELAPSED',
+                                 '786687  com.atlassian.confluence.pages.CopyPageTask  FINISH_SUCCESS  100      5      '])
+        lines = []
+        display([USER], 'table', lines.append)
+        self.assertEqual(lines, ['ACCOUNT_ID  NAME   TYPE       EMAIL            STATUS',
+                                 'u1          Ada L  atlassian  ada@example.com  active'])
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

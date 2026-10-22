@@ -9,7 +9,7 @@ import re
 import time
 from typing import Any
 
-from .bodies import body_of, body_options, checked_adf, value_of
+from .bodies import body_of, body_options, checked_adf, flatten, value_of
 from .client import Client, JiraError, atomic_write, query, segment
 from .common import mutate, nonnegative, positive, upload, writing
 from .config import Settings
@@ -175,23 +175,30 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
         return {'id': row.get('id', ''), 'title': row.get('title', ''), 'media_type': row['mediaType'],
                 'bytes': row['fileSize'], 'version': (row.get('version') or {}).get('number', ''),
                 'comment': row.get('comment') or ''}
+    if 'percentageComplete' in row:
+        name = row.get('name') or {}
+        return {'id': row.get('id', ''), 'name': name.get('translation') or name.get('key', '') if isinstance(name, dict) else name,
+                'status': row.get('status', ''), 'percent': row['percentageComplete'], 'elapsed': row.get('elapsedTime', '')}
+    if 'accountId' in row and 'publicName' in row:
+        return {'account_id': row['accountId'], 'name': row.get('displayName') or row['publicName'],
+                'type': row.get('accountType', ''), 'email': row.get('email') or '', 'status': row.get('accountStatus', '')}
+    if row.keys() == {'id', 'type'}:  # an ancestor
+        return {'id': row['id'], 'type': row['type']}
     if 'templateId' in row:
         return {'id': row['templateId'], 'name': row.get('name', ''), 'type': row.get('templateType', ''),
                 'space': (row.get('space') or {}).get('key', ''), 'description': row.get('description') or ''}
     if 'localId' in row and 'status' in row and ('pageId' in row or 'blogPostId' in row):
         on = f"page {row['pageId']}" if row.get('pageId') else f"blogpost {row.get('blogPostId') or ''}"
-        body = ((row.get('body') or {}).get('storage') or {}).get('value') or ''
         return {'id': row.get('id', ''), 'status': row['status'], 'on': on, 'assignee': row.get('assignedTo') or '',
-                'due': row.get('dueAt') or '', 'text': text_of(body)}
+                'due': row.get('dueAt') or '', 'text': body_text(row.get('body'))}
     if 'version' in row and any(key in row for key in COMMENT_PARENTS):
         version = row.get('version') or {}
-        body = ((row.get('body') or {}).get('storage') or {}).get('value') or ''
         # Footer rows carry resolutionStatus too; only inline comments carry an inline marker.
         inline = 'inlineMarkerRef' in (row.get('properties') or {})
         kind = 'inline' if inline else 'reply' if 'parentCommentId' in row else 'footer'
         return {'id': row.get('id', ''), 'kind': kind,
                 'resolution': row.get('resolutionStatus', '') if inline else '', 'author': version.get('authorId', ''),
-                'created': version.get('createdAt', ''), 'text': text_of(body)}
+                'created': version.get('createdAt', ''), 'text': body_text(row.get('body'))}
     if {'key', 'name', 'type', 'status'} <= row.keys() and 'fields' not in row:
         return {k: row[k] for k in ('id', 'key', 'name', 'type', 'status') if k in row}
     if 'title' in row and 'spaceId' in row and 'type' not in row:
@@ -204,6 +211,19 @@ def row_of(row: dict[str, Any]) -> dict[str, Any] | None:
         return {'number': row['number'], 'created': row['createdAt'], 'author': row.get('authorId', ''),
                 'minor': row.get('minorEdit', ''), 'message': row.get('message', '')}
     return None
+
+
+def body_text(body: Any) -> str:
+    """The text of a v2 body: storage or view markup, or ADF (shown raw when it does not parse)."""
+    body = body if isinstance(body, dict) else {}
+    for fmt in ('storage', 'view', 'export_view', 'styled_view'):
+        if isinstance(body.get(fmt), dict):
+            return text_of(body[fmt].get('value') or '')
+    adf = (body.get('atlas_doc_format') or {}).get('value') or ''
+    try:
+        return flatten(json.loads(adf))
+    except ValueError:
+        return adf
 
 
 def text_of(markup: str) -> str:

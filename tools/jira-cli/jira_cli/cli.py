@@ -9,6 +9,7 @@ import sys
 from typing import Any
 
 from . import __version__, confluence
+from .bodies import flatten
 from .client import API_BASES, Client, JiraError, query, segment, validate_path
 from .common import mutate, nonnegative, positive, read_object, read_text, select, writing
 from .config import Settings, config_path, load, resolve, save_profile
@@ -22,23 +23,6 @@ def adf(text: str) -> dict[str, Any]:
     return {'type': 'doc', 'version': 1, 'content': [
         {'type': 'paragraph', 'content': [{'type': 'text', 'text': line}] if line else []}
         for line in text.split('\n')]}
-
-
-def flatten(node: Any) -> str:
-    """The plain text of an ADF node; block children of doc and lists are joined by newlines."""
-    if isinstance(node, str):
-        return node
-    if not isinstance(node, dict):
-        return ''
-    if node.get('type') == 'text':
-        return str(node.get('text', ''))
-    parts = [flatten(n) for n in node.get('content', [])]
-    return ('\n' if node.get('type') in ('doc', 'bulletList', 'orderedList') else '').join(parts)
-
-
-
-
-
 
 
 def options(parser: argparse.ArgumentParser, suppressed: bool = False) -> None:
