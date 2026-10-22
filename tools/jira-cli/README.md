@@ -124,6 +124,10 @@ jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
 | 2 | Invalid arguments |
 | 130 | Interrupted |
 
+## Design decisions
+
+- [ADR 0001: Confluence as a `confluence` command group inside jira-cli](docs/adr/0001-confluence-command-group.md)
+
 ## Tests
 
 `python3 test_jira_cli.py`, run from this directory, tests the commands against a fake client and the transport against a patched opener. It needs no network and no credentials. `make check` runs it.
