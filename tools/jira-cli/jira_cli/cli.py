@@ -10,7 +10,7 @@ import sys
 from typing import Any
 
 from . import __version__
-from .client import Client, JiraError, query, segment, validate_path
+from .client import API_BASES, Client, JiraError, query, segment, validate_path
 from .config import Settings, config_path, load, resolve, save_profile
 
 EPIC_LINK = 'com.pyxis.greenhopper.jira:gh-epic-link'
@@ -170,22 +170,25 @@ def build_parser() -> argparse.ArgumentParser:
     q = leaf(links, 'list'); q.add_argument('key')
     q = leaf(links, 'create'); q.add_argument('source'); q.add_argument('target'); q.add_argument('--type', default='Blocks'); writing(q)
     q = leaf(links, 'delete'); q.add_argument('link_id'); writing(q, True)
-    q = leaf(root, 'api', help='Raw JSON REST v3 request to a relative path. No file/binary uploads.')
+    q = leaf(root, 'api', help='Raw JSON request to a path relative to an API family base. No file/binary uploads.')
     q.add_argument('method', choices=['GET', 'POST', 'PUT', 'DELETE'])
-    q.add_argument('path', help='e.g. /project/search, relative to /rest/api/3')
+    q.add_argument('path', help='e.g. /project/search, relative to the --api base')
+    q.add_argument('--api', choices=list(API_BASES), default='jira',
+                   help='jira (/rest/api/3, default), confluence (/wiki/api/v2) or confluence-v1 (/wiki/rest/api).')
     q.add_argument('--data-file', help='JSON object body, or - for stdin.'); writing(q, True)
     return p
 
 
-def mutate(client: Client, args: argparse.Namespace, method: str, path: str, data: Any = None) -> dict[str, Any]:
+def mutate(client: Client, args: argparse.Namespace, method: str, path: str, data: Any = None,
+           api: str = 'jira') -> dict[str, Any]:
     """The write as a preview, or its result when --apply (and --yes for DELETE) was given."""
-    preview = {'dry_run': True, 'method': method, 'path': '/rest/api/3' + path, 'body': data}
+    preview = {'dry_run': True, 'method': method, 'path': API_BASES[api] + path, 'body': data}
     if not args.apply:
         return preview
     if method == 'DELETE' and not getattr(args, 'yes', False):
         raise JiraError('Deletion requires both --apply and --yes.')
-    result = client.request(method, path, data)
-    return {'applied': True, 'method': method, 'path': '/rest/api/3' + path, 'result': result}
+    result = client.request(method, path, data, api=api)
+    return {'applied': True, 'method': method, 'path': API_BASES[api] + path, 'result': result}
 
 
 def require_project(settings: Settings) -> str:
@@ -352,8 +355,8 @@ def dispatch(args: argparse.Namespace, client: Client, settings: Settings) -> An
         if args.method == 'GET':
             if body is not None:
                 raise JiraError('GET bodies are unsupported; put query parameters in the path.')
-            return client.request('GET', path)
-        return mutate(client, args, args.method, path, body)
+            return client.request('GET', path, api=args.api)
+        return mutate(client, args, args.method, path, body, args.api)
     raise JiraError('Unknown command.')
 
 

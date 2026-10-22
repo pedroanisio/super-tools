@@ -1,4 +1,4 @@
-"""Jira Cloud REST v3 transport. Credentials never follow redirects."""
+"""Atlassian Cloud transport for Jira REST v3 and Confluence REST v2/v1. Credentials never follow redirects."""
 from __future__ import annotations
 
 import base64
@@ -11,6 +11,9 @@ import urllib.parse
 import urllib.request
 
 from . import __version__
+
+# Base path of each API family, appended to the site URL.
+API_BASES = {'jira': '/rest/api/3', 'confluence': '/wiki/api/v2', 'confluence-v1': '/wiki/rest/api'}
 
 
 class JiraError(Exception):
@@ -40,13 +43,13 @@ def validate_url(url: str) -> str:
 
 
 def validate_path(path: str) -> str:
-    """`path` unchanged when it is relative to /rest/api/3 with no host, traversal, fragment or control character."""
+    """`path` unchanged when it is relative to an API base with no host, traversal, fragment or control character."""
     parsed = urllib.parse.urlsplit(path)
     decoded = urllib.parse.unquote(parsed.path)
     if (not path.startswith('/') or path.startswith('//') or parsed.scheme or parsed.netloc
             or parsed.fragment or '\\' in decoded or any(p in ('.', '..') for p in decoded.split('/'))
             or any(ord(c) < 32 for c in path)):
-        raise JiraError('API path must be relative to /rest/api/3, without traversal, fragment, or hostname.')
+        raise JiraError('API path must be relative to the API base (/rest/api/3, /wiki/api/v2 or /wiki/rest/api), without traversal, fragment, or hostname.')
     return path
 
 
@@ -64,7 +67,7 @@ def query(path: str, params: dict[str, Any]) -> str:
 
 
 class Client:
-    """Basic-auth JSON client for one Jira Cloud site."""
+    """Basic-auth JSON client for one Atlassian Cloud site."""
 
     def __init__(self, url: str, email: str, token: str, timeout: float = 45) -> None:
         self.url = validate_url(url)
@@ -73,19 +76,26 @@ class Client:
         self.timeout = timeout
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def request(self, method: str, path: str, data: Any = None, read_only: bool = False) -> Any:
-        """Send one request and return its decoded JSON ({'ok': True} for an empty body).
+    def base(self, api: str) -> str:
+        """The absolute URL prefix of API family `api`; raise JiraError on an unknown family."""
+        if api not in API_BASES:
+            raise JiraError(f'Unknown API family {api!r}; use one of {", ".join(API_BASES)}.')
+        return self.url + API_BASES[api]
+
+    def request(self, method: str, path: str, data: Any = None, read_only: bool = False, api: str = 'jira') -> Any:
+        """Send one request to API family `api` and return its decoded JSON ({'ok': True} for an empty body).
 
         Reads (GET, and the JQL search POST when `read_only`) are retried on 429/502/503/504 up to
         four attempts, waiting Retry-After (at most 60 s) or 1, 2, 4 s. Writes are never retried.
         """
         validate_path(path)
+        prefix = self.base(api)
         method = method.upper()
-        safe = method == 'GET' or (read_only and method == 'POST' and path == '/search/jql')
+        safe = method == 'GET' or (read_only and method == 'POST' and api == 'jira' and path == '/search/jql')
         headers = {'Accept': 'application/json', 'Content-Type': 'application/json',
                    'Authorization': self.auth, 'User-Agent': f'super-tools-jira-cli/{__version__}'}
         body = None if data is None else json.dumps(data).encode('utf-8')
-        req = urllib.request.Request(self.url + '/rest/api/3' + path, data=body, headers=headers, method=method)
+        req = urllib.request.Request(prefix + path, data=body, headers=headers, method=method)
         for attempt in range(4):
             try:
                 with self.opener.open(req, timeout=self.timeout) as response:

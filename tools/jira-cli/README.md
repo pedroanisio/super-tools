@@ -78,7 +78,7 @@ A write that fails or times out is never retried, because it may already have ha
 | `issue assign` | Assign an exact account id, or unassign |
 | `comments list/add/edit/delete` | Issue comments |
 | `links types/list/create/delete` | Dependencies and other link types |
-| `api METHOD PATH` | Any other JSON REST v3 request |
+| `api METHOD PATH [--api FAMILY]` | Any other JSON request to Jira REST v3 (default) or, with `--api confluence` or `--api confluence-v1`, Confluence REST v2 or v1 |
 
 <!-- readme-example: skip: calls the Jira API (network and credentials) -->
 ```sh
@@ -91,6 +91,7 @@ jira-cli issue move KAN-10 "Start work" --apply
 jira-cli comments add KAN-10 --body-file tools/jira-cli/examples/comment.txt --apply
 jira-cli links create KAN-10 KAN-11 --type Blocks --apply      # KAN-10 blocks KAN-11
 jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
+jira-cli api GET '/spaces?limit=5' --api confluence
 ```
 
 `examples/` holds sample inputs for `--fields-file`, `--description-file`, `--body-file` and `--data-file`. A fields file is a bare fields object, with no `{"fields": ...}` wrapper. Explicit options override the same keys in the file.
@@ -112,7 +113,7 @@ jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
 | A read gets 429, 502, 503 or 504 | Retries up to 4 attempts, waiting for `Retry-After` or 1, 2 and 4 s. A `Retry-After` above 60 s is reported instead of waited for. The JQL search POST counts as a read. |
 | A write fails | Not retried. The error marks the outcome as uncertain on a 5xx, 408, 409 or network failure. |
 | A redirect | Refused, so the credentials never reach another URL. |
-| A URL or `api` path | HTTPS only. Paths must be relative to `/rest/api/3`, with no host, traversal or fragment. |
+| A URL or `api` path | HTTPS only. Paths must be relative to their API family's base (`/rest/api/3`, `/wiki/api/v2` or `/wiki/rest/api`), with no host, traversal or fragment. |
 | An error body | The token and the Authorization header are redacted. |
 
 ## Exit status
@@ -130,4 +131,4 @@ jira-cli api GET '/mypermissions?projectKey=KAN&permissions=CREATE_ISSUES'
 
 ## Tests
 
-`python3 test_jira_cli.py`, run from this directory, tests the commands against a fake client and the transport against a patched opener. It needs no network and no credentials. `make check` runs it.
+`python3 test_jira_cli.py` and `python3 test_confluence.py`, run from this directory, test the commands against a fake client and the transport against a patched opener. They need no network and no credentials. `make check` runs both.

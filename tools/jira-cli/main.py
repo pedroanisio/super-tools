@@ -25,7 +25,7 @@
 #     jira-cli links types | list KEY
 #     jira-cli links create SOURCE TARGET [--type TYPE] [--apply | --dry-run]
 #     jira-cli links delete LINK_ID [--apply --yes | --dry-run]
-#     jira-cli api GET|POST|PUT|DELETE PATH [--data-file FILE] [--apply [--yes] | --dry-run]
+#     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
 #     A Jira Cloud client with no dependencies beyond the Python standard library. Results are JSON on
@@ -49,7 +49,7 @@
 #     Reads that get 429, 502, 503 or 504 are retried up to 4 attempts, waiting Retry-After or 1, 2,
 #     4 s; a Retry-After above 60 s is reported instead of waited for. HTTPS is required, redirects are
 #     refused (so credentials never leave the configured host), and the token is redacted from error
-#     text. api paths stay relative to /rest/api/3 on the configured host.
+#     text. api paths stay relative to the base of their API family on the configured host.
 #
 #     Profiles keep url, email and default project in the config file; the token is never stored. It
 #     comes from JIRA_API_TOKEN or, on a terminal, a hidden prompt. Precedence: option, then environment
@@ -87,8 +87,10 @@
 #                         SOURCE <outward description of --type> TARGET; --type (default Blocks) is a link
 #                         type name or id. The preview names the relationship, e.g. "A-1 blocks A-2".
 #     links delete LINK_ID
-#     api METHOD PATH     any JSON REST v3 request, PATH relative to /rest/api/3 (query string allowed);
-#                         --data-file FILE is the JSON body (not for GET). Not paginated.
+#     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
+#                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
+#                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
+#                         GET). Not paginated.
 # OPTIONS
 #     Global options are accepted before the command, between its words, or at the end:
 #     --profile NAME      profile to use (default JIRA_PROFILE, else default)
@@ -120,7 +122,7 @@
 #     --priority NAME
 #
 #     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
-#     --body, --body-file, --fields-file (issue move) and --data-file, as listed under COMMANDS.
+#     --body, --body-file, --fields-file (issue move), --api and --data-file, as listed under COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -
