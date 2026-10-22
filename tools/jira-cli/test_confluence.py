@@ -13,6 +13,7 @@ import urllib.error
 from jira_cli.cli import build_parser, dispatch, main
 from jira_cli.client import API_BASES, Client, JiraError, confluence_url_for, validate_confluence_url
 from jira_cli.config import Settings, resolve, save_profile
+from jira_cli.confluence import await_task, poll
 
 SETTINGS = Settings(url='https://example.atlassian.net', email='me@example.com', project='TEST', token='t')
 
@@ -45,6 +46,13 @@ class Recorder:
             if m == method and path.startswith(prefix):
                 return value(path, data) if callable(value) else value
         return {'ok': True}
+
+    def cursor(self, path, api='confluence', limit=0, page_size=250, field='results'):
+        self.calls.append(('LIST', api, path, limit))
+        for (m, prefix), value in self.replies.items():
+            if m == 'LIST' and path.startswith(prefix):
+                return value
+        return []
 
 
 class Base(unittest.TestCase):
@@ -300,6 +308,72 @@ class CursorPagination(unittest.TestCase):
         with self.pages([1, 2]):
             with self.assertRaisesRegex(JiraError, 'pagination'):
                 self.client.cursor('/pages')
+
+
+def tasks(*states):
+    """A request side effect returning one long-task state per call, then repeating the last."""
+    states = list(states)
+
+    def reply(path, data):
+        return states.pop(0) if len(states) > 1 else states[0]
+    return reply
+
+
+RUNNING = {'id': 't1', 'finished': False, 'successful': False, 'percentageComplete': 40, 'messages': []}
+DONE = {'id': 't1', 'finished': True, 'successful': True, 'percentageComplete': 100, 'messages': []}
+FAILED = {'id': 't1', 'finished': True, 'successful': False, 'percentageComplete': 100,
+          'messages': [{'translation': 'Permission denied'}]}
+
+
+class LongTasks(Base):
+    def test_poll_is_bounded_by_attempts_not_the_clock(self):
+        sleep = Mock()
+        fetch = Mock(return_value={'finished': False})
+        result, done = poll(fetch, lambda r: r['finished'], wait=10, interval=2, sleep=sleep)
+        self.assertEqual((result, done), ({'finished': False}, False))
+        self.assertEqual(fetch.call_count, 6)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [2] * 5)
+        fetch = Mock(side_effect=[{'finished': False}, {'finished': True}])
+        self.assertEqual(poll(fetch, lambda r: r['finished'], wait=0, sleep=sleep), ({'finished': False}, False))
+        sleep.reset_mock()
+        fetch = Mock(side_effect=[{'finished': False}, {'finished': True}])
+        self.assertEqual(poll(fetch, lambda r: r['finished'], wait=60, sleep=sleep), ({'finished': True}, True))
+        self.assertEqual(sleep.call_count, 1)
+
+    def test_await_task_success_failure_and_timeout(self):
+        self.client.replies[('GET', '/longtask/t1')] = tasks(RUNNING, DONE)
+        with patch('jira_cli.confluence.time.sleep') as sleep:
+            self.assertEqual(await_task(self.client, 't1', 10), DONE)
+        self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(self.client.calls[0], ('GET', 'confluence-v1', '/longtask/t1', None))
+        self.client.replies[('GET', '/longtask/t1')] = tasks(FAILED)
+        with self.assertRaisesRegex(JiraError, 'failed: Permission denied'):
+            await_task(self.client, 't1', 10)
+        self.client.replies[('GET', '/longtask/t1')] = tasks(RUNNING)
+        with patch('jira_cli.confluence.time.sleep') as sleep, self.assertRaisesRegex(JiraError, r'still running after 4 s \(40%\)'):
+            await_task(self.client, 't1', 4)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_longtask_get_returns_the_state_without_waiting(self):
+        self.client.replies[('GET', '/longtask/t1')] = RUNNING
+        with patch('jira_cli.confluence.time.sleep') as sleep:
+            self.assertEqual(self.run_command(['confluence', 'longtask', 'get', 't1']), RUNNING)
+        sleep.assert_not_called()
+
+    def test_longtask_get_wait_polls(self):
+        self.client.replies[('GET', '/longtask/t%2F1')] = tasks(RUNNING, DONE)
+        with patch('jira_cli.confluence.time.sleep'):
+            self.assertEqual(self.run_command(['confluence', 'longtask', 'get', 't/1', '--wait', '30']), DONE)
+
+    def test_longtask_list_pages_v1(self):
+        self.client.replies[('LIST', '/longtask')] = [RUNNING]
+        self.assertEqual(self.run_command(['confluence', 'longtask', 'list', '--limit', '5']), [RUNNING])
+        self.assertEqual(self.client.calls, [('LIST', 'confluence-v1', '/longtask', 5)])
+
+    def test_wait_bounds(self):
+        for value in ('-1', '3601', 'x'):
+            with patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+                build_parser().parse_args(['confluence', 'longtask', 'get', 't1', '--wait', value])
 
 
 if __name__ == '__main__':

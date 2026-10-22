@@ -27,6 +27,7 @@
 #     jira-cli links create SOURCE TARGET [--type TYPE] [--apply | --dry-run]
 #     jira-cli links delete LINK_ID [--apply --yes | --dry-run]
 #     jira-cli confluence whoami
+#     jira-cli confluence longtask list [--limit N] | get TASK_ID [--wait SECONDS]
 #     jira-cli api GET|POST|PUT|DELETE PATH [--api FAMILY] [--data-file FILE] [--apply [--yes] | --dry-run]
 #     jira-cli --version
 # DESCRIPTION
@@ -96,6 +97,12 @@
 #                         type name or id. The preview names the relationship, e.g. "A-1 blocks A-2".
 #     links delete LINK_ID
 #     confluence whoami   the authenticated Confluence account (GET /wiki/rest/api/user/current)
+#     confluence longtask list
+#                         long-running tasks (copy, archive, space delete); --limit N (default 0 = all)
+#     confluence longtask get TASK_ID
+#                         one task: percentageComplete, finished, successful, messages. --wait SECONDS
+#                         (0 to 3600, default 0) polls every 2 s until it finishes, and fails (exit 1)
+#                         when it is still running at the end or finished unsuccessfully
 #     api METHOD PATH     any JSON request, PATH relative to the base of --api FAMILY (query string
 #                         allowed): jira (/rest/api/3, the default), confluence (/wiki/api/v2) or
 #                         confluence-v1 (/wiki/rest/api). --data-file FILE is the JSON body (not for
@@ -133,7 +140,8 @@
 #     --priority NAME
 #
 #     Other command options: --limit, --fields, --type, --contains, --subtasks, --account-id, --unassign,
-#     --body, --body-file, --fields-file (issue move), --api and --data-file, as listed under COMMANDS.
+#     --body, --body-file, --fields-file (issue move), --api, --data-file and --wait, as listed under
+#     COMMANDS.
 # ENVIRONMENT
 #     JIRA_API_TOKEN      the API token (https://id.atlassian.com/manage-profile/security/api-tokens);
 #                         required when stdin is not a terminal, including --body-file -
