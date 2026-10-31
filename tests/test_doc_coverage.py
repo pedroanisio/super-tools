@@ -192,6 +192,29 @@ class EnvCoverageTests(unittest.TestCase):
         self.assertEqual(subjects(check_env(repo.root, policy=policy), "allowlist-stale"),
                          ["tools/demo/main.py: name"])
 
+    def test_typescript_dynamic_declaration_only_covers_its_path_and_expression(self) -> None:
+        repo = Repo(self, manpage(environment="DEMO_TOKEN  default token; config selects another name"), {
+            "tools/demo/index.ts": """
+                function token(cfg) {
+                    const variable = cfg.tokenVar ?? "DEMO_TOKEN";
+                    return process.env[variable];
+                }
+                const undeclared = process.env[other];
+            """,
+            "tools/demo/other.ts": "const undeclared = process.env[variable];\n",
+        })
+        policy = Policy(allowances=(), flag_exemptions=(), excluded_paths=(), dynamic=(
+            DynamicEnvRead("demo", "tools/demo/index.ts", "variable", ("DEMO_TOKEN",),
+                           "config selects a user-owned name; check the default"),))
+        findings = check_env(repo.root, policy=policy)
+        self.assertEqual([(f.kind, f.subject, f.location.split(":")[0]) for f in findings], [
+            ("env-dynamic", "other", "tools/demo/index.ts"),
+            ("env-dynamic", "variable", "tools/demo/other.ts"),
+        ])
+        (repo.root / "bin/demo").write_text(manpage())
+        self.assertEqual(subjects(check_env(repo.root, policy=policy), "env-undocumented"),
+                         ["DEMO_TOKEN"])
+
     def test_rust_reads(self) -> None:
         repo = Repo(self, manpage(), {"tools/demo/src/main.rs": """
             use std::env;
