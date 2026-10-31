@@ -28,14 +28,15 @@ super-tools/
   var/                  # ALL ephemeral output — git-ignored, never committed
   _ingest_bin/          # landing zone: raw drops awaiting refactor into tools
   Makefile              # the gate: make check; make help lists every target
-  setup.sh              # adds bin/ to your PATH, creates .venv with the test deps (idempotent)
+  setup.sh              # optional contributor setup; --path-only adds bin/ without the test venv
   requirements-dev.txt  # test dependencies of the gate; setup.sh installs them
   README.md             # this file
   CLAUDE.md             # binding rules for agents and contributors
 ```
 <!-- END GENERATED: tree -->
 
-There is intentionally **no central dispatcher** — tools don't know about each other.
+There is intentionally **no central dispatcher**. Run each tool directly; check
+its needs entry for runtime requirements and integrations.
 
 ## Ephemeral files (`var/`)
 
@@ -145,7 +146,11 @@ dependency-free.)
 
 ## Setup
 
-Run once from the root of your clone:
+For govern, Node 24 or later and `bin/` on PATH are sufficient. Contributor setup
+is optional. To add this clone to PATH without creating a venv, run
+`./setup.sh --path-only`.
+
+For the contributor test environment, run once from the root of your clone:
 
 <!-- readme-example: skip: setup.sh installs system and Python dependencies -->
 ```sh
