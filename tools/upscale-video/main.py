@@ -24,6 +24,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     upscale-video — upscale a video to a higher resolution (720p → 4K/8K)
+# NEEDS
+#     binary: python3, ffmpeg, ffprobe; Real-ESRGAN and Vulkan GPU for AI mode; credential: none; service: none after dependencies are installed.
 # SYNOPSIS
 #     upscale-video INPUT [-o OUT] [--mode fast|ai] [--scale 1080|1440|4k|8k]
 #                   [--height PX] [--start T] [--duration T] [--model NAME]

@@ -36,6 +36,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     transcribe — transcribe audio/video to text/SRT/VTT/JSON (faster-whisper, local)
+# NEEDS
+#     binary: python3; faster-whisper and model; ffmpeg for extra containers; credential: Hugging Face token for gated diarization models; service: model download on first use.
 # SYNOPSIS
 #     transcribe INPUT... [-m MODEL] [-l LANG] [-d auto|cpu|cuda] [-c TYPE]
 #               [-f FORMATS] [-o DIR] [--word-timestamps] [--diarize]

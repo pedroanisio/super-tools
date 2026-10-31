@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     st-clean — wipe ephemeral files under var/
+# NEEDS
+#     binary: POSIX shell and standard utilities; credential: none; service: none.
 # SYNOPSIS
 #     st-clean [tmp|cache|log|out|all] [--yes]
 # DESCRIPTION

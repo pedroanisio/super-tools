@@ -58,6 +58,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     lexicon-bundle — merge many doc-envelope lexicons into one provenance-rich bundle
+# NEEDS
+#     binary: python3; credential: none; service: none.
 # SYNOPSIS
 #     lexicon-bundle [FILE|DIR ...] [--min-count N]
 #                    [--sort count|token] [--no-positions] [-o DIR] [--stdout]

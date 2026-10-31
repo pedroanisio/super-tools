@@ -3,6 +3,8 @@
 # MANPAGE >>>
 # NAME
 #     gh-clone — clone many GitHub repositories in parallel from a list file
+# NEEDS
+#     binary: python3, git; credential: GitHub credentials for private repos; service: GitHub.
 # SYNOPSIS
 #     gh-clone <list> [-o DIR] [-w N] [--depth N] [--branch B]
 #              [--update-existing] [--retries N] [--timeout S] [--dry-run]

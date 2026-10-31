@@ -4,6 +4,8 @@
 # MANPAGE >>>
 # NAME
 #     video-rea — reverse engineer a video interval into a procedural scene-render scene
+# NEEDS
+#     binary: python3, ffmpeg, ffprobe; requirements.txt; scene-render for rendering; credential: none; service: none for local operations.
 # SYNOPSIS
 #     video-rea measure VIDEO --start S --duration D --rights R [-o DIR]
 #     video-rea recreate EVIDENCE.json [--source VIDEO] [-o DIR] [--engine BIN] [--fidelity F] [--allow-raster]

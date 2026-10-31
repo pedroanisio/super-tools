@@ -127,12 +127,12 @@ class RenderTreeTests(unittest.TestCase):
 
 class RenderToolsTests(unittest.TestCase):
     def spec(self, name: str, summary: str):
-        return rs.ToolSpec(name=name, summary=summary)
+        return rs.ToolSpec(name=name, summary=summary, needs="binary: python3; credential: none; service: none")
 
     def test_one_row_per_tool_with_pipes_escaped(self):
         out = rs.render_tools({"a-tool": self.spec("a-tool", "does x | y")})
         self.assertEqual(
-            out, "| tool | summary |\n| --- | --- |\n| `a-tool` | does x \\| y |"
+            out, "| tool | summary | needs |\n| --- | --- | --- |\n| `a-tool` | does x \\| y | binary: python3; credential: none; service: none |"
         )
 
     def test_a_tool_without_a_summary_fails(self):

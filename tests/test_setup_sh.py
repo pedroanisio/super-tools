@@ -76,7 +76,7 @@ class SetupShTests(unittest.TestCase):
         self.home.mkdir()
         self.venv_python = self.root / ".venv" / "bin" / "python"
 
-    def run_setup(self, shell: str = "/bin/bash", path: str | None = None):
+    def run_setup(self, shell: str = "/bin/bash", path: str | None = None, args: tuple[str, ...] = ()):
         env = {
             "HOME": str(self.home),
             "SHELL": shell,
@@ -89,12 +89,28 @@ class SetupShTests(unittest.TestCase):
             "PIP_DISABLE_PIP_VERSION_CHECK": "1",
         }
         return subprocess.run(
-            [SH, str(self.root / "setup.sh")],
+            [SH, str(self.root / "setup.sh"), *args],
             env=env,
             capture_output=True,
             text=True,
             timeout=300,
         )
+
+    def test_path_only_needs_no_python_and_creates_no_venv(self):
+        path = tool_dir(self.tmp / "path-only", ["dirname", "grep"])
+        proc = self.run_setup(path=str(path), args=("--path-only",))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(MARKER, (self.home / ".bashrc").read_text())
+        self.assertFalse((self.root / ".venv").exists())
+        second = self.run_setup(path=str(path), args=("--path-only",))
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual((self.home / ".bashrc").read_text().count(MARKER), 1)
+
+    def test_unknown_option_refuses_before_changing_rc(self):
+        proc = self.run_setup(args=("--unknown",))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("usage:", proc.stderr)
+        self.assertFalse((self.home / ".bashrc").exists())
 
     def assert_probe_installed(self) -> None:
         out = subprocess.run(

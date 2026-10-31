@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     gdrive-rw — read and write Google Drive files (Drive API v3) from the CLI
+# NEEDS
+#     binary: Rust toolchain for first build; credential: Google service account or OAuth token; service: Google Drive API.
 # SYNOPSIS
 #     gdrive-rw list [-q|--query EXPR] [--all] [--page-size N] [--order-by S]
 #     gdrive-rw meta <file-id>

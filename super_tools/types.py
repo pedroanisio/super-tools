@@ -16,6 +16,7 @@ class ToolSpec:
     keywords: tuple[str, ...] = ()
     root: Path = Path(".")
     manpage_path: Path | None = None
+    needs: str = ""
 
 
 @dataclass(frozen=True)

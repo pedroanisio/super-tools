@@ -24,6 +24,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     snapshot — capture a complete, high-resolution, full-page image of a URL
+# NEEDS
+#     binary: python3; Playwright and Chromium; credential: none; service: target website.
 # SYNOPSIS
 #     snapshot URL [-o FILE] [--scale N] [--width PX] [--format png|jpeg]
 #                  [--jpeg-quality N] [--wait-until STATE] [--extra-wait MS]

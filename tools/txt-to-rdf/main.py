@@ -41,6 +41,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     txt-to-rdf — map text (or a URL / file) into a validated RDF knowledge graph
+# NEEDS
+#     binary: python3; anthropic, rdflib; extract-url for URL inputs; credential: Anthropic API key; service: Anthropic API.
 # SYNOPSIS
 #     txt-to-rdf (URL | --file PATH | -) [--format turtle|ntriples|jsonld|xml]
 #                [--base IRI] [--model NAME] [--max-chars N] [--no-header]

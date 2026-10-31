@@ -11,6 +11,8 @@ Pipeline:
 # MANPAGE >>>
 # NAME
 #     make-video — render audio + subtitles into a subtitled, audio-reactive video
+# NEEDS
+#     binary: python3, ffmpeg with libass; NVENC GPU for GPU mode; credential: none; service: none.
 # SYNOPSIS
 #     make-video AUDIO [SRT] [--ass FILE] [-o OUT.mp4] [--visual STYLE]
 #                [--width PX] [--height PX] [--font NAME] [--font-size N]

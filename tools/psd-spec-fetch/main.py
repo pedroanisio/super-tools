@@ -51,6 +51,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     psd-spec-fetch — extract Adobe's PSD/PSB spec to provenance-stamped Markdown
+# NEEDS
+#     binary: python3; requests, beautifulsoup4; credential: none; service: Adobe specification website.
 # SYNOPSIS
 #     psd-spec-fetch [-o|--output FILE] [--url URL] [--no-fallback]
 #                    [--save-html] [--json] [--timeout S] [--allow-unverified]

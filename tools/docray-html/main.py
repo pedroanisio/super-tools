@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     docray-html — schema-aware renderer for pdf-extract output bundles
+# NEEDS
+#     binary: python3; schema packages for validation; credential: none; service: none.
 # SYNOPSIS
 #     docray-html <bundle.json|-> [-o OUT|-] [--format html|md|json]
 #                 [--validate] [--strict] [--no-validate] [--schemas DIR]

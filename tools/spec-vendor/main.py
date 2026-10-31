@@ -3,6 +3,8 @@
 # MANPAGE >>>
 # NAME
 #     spec-vendor — vendor a catalog of specifications with SHA-256 provenance
+# NEEDS
+#     binary: python3; adapter dependencies; credential: none; service: catalog source websites.
 # SYNOPSIS
 #     spec-vendor --catalog FILE [--dest DIR] [--adapter KEY]...
 #                 [--force | --check] [--allow-unverified] [--no-derive]

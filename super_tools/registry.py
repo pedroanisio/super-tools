@@ -62,6 +62,7 @@ def _spec_from_tool(root: Path, name: str) -> ToolSpec:
         synopsis=synopsis,
         description=description,
         keywords=keywords,
+        needs=" ".join(line.strip() for line in sections.get("NEEDS", ()) if line.strip()),
         root=root,
         manpage_path=manpage_path,
     )

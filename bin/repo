@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     repo — repository-maintenance CLI: .repo/ metadata, health, skills, docs, plugins
+# NEEDS
+#     binary: Rust toolchain for first build; git for repository operations; credential: none for local operations; service: none for local operations.
 # SYNOPSIS
 #     repo [--json] [--plain]
 #     repo init

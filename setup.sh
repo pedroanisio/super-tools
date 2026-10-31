@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# One-time setup for a super-tools checkout:
+# Optional contributor setup for a super-tools checkout (govern does not need it).
+# --path-only adds bin/ to PATH without creating a venv or installing dependencies.
 #   1. adds super-tools/bin to your PATH by appending a guarded line to your
 #      shell rc (~/.bashrc when $SHELL is bash, ~/.zshrc otherwise);
 #   2. creates the repo-root .venv the Makefile gate runs in (uv venv, or
@@ -7,6 +8,15 @@
 # Idempotent: a second run leaves the rc file and an existing .venv as they are
 # (the install step only adds what requirements-dev.txt names and is missing).
 set -eu
+PATH_ONLY=0
+case "${1-}" in
+  --path-only) PATH_ONLY=1; shift ;;
+  -h|--help) echo "usage: setup.sh [--path-only] (optional for govern)"; exit 0 ;;
+esac
+if [ "$#" -ne 0 ]; then
+  echo "usage: setup.sh [--path-only] (optional for govern)" >&2
+  exit 2
+fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN="$ROOT/bin"
@@ -29,6 +39,8 @@ else
   echo "Added super-tools/bin to PATH in $RC"
   echo "Run 'exec \$SHELL' or open a new terminal to pick it up."
 fi
+
+[ "$PATH_ONLY" -eq 0 ] || exit 0
 
 if command -v uv >/dev/null 2>&1; then
   HAVE_UV=1

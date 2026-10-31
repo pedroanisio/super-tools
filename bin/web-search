@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     web-search — search the web, images, news, or videos via the Brave Search API
+# NEEDS
+#     binary: curl, jq; credential: Brave Search API key; service: Brave Search API.
 # SYNOPSIS
 #     web-search [-t web|images|news|videos] [-n COUNT] [--json]
 #                [-d [-o DIR]] [--country CC] [--safe off|moderate|strict] QUERY...

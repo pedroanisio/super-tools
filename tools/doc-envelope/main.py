@@ -15,6 +15,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     doc-envelope — ULID-stamp a document and address its paragraphs
+# NEEDS
+#     binary: python3; credential: none; service: none.
 # SYNOPSIS
 #     doc-envelope [FILE] [--ulid ULID] [--separator SEP] [--start N]
 #                  [--pad WIDTH] [--tokens] [--lexicon] [--tokenizer MODE]

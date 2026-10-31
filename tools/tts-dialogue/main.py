@@ -17,6 +17,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     tts-dialogue — render a written dialogue into a produced, multi-voice audio program
+# NEEDS
+#     binary: python3, ffmpeg; selected TTS engine and model; credential: Hugging Face token for gated models; service: model downloads as needed.
 # SYNOPSIS
 #     tts-dialogue SCRIPT [-o OUT] [-e xtts|f5|chatterbox] [-v TAG=VOICE ...]
 #                  [-l CODE] [--captions FILE] [--loudness streaming|r128]

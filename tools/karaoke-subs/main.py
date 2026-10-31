@@ -8,6 +8,8 @@ Pair this output with `make-video --ass <file>` to render the video.
 # MANPAGE >>>
 # NAME
 #     karaoke-subs — word-level karaoke ASS subtitles from audio (faster-whisper)
+# NEEDS
+#     binary: python3; faster-whisper and model; credential: none; service: model download on first use.
 # SYNOPSIS
 #     karaoke-subs AUDIO [-o OUT.ass] [-m MODEL] [-l LANG] [-d auto|cpu|cuda]
 #                  [-c TYPE] [--max-chars N] [--font NAME] [--font-size N]

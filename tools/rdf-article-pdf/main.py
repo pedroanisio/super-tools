@@ -24,6 +24,8 @@ GRAPH is required; the PDF is written to article.pdf beside it unless -o is give
 # MANPAGE >>>
 # NAME
 #     rdf-article-pdf — compose a publication-grade article from a pos-to-rdf graph and render it to PDF
+# NEEDS
+#     binary: python3; rdflib, reportlab, anthropic; credential: Anthropic API key; service: Anthropic API.
 # SYNOPSIS
 #     rdf-article-pdf GRAPH.ttl [-o OUT.pdf] [--model NAME] [--save-json]
 # DESCRIPTION

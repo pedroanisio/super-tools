@@ -16,6 +16,8 @@ so this works as an incremental backup you can cron.
 # MANPAGE >>>
 # NAME
 #     notebook-dl — back up Google NotebookLM notebooks (sources, notes, artifacts) to disk
+# NEEDS
+#     binary: python3; notebooklm-py; browser for login; credential: Google browser session; service: NotebookLM.
 # SYNOPSIS
 #     notebook-dl [NOTEBOOK...] [-o DIR] [--list] [--json]
 #                 [--login] [--login-from BROWSER] [--account EMAIL]

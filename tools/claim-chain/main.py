@@ -44,6 +44,8 @@ Usage
 # MANPAGE >>>
 # NAME
 #     claim-chain — reconstruct a pos-annotate annotated.json as logic-bound claim chains
+# NEEDS
+#     binary: python3; credential: none; service: none.
 # SYNOPSIS
 #     claim-chain FILE [--text] [--chain] [--json] [--rdf] [--all]
 #                 [--para N] [--limit N] [--out FILE]

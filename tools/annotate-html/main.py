@@ -22,6 +22,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     annotate-html — render a pos-annotate document as a standalone HTML dashboard
+# NEEDS
+#     binary: python3; credential: none; service: none.
 # SYNOPSIS
 #     annotate-html [FILE] [--title TITLE] [--top N] [-o OUT] [--self-test]
 # DESCRIPTION

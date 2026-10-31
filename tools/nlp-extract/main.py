@@ -47,6 +47,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     nlp-extract — extract all POS tags and named entities (NER) from a URL or text
+# NEEDS
+#     binary: python3; spaCy packages and language model; Chromium for render mode; credential: none; service: target website for URL inputs.
 # SYNOPSIS
 #     nlp-extract (URL | --file PATH | -) [--model NAME] [--render] [--raw]
 #                 [--no-tokens] [--include-text] [--max-chars N]

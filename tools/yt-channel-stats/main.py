@@ -3,6 +3,8 @@
 # MANPAGE >>>
 # NAME
 #     yt-channel-stats — public stats for any YouTube channel: views, cadence, outliers
+# NEEDS
+#     binary: python3; yt-dlp; markdown and weasyprint for PDF; credential: none; service: YouTube.
 # SYNOPSIS
 #     yt-channel-stats CHANNEL... [--tabs LIST] [-n N] [--top N] [--deep N]
 #                      [-o DIR] [--json] [--no-save] [--no-pdf]
