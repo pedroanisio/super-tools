@@ -305,6 +305,15 @@ class EnvCoverageTests(unittest.TestCase):
         findings = check_env(repo.root, policy=EMPTY)
         self.assertEqual(subjects(findings, "env-undocumented"), ["EXT_TOKEN"])
 
+    def test_extension_manpage_naming_a_variable_with_a_dollar_still_documents(self) -> None:
+        # A `$NAME` in prose is plain text in a template literal; only `${...}` interpolates.
+        repo = Repo(self, manpage(), {
+            "tools/demo/ext/one/manpage.ts":
+                "export const MANPAGE = `DESCRIPTION\n    writes to $EXT_OUT\nENVIRONMENT\n    EXT_TOKEN (the key)\n`;\n",
+            "tools/demo/ext/one/index.ts": "const t = process.env.EXT_TOKEN;\n",
+        })
+        self.assertEqual(check_env(repo.root, policy=EMPTY), [])
+
     def test_excluded_paths_and_test_files_are_not_scanned(self) -> None:
         repo = Repo(self, manpage(), {
             "tools/demo/tests/test_x.py": "import os\nos.getenv('IN_TESTS')\n",

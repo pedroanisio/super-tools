@@ -684,7 +684,7 @@ def flag_defs(root: Path, tool: str, policy: Policy) -> list[FlagDef]:
 
 # An extension's part of the manpage (tools/<tool>/ext/<name>/manpage.ts), which
 # the tool appends to its help; only a literal without `${...}` can be read here.
-_EXT_MANPAGE = re.compile(r"export const MANPAGE = `([^`$]*)`;")
+_EXT_MANPAGE = re.compile(r"export const MANPAGE = `((?:[^`$]|\$(?!\{))*)`;")
 
 
 def _sections(root: Path, tool: str) -> dict[str, list[str]] | None:
@@ -912,7 +912,9 @@ def main(argv: Sequence[str] | None = None, policy: Policy | None = None) -> int
     parser.add_argument("check", choices=("env", "flags"))
     parser.add_argument("--root", type=Path, default=default_root())
     parser.add_argument("tools", nargs="*", metavar="TOOL")
-    args = parser.parse_args(argv)
+    # Intermixed: st-man passes `CHECK --root DIR TOOL...`, and plain parse_args binds the empty
+    # TOOL list to the first positional run, refusing the tools after --root.
+    args = parser.parse_intermixed_args(argv)
     run = check_env if args.check == "env" else check_flags
     try:
         selected = _select(args.root, args.tools or None)

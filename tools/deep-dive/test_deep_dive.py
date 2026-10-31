@@ -15,7 +15,10 @@ def check(name, cond):
 from dataclasses import FrozenInstanceError
 from unittest.mock import patch
 import tempfile
-SCRATCH = Path(tempfile.mkdtemp(prefix="st42-", dir=Path(__file__).resolve().parents[2] / "_tmp"))
+# _tmp/ is gitignored scratch, so a fresh clone does not have it yet.
+_SCRATCH_ROOT = Path(__file__).resolve().parents[2] / "_tmp"
+_SCRATCH_ROOT.mkdir(exist_ok=True)
+SCRATCH = Path(tempfile.mkdtemp(prefix="st42-", dir=_SCRATCH_ROOT))
 
 def plan_data():
     return dict(format="deep_dive", thesis="Thesis", hook_function=E.HOOK_FUNCTIONS[0],
