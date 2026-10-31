@@ -866,6 +866,10 @@ DEFAULT_POLICY = Policy(
         DynamicEnvRead("govern", "tools/govern/lib/resources.ts", "envVar",
                        ("GOVERN_RESOURCES", "GOVERN_ALLOWANCES"),
                        "readDeclared() takes the override's name as a literal at its two call sites"),
+        DynamicEnvRead("govern", "tools/govern/ext/slack/index.ts", "variable",
+                       ("SLACK_BOT_TOKEN",),
+                       "slack.botTokenVar selects the user's token variable; the default is checked here, "
+                       "any other name is the user's own (as with video-analyze --api-key-env)"),
         DynamicEnvRead("govern", "tools/govern/lib/approval.ts", "k",
                        ("GROK_AGENT", "GROK_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID",
                         "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_SANDBOX", "CLAUDECODE",
