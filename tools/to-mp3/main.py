@@ -4,6 +4,8 @@
 # MANPAGE >>>
 # NAME
 #     to-mp3 — convert audio/video files to MP3 (ffmpeg)
+# NEEDS
+#     binary: python3, ffmpeg; credential: none; service: none.
 # SYNOPSIS
 #     to-mp3 INPUT... [-o DIR] [-b BITRATE] [-r] [-f]
 # DESCRIPTION

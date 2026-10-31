@@ -3,6 +3,8 @@
 # MANPAGE >>>
 # NAME
 #     jira-cli — read and change Jira Cloud issues and Confluence Cloud spaces, pages and comments over REST
+# NEEDS
+#     binary: python3; credential: Atlassian email and API token; service: Jira/Confluence Cloud.
 # SYNOPSIS
 #     jira-cli [GLOBAL OPTIONS] COMMAND [ARGS] [GLOBAL OPTIONS]
 #     jira-cli configure [--profile NAME] --url URL --email EMAIL [--project KEY] [--confluence-url URL]

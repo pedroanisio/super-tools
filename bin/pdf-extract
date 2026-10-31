@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     pdf-extract — extract DataCite 4.5 metadata & doc-ray content bundles from a PDF
+# NEEDS
+#     binary: Rust toolchain for first build; pdfium for geometry; credential: none; service: none.
 # SYNOPSIS
 #     pdf-extract <file.pdf> [--xml | --ingest] [--slice-pages DIR]
 #                 [--word-spans] [--geometry] [--scan-pages N]

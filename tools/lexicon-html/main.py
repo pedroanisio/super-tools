@@ -19,6 +19,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     lexicon-html — render a doc-envelope lexicon as a standalone HTML dashboard
+# NEEDS
+#     binary: python3; credential: none; service: none.
 # SYNOPSIS
 #     lexicon-html [FILE] [--tokenizer MODE] [--title TITLE] [--top N]
 #                  [--phrases N] [-o OUT] [--self-test]

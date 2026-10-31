@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     pdf-ocr — OCR scanned PDF pages into text + boxes (tesseract or oar-ocr)
+# NEEDS
+#     binary: Rust toolchain for first build, pdftoppm; tesseract or oar-ocr; credential: none; service: none.
 # SYNOPSIS
 #     pdf-ocr <file.pdf> [--engine tesseract|oar-ocr] [--device cpu|cuda]
 #             [--dpi N] [--pages A-B] [--lang L] [--min-confidence P]

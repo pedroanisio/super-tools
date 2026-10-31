@@ -33,6 +33,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     android-nav — install an Android app and capture all of its navigation
+# NEEDS
+#     binary: python3, adb; Android device/emulator; credential: none; service: none.
 # SYNOPSIS
 #     android-nav (--apk FILE | --package NAME) [--serial SERIAL]
 #                 [--max-steps N] [--max-states N] [--time-budget SEC]

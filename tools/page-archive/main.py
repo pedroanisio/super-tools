@@ -28,6 +28,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     page-archive — save a URL's rendered DOM and every asset it loaded, offline
+# NEEDS
+#     binary: python3; Playwright and Chromium; credential: none; service: target website.
 # SYNOPSIS
 #     page-archive URL [-o PATH] [--single-file] [--wait-until STATE]
 #                  [--idle-timeout MS] [--timeout MS] [--extra-wait MS]

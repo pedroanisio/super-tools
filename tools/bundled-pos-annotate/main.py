@@ -50,6 +50,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     bundled-pos-annotate — annotate many doc-envelopes into one merged annotation
+# NEEDS
+#     binary: python3; spaCy packages and language model; credential: none; service: none.
 # SYNOPSIS
 #     bundled-pos-annotate [FILE|DIR ...] [--model NAME] [--separator SEP]
 #                          [--token-pad WIDTH] [--no-tokens] [--no-entities]

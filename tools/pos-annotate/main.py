@@ -55,6 +55,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     pos-annotate — add a POS / NER / noun-phrase layer to a doc-envelope document
+# NEEDS
+#     binary: python3; spaCy packages and language model; credential: none; service: none.
 # SYNOPSIS
 #     pos-annotate [FILE | -] [--model NAME] [--separator SEP] [--token-pad WIDTH]
 #                  [--no-tokens] [--no-entities] [--no-noun-phrases]

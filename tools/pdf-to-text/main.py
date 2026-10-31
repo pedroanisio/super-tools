@@ -15,6 +15,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     pdf-to-text — extract a PDF's text to plain text or JSON
+# NEEDS
+#     binary: python3; PyMuPDF; credential: none; service: none.
 # SYNOPSIS
 #     pdf-to-text FILE... [-p RANGE] [--layout] [--json] [--ocr [--ocr-lang L]]
 #                 [--stdout] [-o PATH] [--page-markers] [--password PW]

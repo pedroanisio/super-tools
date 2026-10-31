@@ -54,6 +54,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     pos-to-rdf — build an RDF graph of a text's content from its POS annotation
+# NEEDS
+#     binary: python3; rdflib; credential: none; service: none.
 # SYNOPSIS
 #     pos-to-rdf [FILE | -] [--format turtle|ntriples|jsonld|xml] [--base IRI]
 #                [--entities-only] [--min-len N] [--provenance] [--ordered]

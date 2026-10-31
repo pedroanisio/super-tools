@@ -2,8 +2,9 @@
 
 A personal swiss-knife: a home for lots of small, mostly-independent tools used in
 day-to-day coding and research. Polyglot by design (shell, Python, Node, Rust, whatever
-fits), with **zero coupling between tools** — you can add or delete any one of them
-without touching the rest.
+fits). Each tool has its own entry point. Tools may need credentials, binaries,
+models or outside services; the tool index lists these requirements. Some tools
+compose other tools for specific input modes.
 
 ## How it works
 
@@ -259,54 +260,54 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 (`st-man TOOL` renders the full page):
 
 <!-- BEGIN GENERATED: tools (make docs; do not edit by hand) -->
-| tool | summary |
-| --- | --- |
-| `android-nav` | install an Android app and capture all of its navigation |
-| `annotate-html` | render a pos-annotate document as a standalone HTML dashboard |
-| `bundled-pos-annotate` | annotate many doc-envelopes into one merged annotation |
-| `claim-chain` | reconstruct a pos-annotate annotated.json as logic-bound claim chains |
-| `confluence-export` | export every space, page, blog post, comment, label and attachment a Confluence Cloud account can read |
-| `deep-dive` | generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS |
-| `doc-envelope` | ULID-stamp a document and address its paragraphs |
-| `docray-html` | schema-aware renderer for pdf-extract output bundles |
-| `elevenlabs` | the ElevenLabs API: speech, sound effects, music, transcription and voices, with provenance |
-| `extract-url` | extract a URL's readable article text as provenance-stamped plain text |
-| `gdrive-rw` | read and write Google Drive files (Drive API v3) from the CLI |
-| `gh-clone` | clone many GitHub repositories in parallel from a list file |
-| `govern` | run lanes of agent work (videos, software, ops, any process) through checked stages, with few tokens |
-| `jira-cli` | read and change Jira Cloud issues and Confluence Cloud spaces, pages and comments over REST |
-| `karaoke-subs` | word-level karaoke ASS subtitles from audio (faster-whisper) |
-| `lexicon-bundle` | merge many doc-envelope lexicons into one provenance-rich bundle |
-| `lexicon-html` | render a doc-envelope lexicon as a standalone HTML dashboard |
-| `make-video` | render audio + subtitles into a subtitled, audio-reactive video |
-| `media-dl` | download audio/video from YouTube and 1800+ sites (yt-dlp) |
-| `nlp-extract` | extract all POS tags and named entities (NER) from a URL or text |
-| `notebook-dl` | back up Google NotebookLM notebooks (sources, notes, artifacts) to disk |
-| `page-archive` | save a URL's rendered DOM and every asset it loaded, offline |
-| `pdf-extract` | extract DataCite 4.5 metadata & doc-ray content bundles from a PDF |
-| `pdf-ocr` | OCR scanned PDF pages into text + boxes (tesseract or oar-ocr) |
-| `pdf-to-text` | extract a PDF's text to plain text or JSON |
-| `pos-annotate` | add a POS / NER / noun-phrase layer to a doc-envelope document |
-| `pos-to-rdf` | build an RDF graph of a text's content from its POS annotation |
-| `psd-spec-fetch` | extract Adobe's PSD/PSB spec to provenance-stamped Markdown |
-| `rdf-article-pdf` | compose a publication-grade article from a pos-to-rdf graph and render it to PDF |
-| `rdf-prose-pdf` | cherry-pick pos-to-rdf statements into extended prose rendered as PDF |
-| `rdf-to-prose` | render an RDF graph as prose in a self-contained RDFa+JSON-LD HTML document (inverse of txt-to-rdf / pos-to-rdf) |
-| `repo` | repository-maintenance CLI: .repo/ metadata, health, skills, docs, plugins |
-| `snapshot` | capture a complete, high-resolution, full-page image of a URL |
-| `spec-vendor` | vendor a catalog of specifications with SHA-256 provenance |
-| `st-clean` | wipe ephemeral files under var/ |
-| `st-man` | show, search, and process the embedded manpages of super-tools |
-| `st-new` | scaffold a new super-tool |
-| `to-mp3` | convert audio/video files to MP3 (ffmpeg) |
-| `transcribe` | transcribe audio/video to text/SRT/VTT/JSON (faster-whisper, local) |
-| `tts-dialogue` | render a written dialogue into a produced, multi-voice audio program |
-| `txt-to-rdf` | map text (or a URL / file) into a validated RDF knowledge graph |
-| `upscale-video` | upscale a video to a higher resolution (720p → 4K/8K) |
-| `video-analyze` | analyse a video's construction and execution: shots, sound, text, scores |
-| `video-rea` | reverse engineer a video interval into a procedural scene-render scene |
-| `web-search` | search the web, images, news, or videos via the Brave Search API |
-| `yt-channel-stats` | public stats for any YouTube channel: views, cadence, outliers |
+| tool | summary | needs |
+| --- | --- | --- |
+| `android-nav` | install an Android app and capture all of its navigation | binary: python3, adb; Android device/emulator; credential: none; service: none. |
+| `annotate-html` | render a pos-annotate document as a standalone HTML dashboard | binary: python3; credential: none; service: none. |
+| `bundled-pos-annotate` | annotate many doc-envelopes into one merged annotation | binary: python3; spaCy packages and language model; credential: none; service: none. |
+| `claim-chain` | reconstruct a pos-annotate annotated.json as logic-bound claim chains | binary: python3; credential: none; service: none. |
+| `confluence-export` | export every space, page, blog post, comment, label and attachment a Confluence Cloud account can read | binary: python3; credential: Atlassian email and API token; service: Confluence Cloud. |
+| `deep-dive` | generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS | binary: python3, pdftotext for PDFs; structlog; credential: Anthropic API key (except dry-run); service: Anthropic API (except dry-run). |
+| `doc-envelope` | ULID-stamp a document and address its paragraphs | binary: python3; credential: none; service: none. |
+| `docray-html` | schema-aware renderer for pdf-extract output bundles | binary: python3; schema packages for validation; credential: none; service: none. |
+| `elevenlabs` | the ElevenLabs API: speech, sound effects, music, transcription and voices, with provenance | binary: python3; credential: ElevenLabs API key; service: ElevenLabs API. |
+| `extract-url` | extract a URL's readable article text as provenance-stamped plain text | binary: python3; requirements.txt; Chromium for rendered pages; credential: none; service: target website. |
+| `gdrive-rw` | read and write Google Drive files (Drive API v3) from the CLI | binary: Rust toolchain for first build; credential: Google service account or OAuth token; service: Google Drive API. |
+| `gh-clone` | clone many GitHub repositories in parallel from a list file | binary: python3, git; credential: GitHub credentials for private repos; service: GitHub. |
+| `govern` | run lanes of agent work (videos, software, ops, any process) through checked stages, with few tokens | binary: Node 24+; configured harnesses for agent commands; credential: harness credentials for agent commands; service: none for lanes; configured services for integrations. |
+| `jira-cli` | read and change Jira Cloud issues and Confluence Cloud spaces, pages and comments over REST | binary: python3; credential: Atlassian email and API token; service: Jira/Confluence Cloud. |
+| `karaoke-subs` | word-level karaoke ASS subtitles from audio (faster-whisper) | binary: python3; faster-whisper and model; credential: none; service: model download on first use. |
+| `lexicon-bundle` | merge many doc-envelope lexicons into one provenance-rich bundle | binary: python3; credential: none; service: none. |
+| `lexicon-html` | render a doc-envelope lexicon as a standalone HTML dashboard | binary: python3; credential: none; service: none. |
+| `make-video` | render audio + subtitles into a subtitled, audio-reactive video | binary: python3, ffmpeg with libass; NVENC GPU for GPU mode; credential: none; service: none. |
+| `media-dl` | download audio/video from YouTube and 1800+ sites (yt-dlp) | binary: python3, Docker; or yt-dlp, ffmpeg, deno locally; credential: site cookies where required; service: Docker daemon by default; source media sites. |
+| `nlp-extract` | extract all POS tags and named entities (NER) from a URL or text | binary: python3; spaCy packages and language model; Chromium for render mode; credential: none; service: target website for URL inputs. |
+| `notebook-dl` | back up Google NotebookLM notebooks (sources, notes, artifacts) to disk | binary: python3; notebooklm-py; browser for login; credential: Google browser session; service: NotebookLM. |
+| `page-archive` | save a URL's rendered DOM and every asset it loaded, offline | binary: python3; Playwright and Chromium; credential: none; service: target website. |
+| `pdf-extract` | extract DataCite 4.5 metadata & doc-ray content bundles from a PDF | binary: Rust toolchain for first build; pdfium for geometry; credential: none; service: none. |
+| `pdf-ocr` | OCR scanned PDF pages into text + boxes (tesseract or oar-ocr) | binary: Rust toolchain for first build, pdftoppm; tesseract or oar-ocr; credential: none; service: none. |
+| `pdf-to-text` | extract a PDF's text to plain text or JSON | binary: python3; PyMuPDF; credential: none; service: none. |
+| `pos-annotate` | add a POS / NER / noun-phrase layer to a doc-envelope document | binary: python3; spaCy packages and language model; credential: none; service: none. |
+| `pos-to-rdf` | build an RDF graph of a text's content from its POS annotation | binary: python3; rdflib; credential: none; service: none. |
+| `psd-spec-fetch` | extract Adobe's PSD/PSB spec to provenance-stamped Markdown | binary: python3; requests, beautifulsoup4; credential: none; service: Adobe specification website. |
+| `rdf-article-pdf` | compose a publication-grade article from a pos-to-rdf graph and render it to PDF | binary: python3; rdflib, reportlab, anthropic; credential: Anthropic API key; service: Anthropic API. |
+| `rdf-prose-pdf` | cherry-pick pos-to-rdf statements into extended prose rendered as PDF | binary: python3; rdflib, reportlab; credential: none; service: none. |
+| `rdf-to-prose` | render an RDF graph as prose in a self-contained RDFa+JSON-LD HTML document (inverse of txt-to-rdf / pos-to-rdf) | binary: python3; rdflib; optional lemminflect; credential: none; service: none. |
+| `repo` | repository-maintenance CLI: .repo/ metadata, health, skills, docs, plugins | binary: Rust toolchain for first build; git for repository operations; credential: none for local operations; service: none for local operations. |
+| `snapshot` | capture a complete, high-resolution, full-page image of a URL | binary: python3; Playwright and Chromium; credential: none; service: target website. |
+| `spec-vendor` | vendor a catalog of specifications with SHA-256 provenance | binary: python3; adapter dependencies; credential: none; service: catalog source websites. |
+| `st-clean` | wipe ephemeral files under var/ | binary: POSIX shell and standard utilities; credential: none; service: none. |
+| `st-man` | show, search, and process the embedded manpages of super-tools | binary: POSIX shell, python3 and standard utilities; credential: none; service: none. |
+| `st-new` | scaffold a new super-tool | binary: POSIX shell and standard utilities; credential: none; service: none. |
+| `to-mp3` | convert audio/video files to MP3 (ffmpeg) | binary: python3, ffmpeg; credential: none; service: none. |
+| `transcribe` | transcribe audio/video to text/SRT/VTT/JSON (faster-whisper, local) | binary: python3; faster-whisper and model; ffmpeg for extra containers; credential: Hugging Face token for gated diarization models; service: model download on first use. |
+| `tts-dialogue` | render a written dialogue into a produced, multi-voice audio program | binary: python3, ffmpeg; selected TTS engine and model; credential: Hugging Face token for gated models; service: model downloads as needed. |
+| `txt-to-rdf` | map text (or a URL / file) into a validated RDF knowledge graph | binary: python3; anthropic, rdflib; extract-url for URL inputs; credential: Anthropic API key; service: Anthropic API. |
+| `upscale-video` | upscale a video to a higher resolution (720p → 4K/8K) | binary: python3, ffmpeg, ffprobe; Real-ESRGAN and Vulkan GPU for AI mode; credential: none; service: none after dependencies are installed. |
+| `video-analyze` | analyse a video's construction and execution: shots, sound, text, scores | binary: python3, ffmpeg, ffprobe, tesseract; requirements.txt; credential: configured API key for model stage; service: Anthropic API for model stage. |
+| `video-rea` | reverse engineer a video interval into a procedural scene-render scene | binary: python3, ffmpeg, ffprobe; requirements.txt; scene-render for rendering; credential: none; service: none for local operations. |
+| `web-search` | search the web, images, news, or videos via the Brave Search API | binary: curl, jq; credential: Brave Search API key; service: Brave Search API. |
+| `yt-channel-stats` | public stats for any YouTube channel: views, cadence, outliers | binary: python3; yt-dlp; markdown and weasyprint for PDF; credential: none; service: YouTube. |
 <!-- END GENERATED: tools -->
 
 ## Python API for third-party code

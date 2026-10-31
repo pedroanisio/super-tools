@@ -3,6 +3,8 @@
 # MANPAGE >>>
 # NAME
 #     video-analyze — analyse a video's construction and execution: shots, sound, text, scores
+# NEEDS
+#     binary: python3, ffmpeg, ffprobe, tesseract; requirements.txt; credential: configured API key for model stage; service: Anthropic API for model stage.
 # SYNOPSIS
 #     video-analyze VIDEO [-o DIR] [--screenplay FILE] [--transcript FILE | --no-asr]
 #                   [--llm auto|on|off] [--model ID] [--effort LEVEL] [--max-usd N]

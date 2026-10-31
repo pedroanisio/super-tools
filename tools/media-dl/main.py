@@ -10,6 +10,8 @@ Requires: yt-dlp (in the venv) and ffmpeg on PATH for extraction/merging.
 # MANPAGE >>>
 # NAME
 #     media-dl — download audio/video from YouTube and 1800+ sites (yt-dlp)
+# NEEDS
+#     binary: python3, Docker; or yt-dlp, ffmpeg, deno locally; credential: site cookies where required; service: Docker daemon by default; source media sites.
 # SYNOPSIS
 #     media-dl URL... [-o DIR] [--video] [-b BITRATE] [--max-height PX]
 #              [--playlist] [-n N] [--subs|--subs-only] [--sub-lang LANGS]

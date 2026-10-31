@@ -2,6 +2,8 @@
 # MANPAGE >>>
 # NAME
 #     elevenlabs — the ElevenLabs API: speech, sound effects, music, transcription and voices, with provenance
+# NEEDS
+#     binary: python3; credential: ElevenLabs API key; service: ElevenLabs API.
 # SYNOPSIS
 #     elevenlabs account | models [--language L] | voices [--search T] | library [--language pt --locale pt-BR ...] | voice ID
 #     elevenlabs tts --voice ID (--text T | --file F) --out OUT.mp3 [--model eleven_v4] [--language pt] [--timestamps]

@@ -3,6 +3,8 @@
 # MANPAGE >>>
 # NAME
 #     confluence-export — export every space, page, blog post, comment, label and attachment a Confluence Cloud account can read
+# NEEDS
+#     binary: python3; credential: Atlassian email and API token; service: Confluence Cloud.
 # SYNOPSIS
 #     confluence-export --site URL [--out DIR] [--space KEY ...] [--status LIST] [--body-format FORMAT]
 #                       [--no-attachments] [--no-download] [--no-comments] [--no-labels] [--max-items N] [--env-file FILE]

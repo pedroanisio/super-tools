@@ -33,6 +33,8 @@ Usage
 # MANPAGE >>>
 # NAME
 #     rdf-to-prose — render an RDF graph as prose in a self-contained RDFa+JSON-LD HTML document (inverse of txt-to-rdf / pos-to-rdf)
+# NEEDS
+#     binary: python3; rdflib; optional lemminflect; credential: none; service: none.
 # SYNOPSIS
 #     rdf-to-prose INPUT [-o OUT.html] [-f FORMAT] [--no-embed]
 #                  [--narrative | --by-subject]

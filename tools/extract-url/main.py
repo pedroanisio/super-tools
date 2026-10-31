@@ -27,6 +27,8 @@ from __future__ import annotations
 # MANPAGE >>>
 # NAME
 #     extract-url — extract a URL's readable article text as provenance-stamped plain text
+# NEEDS
+#     binary: python3; requirements.txt; Chromium for rendered pages; credential: none; service: target website.
 # SYNOPSIS
 #     extract-url URL [-o PATH] [--no-render] [--no-header] [--stdout]
 # DESCRIPTION

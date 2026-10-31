@@ -6,7 +6,7 @@ is derived from the repository itself, never written by hand:
 
   tree          the tracked top-level entries (`git ls-files`), each with the
                 one-line description TREE_DESCRIPTIONS gives it
-  tools         one row per tracked tool in bin/, summary from its manpage
+  tools         one row per tracked tool in bin/, summary and needs from its manpage
   make-targets  the `## target: description` comments in the Makefile
 
 Usage:
@@ -136,7 +136,7 @@ def render_tree(entries: list[str], descriptions: dict[str, str]) -> str:
 def render_tools(specs: dict[str, ToolSpec]) -> str:
     if not specs:
         raise ReadmeSyncError("no tools found in bin/")
-    rows = ["| tool | summary |", "| --- | --- |"]
+    rows = ["| tool | summary | needs |", "| --- | --- | --- |"]
     for name in sorted(specs):
         spec = specs[name]
         if spec.name != name:
@@ -148,7 +148,7 @@ def render_tools(specs: dict[str, ToolSpec]) -> str:
             raise ReadmeSyncError(
                 f"bin/{name}: manpage NAME line has no summary (`{name} — summary`)"
             )
-        rows.append(f"| `{name}` | {summary.replace('|', chr(92) + '|')} |")
+        rows.append(f"| `{name}` | {summary.replace('|', chr(92) + '|')} | {spec.needs.replace('|', chr(92) + '|')} |")
     return "\n".join(rows)
 
 

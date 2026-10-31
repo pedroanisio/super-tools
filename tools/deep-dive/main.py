@@ -36,6 +36,8 @@ All LLM output must be treated as untrusted and validated explicitly.
 # MANPAGE >>>
 # NAME
 #     deep-dive — generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS
+# NEEDS
+#     binary: python3, pdftotext for PDFs; structlog; credential: Anthropic API key (except dry-run); service: Anthropic API (except dry-run).
 # SYNOPSIS
 #     deep-dive SOURCE... [--minutes N] [--min-minutes N]
 #               [--length long|standard|brief]

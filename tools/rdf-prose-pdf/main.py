@@ -21,6 +21,8 @@ GRAPH is required; the PDF is written to prose.pdf beside it unless -o is given.
 # MANPAGE >>>
 # NAME
 #     rdf-prose-pdf — cherry-pick pos-to-rdf statements into extended prose rendered as PDF
+# NEEDS
+#     binary: python3; rdflib, reportlab; credential: none; service: none.
 # SYNOPSIS
 #     rdf-prose-pdf GRAPH.ttl [-o OUT.pdf] [--title TITLE]
 # DESCRIPTION
