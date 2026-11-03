@@ -5,6 +5,7 @@
 #      shell rc (~/.bashrc when $SHELL is bash, ~/.zshrc otherwise);
 #   2. creates the repo-root .venv the Makefile gate runs in (uv venv, or
 #      python3 -m venv without uv) and installs requirements-dev.txt into it.
+# Warns (and still succeeds) when the venv's Python is not 3.12.8 or a later 3.12.
 # Idempotent: a second run leaves the rc file and an existing .venv as they are
 # (the install step only adds what requirements-dev.txt names and is missing).
 set -eu
@@ -67,3 +68,11 @@ else
   "$PY" -m pip install --quiet -r "$REQS"
 fi
 echo "Installed the test dependencies ($REQS) into $VENV"
+
+# Tool tests match argparse's "invalid choice" wording, which prints the choices
+# unquoted from 3.12.8 on in 3.12 but quoted before it and in 3.13.18: another
+# interpreter still works, but `make check` fails those tests.
+if ! "$PY" -c 'import sys; sys.exit(not (3, 12, 8) <= sys.version_info < (3, 13))'; then
+  echo "setup.sh: $VENV is Python $("$PY" -c 'import platform; print(platform.python_version())'); make check needs Python 3.12 (3.12.8 or later)." >&2
+  echo "  Recreate it with: rm -rf $VENV && uv venv --python '>=3.12.8,<3.13' $VENV && ./setup.sh" >&2
+fi

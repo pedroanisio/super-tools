@@ -151,6 +151,24 @@ For govern, Node 24 or later and `bin/` on PATH are sufficient. Contributor setu
 is optional. To add this clone to PATH without creating a venv, run
 `./setup.sh --path-only`.
 
+### Prerequisites
+
+`make check` runs every suite in the repo, so it needs every toolchain they use:
+
+| Toolchain | Needed by | Notes |
+|---|---|---|
+| Python 3.12, 3.12.8 or later | the repo `.venv`, every Python tool | Tool tests match argparse's "invalid choice" wording, which lists the choices unquoted only from 3.12.8 on in 3.12: Ubuntu 24.04's 3.12.3 and 3.13.18 quote them and fail. `uv venv --python '>=3.12.8,<3.13' .venv` picks a fitting one. `setup.sh` warns when the venv does not fit. |
+| [uv](https://docs.astral.sh/uv/) (recommended) | `setup.sh`, tool-local venvs | Without uv, `setup.sh` falls back to `python3 -m venv` and pip. |
+| Node.js 24 or newer, with npm | `make lint` (tsc), `make test-node` | `make ts-deps` installs each TypeScript tool's `node_modules`. |
+| Rust (`cargo`, plus the `rustfmt` and `clippy` components) | `make lint`, `make test` | `cargo` must be on `PATH` (`~/.cargo/bin`), or lint fails. `rustup component add rustfmt clippy`. |
+| JDK 17+ and an Android SDK (platform 35) | `make android` only | Set `ANDROID_HOME`, or write `sdk.dir=` in `tools/govern/android/local.properties`. |
+
+Some launchers in `bin/` (`txt-to-rdf`, `transcribe`, `media-dl`, …) prefer a
+tool-local `tools/<tool>/.venv` and fall back to the system `python3` without
+one. On a system Python outside 3.12.8–3.12.x, or without the tool's
+dependencies, create that venv: `uv venv --python '>=3.12.8,<3.13' tools/<tool>/.venv`,
+then `uv pip install --python tools/<tool>/.venv/bin/python -r tools/<tool>/requirements.txt`.
+
 For the contributor test environment, run once from the root of your clone:
 
 <!-- readme-example: skip: setup.sh installs system and Python dependencies -->

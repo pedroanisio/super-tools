@@ -155,6 +155,31 @@ class SetupShTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assert_probe_installed()
 
+    def venv_version(self) -> tuple[int, ...]:
+        out = subprocess.run(
+            [str(self.venv_python), "-c", "import sys; print(*sys.version_info[:3])"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return tuple(int(x) for x in out.stdout.split())
+
+    def assert_version_warning_matches_the_venv(self, proc) -> None:
+        # Tool tests match argparse's "invalid choice" wording: unquoted choices from 3.12.8 on in 3.12 only.
+        fits = (3, 12, 8) <= self.venv_version() < (3, 13)
+        self.assertEqual("needs Python 3.12 (3.12.8 or later)" in proc.stderr, not fits, proc.stderr)
+
+    def test_it_warns_when_the_venv_python_is_not_a_3_12_8_or_later_3_12(self):
+        proc = self.run_setup()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assert_version_warning_matches_the_venv(proc)
+
+    def test_the_python3_fallback_venv_gets_the_same_version_warning(self):
+        path = tool_dir(self.tmp / "no-uv-version", ["dirname", "grep", "python3"])
+        proc = self.run_setup(path=str(path))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assert_version_warning_matches_the_venv(proc)
+
     def test_without_uv_or_python3_it_fails_and_says_why(self):
         path = tool_dir(self.tmp / "bare", ["dirname", "grep"])
         proc = self.run_setup(path=str(path))
