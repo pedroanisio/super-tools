@@ -19,7 +19,10 @@
 #     before an operation; emit records what happened after it and queues the follow-up
 #     work that ACT rules ask for. Every command writes one JSON envelope to stdout.
 #     A database is bound to one domain at init; scopes form a path tree, and a scope
-#     sees its own and its ancestors' statements. Full reference: tools/stmt/README.md.
+#     sees its own and its ancestors' statements. The store is the source of truth: agents
+#     read rules from it directly (list, get, history) or from documents generated from it
+#     and regenerated when it changes, never from hand-edited copies. Full reference:
+#     tools/stmt/README.md.
 # OPTIONS
 #     --file PATH | --file -   read the input document from a file or stdin
 #     --json TEXT              the input document inline
