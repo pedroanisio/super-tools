@@ -204,12 +204,13 @@ test-selftests:
 	  fi
 	done
 
-## test-node: the node suites (tools/*/test/*.test.ts); a failing suite prints node's failing-tests report
+## test-node: the node suites (tools/*/test/*.test.ts and *.test.js); a failing suite prints node's failing-tests report
 test-node:
-	echo "==> test: node suites (tools/*/test/*.test.ts)"
+	echo "==> test: node suites (tools/*/test/*.test.ts, *.test.js)"
 	for d in $$(find tools -maxdepth 2 -type d -name test | sort); do
-	  ls "$$d"/*.test.ts >/dev/null 2>&1 || continue
-	  if out=$$( node --test --test-reporter=spec --disable-warning=ExperimentalWarning "$$d"/*.test.ts 2>&1 ); then
+	  files=$$(ls "$$d"/*.test.ts "$$d"/*.test.js 2>/dev/null) || true
+	  [ -n "$$files" ] || continue
+	  if out=$$( node --test --test-reporter=spec --disable-warning=ExperimentalWarning $$files 2>&1 ); then
 	    echo "  PASS $$d ($$(printf '%s\n' "$$out" | grep -oE '^ℹ pass [0-9]+' | grep -oE '[0-9]+') passed)"
 	  else
 	    echo "  FAIL $$d"

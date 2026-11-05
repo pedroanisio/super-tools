@@ -1,0 +1,19 @@
+{
+  "name": "stmt-agent-cli",
+  "version": "1.0.0",
+  "description": "A versioned rule store, event gate and workflow queue for agents",
+  "type": "module",
+  "bin": {
+    "stmt": "./src/cli.js"
+  },
+  "exports": {
+    "./adapter": "./src/adapter.js"
+  },
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "test": "node --test --experimental-test-coverage --test-coverage-include=src/*.js --test-coverage-lines=91 --test-coverage-branches=91 --test-coverage-functions=91 test/*.test.js"
+  },
+  "private": true
+}
