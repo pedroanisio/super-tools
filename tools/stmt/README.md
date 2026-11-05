@@ -4,6 +4,15 @@ Part of [super-tools](../../README.md). Launcher: `bin/stmt`; `stmt --help` rend
 
 Use `stmt` as the policy store for an agent runtime. Agents load relevant instructions with `resolve`, ask `gate` for a decision before an operation, and submit an `emit` event after it succeeds. The host adapter implements that lifecycle for named handlers. SQLite stores revisions, decisions and work across restarts.
 
+## Source of truth
+
+A store is the single source of truth for an agent runtime's rules. Read a rule in one of two ways, never from a hand-kept copy:
+
+1. **From the database.** Use `stmt list --category C` for a category, `stmt get ID` for one rule with its evidence, and `stmt history ID` for its revisions. Use `stmt resolve --context JSON` for rules whose CEL conditions depend on the context. A statement with no conditionals matches every context, so `resolve` does not narrow those by subject.
+2. **From a generated view.** A tool renders a document such as `CLAUDE.md` or `AGENTS.md` from the store's enabled heads, and renders it again whenever the store changes. A view puts each statement's id beside it, carries a banner naming its generator and the command that regenerates it, and has a check mode that fails when it no longer matches the store. Regenerate the view; never edit it by hand.
+
+Hand-written documents such as skills, briefs and notes drift. When one needs a rule, it cites the rule's id instead of restating it; where it does restate a rule, the store's enabled head wins. To change a rule, revise the statement (`revise ID --if-revision N`, or `import` with `expected_revision`), then regenerate every view built from it. `convert-md` is the one-way path in: once prose is migrated, its Markdown is evidence, not a second source.
+
 ## Try it
 
 Requires Node.js 24.12 or newer with built-in SQLite and ICU time-zone data. The tool vendors its CEL implementation and has no npm dependencies, so it runs offline from `bin/stmt`.
