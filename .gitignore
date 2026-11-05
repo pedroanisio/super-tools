@@ -33,6 +33,7 @@ target/
 
 # --- vendored binaries (downloaded by tool `deps.py` sidecars; not source) ---
 tools/*/vendor/
+!tools/stmt/vendor/
 
 # --- ephemeral output ---
 # All script-generated files live under var/, which is self-ignoring via its
