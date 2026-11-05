@@ -33,6 +33,8 @@ target/
 
 # --- vendored binaries (downloaded by tool `deps.py` sidecars; not source) ---
 tools/*/vendor/
+# stmt vendors MIT-licensed JavaScript source (tools/stmt/THIRD-PARTY.md), not a download: track it.
+!tools/stmt/vendor/
 
 # --- ephemeral output ---
 # All script-generated files live under var/, which is self-ignoring via its
