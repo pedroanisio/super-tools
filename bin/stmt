@@ -47,6 +47,7 @@
 #     STMT_DOMAIN     the domain the database is bound to
 #     STMT_SCOPE      the registered scope path, e.g. / or /repo
 #     STMT_POLICY_MODE=consume   disables authoring, keeps decisions and work receipts
+#     SOURCE_DATE_EPOCH   date for the standalone archive's entries (make stmt-package); default: last commit
 # KEYWORDS
 #     rules policy statements guidance gate agents sqlite cel workflow queue
 # SEE ALSO
@@ -54,8 +55,12 @@
 # MANPAGE <<<
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-# Answer --help via st-man WITHOUT touching the runtime (keeps st-man --check honest).
-for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" stmt ;; esac; done
+# Answer --help via st-man WITHOUT touching the runtime (keeps st-man --check honest). The standalone archive
+# (tools/stmt/scripts/package.js) ships without st-man, so there the manpage block above is printed as is.
+for a in "$@"; do case "$a" in -h|--help)
+  [ -x "$ROOT/bin/st-man" ] && exec "$ROOT/bin/st-man" stmt
+  sed -n '/^# MANPAGE >>>/,/^# MANPAGE <<</{/^# MANPAGE/d;s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
+esac; done
 export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
 : "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
 export ST_RUN_ID

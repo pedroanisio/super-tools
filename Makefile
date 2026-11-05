@@ -26,7 +26,7 @@ SHELL := bash
 PY := $(CURDIR)/.venv/bin/python
 MAKEFILE_PATH := $(lastword $(MAKEFILE_LIST))
 
-.PHONY: check check-all conform lint test test-selftests test-node test-tools deps-test ts-deps android docs venv help
+.PHONY: check check-all conform lint test test-selftests test-node test-tools deps-test ts-deps android stmt-package docs venv help
 
 ## check: the gate (default goal): conform + lint + test
 check: conform lint test
@@ -257,6 +257,10 @@ android:
 	test -n "$${ANDROID_HOME:-}" || test -f tools/govern/android/local.properties || { echo "set ANDROID_HOME to an Android SDK (platform 35), or write sdk.dir= in tools/govern/android/local.properties"; exit 1; }
 	cd tools/govern/android && ./gradlew --no-daemon -q testDebugUnitTest assembleDebug
 	echo "✓ android: tools/govern/android/app/build/outputs/apk/debug/app-debug.apk"
+
+## stmt-package: build the standalone stmt archive and its SHA256SUMS in generated/stmt-package/ (Node alone runs it)
+stmt-package:
+	node tools/stmt/scripts/package.js
 
 ## docs: regenerate README.md's generated blocks (tree, tool index, make targets)
 docs: venv

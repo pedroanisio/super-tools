@@ -142,6 +142,22 @@ Event identity is `(domain, scope, id)`. The same normalized request returns its
 
 A host timer invokes `tick` with an explicit window `(from, until]` in UTC epoch seconds. Persist the last acknowledged upper bound or replay an overlapping window. The limit is 24 hours and 1,000 distinct slots per call. Use stable context when replaying a slot. The scheduler can run a one-off `AT`, an elapsed `EVERY` interval with an anchor, or a five-field cron in a named time zone. Cron supports numeric values, month/weekday names, lists, ascending ranges and positive steps. Restricted day-of-month and weekday fields are ORed. Missing wall-clock times are skipped, and repeated local minutes have separate UTC identities. Only an active revision can create new work; a due slot must fall within that revision's lifetime. No background daemon is installed.
 
+## Standalone archive
+
+`make stmt-package` from the repository root, or `npm run -s package` in `tools/stmt/`, writes `generated/stmt-package/stmt-X.Y.Z.tar.gz` and `generated/stmt-package/SHA256SUMS`. `X.Y.Z` is the `version` in `package.json`. The archive holds `bin/stmt`, the sources, SQL, vendored CEL runtime, examples and notices. It leaves out tests and build scripts. Only files git tracks go in, so the archive matches the commit. Entries are sorted, owned by 0:0 and dated at the last commit, or at `SOURCE_DATE_EPOCH` when set, so the same commit builds the same bytes. `--out DIR` writes elsewhere. `--check stmt-vX.Y.Z` refuses a tag that does not match the version.
+
+To install, verify and extract the archive, then put its `bin` on the path:
+
+<!-- readme-example: skip: requires a built archive -->
+```sh
+sha256sum --check SHA256SUMS
+tar -xzf stmt-X.Y.Z.tar.gz
+export PATH="$PWD/stmt-X.Y.Z/bin:$PATH"
+stmt contract
+```
+
+Keep `bin` and `tools` together inside the extracted directory. The archive needs only Node 24.12 or newer. `stmt --help` prints the manpage from the launcher when the repository's `st-man` is absent.
+
 ## Verification
 
 Run `npm test` in `tools/stmt/`, or `make test-node` from the repository root. Node measures all first-party runtime files under `src/`, including the executable and host adapter. The test command enforces a 91% floor independently for lines, branches and functions. SQL behavior is exercised through real on-disk SQLite databases. The vendored CEL implementation, examples and tests are outside the first-party coverage denominator.
