@@ -1,0 +1,708 @@
+{
+  "name": "stmt",
+  "version": "1.0.0",
+  "protocol": 1,
+  "commands": {
+    "contract": {
+      "summary": "Return the protocol, operation semantics and JSON Schemas."
+    },
+    "init": {
+      "flags": [
+        "adopt"
+      ],
+      "summary": "Initialize a domain database at /. Use --adopt for a populated v1/v2 store."
+    },
+    "scope-add": {
+      "summary": "Register this exact path. Its immediate parent must exist."
+    },
+    "create": {
+      "id": true,
+      "input": "statement",
+      "summary": "Append revision 1 at the exact scope."
+    },
+    "revise": {
+      "id": true,
+      "input": "statement",
+      "flags": [
+        "if-revision"
+      ],
+      "summary": "Append a full snapshot using the mandatory expected revision."
+    },
+    "get": {
+      "id": true,
+      "flags": [
+        "revision"
+      ],
+      "summary": "Read an inherited or local statement, including an expired or disabled revision."
+    },
+    "history": {
+      "id": true,
+      "summary": "Read immutable snapshots of one visible statement."
+    },
+    "list": {
+      "summary": "Read unexpired, enabled visible heads in precedence order.",
+      "flags": [
+        "category"
+      ]
+    },
+    "resolve": {
+      "input": "resolution",
+      "flags": [
+        "context"
+      ],
+      "summary": "Return effective context-specific instructions, matched rules, shadowed defaults and CEL errors."
+    },
+    "match": {
+      "input": "resolution",
+      "flags": [
+        "context"
+      ],
+      "summary": "Alias for resolve."
+    },
+    "gate": {
+      "input": "event",
+      "summary": "Persist a synchronous BEFORE decision. Only ALLOW permits the host operation."
+    },
+    "emit": {
+      "input": "after_event",
+      "summary": "Persist a trusted AFTER event following successful external work."
+    },
+    "event": {
+      "id": true,
+      "summary": "Read an exact-scope event's context and pinned decision."
+    },
+    "work": {
+      "id": true,
+      "summary": "Read the work items for one exact-scope event in topological order."
+    },
+    "claim": {
+      "input": "claim",
+      "summary": "Lease one ready item or an item with an expired lease."
+    },
+    "ack": {
+      "input": "ack",
+      "summary": "Finalize the lease and release or cancel dependent tasks."
+    },
+    "tick": {
+      "input": "tick",
+      "summary": "Evaluate (from,until] in UTC seconds, at most 24h/1000 slots. The caller owns the cursor."
+    },
+    "import": {
+      "input": "bundle",
+      "summary": "Atomically create or revise a batch. Identical snapshots are idempotent."
+    },
+    "export": {
+      "summary": "Export full current documents owned by this exact scope, including disabled and expired heads."
+    },
+    "convert-md": {
+      "input": "markdown",
+      "flags": [
+        "markdown"
+      ],
+      "summary": "Convert legacy prose to a reviewable import bundle; --markdown FILE or -. No database access."
+    },
+    "events": {
+      "input": "journal",
+      "summary": "Page the exact-scope durable journal or find unfinished work after a restart. Cursor is local to this scope."
+    }
+  },
+  "schemas": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+      "statement": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "statement": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "owner": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "ttl_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 253402300799
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                },
+                "locator": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "ref"
+              ]
+            },
+            "maxItems": 256
+          },
+          "conditionals": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "maxItems": 64
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "effect": {
+                        "const": "BLOCK"
+                      },
+                      "trigger": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "EVENT"
+                          },
+                          "phase": {
+                            "const": "BEFORE"
+                          },
+                          "operation": {
+                            "type": "string",
+                            "maxLength": 128,
+                            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "phase",
+                          "operation"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "effect",
+                      "trigger"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "effect": {
+                        "const": "ACT"
+                      },
+                      "trigger": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "const": "EVENT"
+                              },
+                              "phase": {
+                                "enum": [
+                                  "BEFORE",
+                                  "AFTER"
+                                ]
+                              },
+                              "operation": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "phase",
+                              "operation"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "const": "SCHEDULE"
+                              },
+                              "mode": {
+                                "const": "AT"
+                              },
+                              "at": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 253402300799
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "at"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "const": "SCHEDULE"
+                              },
+                              "mode": {
+                                "const": "EVERY"
+                              },
+                              "interval_seconds": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 253402300799
+                              },
+                              "anchor_at": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 253402300799
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "interval_seconds",
+                              "anchor_at"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "const": "SCHEDULE"
+                              },
+                              "mode": {
+                                "const": "EVERY"
+                              },
+                              "cron": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "timezone": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "cron",
+                              "timezone"
+                            ]
+                          }
+                        ]
+                      },
+                      "action": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "operation": {
+                            "type": "string",
+                            "maxLength": 128,
+                            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+                          }
+                        },
+                        "required": [
+                          "operation"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "effect",
+                      "trigger",
+                      "action"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1048576
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "override_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "statement",
+          "owner",
+          "category"
+        ]
+      },
+      "resolution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "type": "object"
+          },
+          "event": {
+            "type": "object"
+          }
+        },
+        "required": []
+      },
+      "event": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "operation": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+          },
+          "context": {
+            "type": "object"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "operation"
+        ]
+      },
+      "tick": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 253402300799
+          },
+          "context": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "from",
+          "until"
+        ]
+      },
+      "claim": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "worker": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "lease_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "event_id",
+          "worker"
+        ]
+      },
+      "ack": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "status": {
+            "enum": [
+              "succeeded",
+              "failed"
+            ]
+          },
+          "result": {}
+        },
+        "required": [
+          "action_id",
+          "token",
+          "status"
+        ]
+      },
+      "bundle": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "statements": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1048576
+                },
+                "expected_revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "document": {
+                  "$ref": "#/$defs/statement"
+                }
+              },
+              "required": [
+                "id",
+                "expected_revision",
+                "document"
+              ]
+            },
+            "maxItems": 1000,
+            "minItems": 1
+          },
+          "source": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statements"
+        ]
+      },
+      "markdown": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "prefix": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "owner": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "prefix",
+          "owner",
+          "category"
+        ]
+      },
+      "after_event": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+          },
+          "operation": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+          },
+          "context": {
+            "type": "object"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {}
+        },
+        "required": [
+          "id",
+          "operation"
+        ]
+      },
+      "journal": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "pending_only": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "boundary": {
+    "required": [
+      "db",
+      "domain",
+      "scope"
+    ],
+    "env": [
+      "STMT_DB",
+      "STMT_DOMAIN",
+      "STMT_SCOPE",
+      "STMT_POLICY_MODE"
+    ],
+    "inheritance": "Exact registered scope and its segment ancestors; writes only at the exact owner scope. Events and work never inherit.",
+    "context": "Caller JSON is bound exclusively as ctx. The engine supplies domain, scope and event."
+  },
+  "precedence": [
+    "Visible, enabled, latest and unexpired at evaluation time",
+    "CEL predicates use logical conjunction",
+    "Any matching BLOCK vetoes BEFORE; evaluation errors otherwise yield INDETERMINATE and no actions",
+    "Plain statements sharing override_key: priority ascending, then deepest scope, then ID ascending",
+    "Actions: prerequisites first, then priority ascending, deepest scope, ID ascending"
+  ],
+  "exits": {
+    "0": "success",
+    "1": "storage/runtime failure",
+    "2": "usage, invalid input or invalid graph",
+    "3": "blocked decision",
+    "4": "indeterminate decision or incomplete resolution",
+    "5": "conflict, stale lease, busy database or event ID reuse",
+    "6": "unavailable boundary/resource or disabled authoring"
+  },
+  "io": "One UTF-8 JSON envelope on stdout: {protocol:1,ok:true,result} or {protocol:1,ok:false,error:{code,message}}. --json STRING or --file PATH|-; 1 MiB input limit.",
+  "workflow": [
+    "contract",
+    "resolve",
+    "gate before each external operation",
+    "perform only on ALLOW",
+    "emit AFTER success",
+    "claim, run named handler with action_id as idempotency key, ack"
+  ]
+}

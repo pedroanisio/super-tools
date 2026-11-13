@@ -317,6 +317,7 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 | `st-clean` | wipe ephemeral files under var/ | binary: POSIX shell and standard utilities; credential: none; service: none. |
 | `st-man` | show, search, and process the embedded manpages of super-tools | binary: POSIX shell, python3 and standard utilities; credential: none; service: none. |
 | `st-new` | scaffold a new super-tool | binary: POSIX shell and standard utilities; credential: none; service: none. |
+| `stmt` | versioned rule store, event gate and work queue for agents, on SQLite | binary: Node 24.12+ with built-in SQLite and ICU time-zone data; credential: none; service: none. |
 | `to-mp3` | convert audio/video files to MP3 (ffmpeg) | binary: python3, ffmpeg; credential: none; service: none. |
 | `transcribe` | transcribe audio/video to text/SRT/VTT/JSON (faster-whisper, local) | binary: python3; faster-whisper and model; ffmpeg for extra containers; credential: Hugging Face token for gated diarization models; service: model download on first use. |
 | `tts-dialogue` | render a written dialogue into a produced, multi-voice audio program | binary: python3, ffmpeg; selected TTS engine and model; credential: Hugging Face token for gated models; service: model downloads as needed. |
@@ -463,11 +464,12 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make lint` | ruff error classes + python byte-compile + shell syntax + rust clippy + typescript (tsc) |
 | `make test` | repo unittest suite + per-tool python self-tests + node suites + rust cargo test |
 | `make test-selftests` | the per-tool Python self-tests (tools/*/test_*.py); a tool with its own Makefile runs its own `make check` in its own .venv instead |
-| `make test-node` | the node suites (tools/*/test/*.test.ts); a failing suite prints node's failing-tests report |
+| `make test-node` | the node suites (tools/*/test/*.test.ts and *.test.js); a failing suite prints node's failing-tests report |
 | `make test-tools` | the README examples, then the heavier per-tool pytest suites (opt-in; run deps-test first, plus each tool's dev deps) |
 | `make deps-test` | install pytest into .venv (for test-tools) |
 | `make ts-deps` | npm ci --ignore-scripts each tools/*/tsconfig.json project (installs the tsc that lint runs) |
 | `make android` | test and build the govern remote Android app (debug APK); needs a JDK 17+ and an Android SDK (ANDROID_HOME) |
+| `make stmt-package` | build the standalone stmt archive and its SHA256SUMS in generated/stmt-package/ (Node alone runs it) |
 | `make docs` | regenerate README.md's generated blocks (tree, tool index, make targets) |
 | `make help` | list these targets (read from the `## target:` comment above each one) |
 <!-- END GENERATED: make-targets -->

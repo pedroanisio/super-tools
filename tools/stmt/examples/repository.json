@@ -1,0 +1,69 @@
+{
+  "statements": [
+    {
+      "id": "api.format",
+      "expected_revision": 0,
+      "document": {
+        "statement": "Return the result as JSON.",
+        "owner": {
+          "type": "team",
+          "id": "platform"
+        },
+        "category": "engineering",
+        "priority": 2,
+        "override_key": "response.format"
+      }
+    },
+    {
+      "id": "write.test",
+      "expected_revision": 0,
+      "document": {
+        "statement": "Run tests for each successful write.",
+        "owner": {
+          "type": "team",
+          "id": "platform"
+        },
+        "category": "engineering",
+        "priority": 3,
+        "rule": {
+          "effect": "ACT",
+          "trigger": {
+            "kind": "EVENT",
+            "phase": "AFTER",
+            "operation": "code.write"
+          },
+          "action": {
+            "operation": "code.check"
+          }
+        }
+      }
+    },
+    {
+      "id": "write.report",
+      "expected_revision": 0,
+      "document": {
+        "statement": "Publish the test report after the checks succeed.",
+        "owner": {
+          "type": "team",
+          "id": "platform"
+        },
+        "category": "engineering",
+        "priority": 0,
+        "requires": [
+          "write.test"
+        ],
+        "rule": {
+          "effect": "ACT",
+          "trigger": {
+            "kind": "EVENT",
+            "phase": "AFTER",
+            "operation": "code.write"
+          },
+          "action": {
+            "operation": "report.publish"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     stmt — versioned rule store, event gate and work queue for agents, on SQLite
+# NEEDS
+#     binary: Node 24.12+ with built-in SQLite and ICU time-zone data; credential: none; service: none.
+# SYNOPSIS
+#     stmt contract
+#     stmt init [--adopt]  |  scope-add --scope PATH
+#     stmt create ID --json DOC  |  revise ID --if-revision N --json DOC  |  get ID  |  history ID
+#     stmt list [--category C]  |  export  |  import --file PATH
+#     stmt convert-md --markdown FILE --json '{"prefix":..,"owner":{..},"category":..}'
+#     stmt resolve --context JSON
+#     stmt gate --json REQUEST  |  emit --json EVENT  |  events --json QUERY
+#     stmt work EVENT_ID  |  claim --json CLAIM  |  ack --json ACK  |  tick --json WINDOW
+# DESCRIPTION
+#     Holds an agent's rules as statements with numbered revisions. resolve returns the
+#     guidance that applies to a context; gate returns ALLOW, BLOCK or INDETERMINATE
+#     before an operation; emit records what happened after it and queues the follow-up
+#     work that ACT rules ask for. Every command writes one JSON envelope to stdout.
+#     A database is bound to one domain at init; scopes form a path tree, and a scope
+#     sees its own and its ancestors' statements. The store is the source of truth: agents
+#     read rules from it directly (list, get, history) or from documents generated from it
+#     and regenerated when it changes, never from hand-edited copies. Full reference:
+#     tools/stmt/README.md.
+# OPTIONS
+#     --file PATH | --file -   read the input document from a file or stdin
+#     --json TEXT              the input document inline
+#     --if-revision N          the revision a revise must replace
+#     --category C             list one category
+# EXAMPLES
+#     export STMT_DB="$PWD/rules.sqlite" STMT_DOMAIN=studio STMT_SCOPE=/
+#     stmt init
+#     stmt convert-md --markdown SKILL.md --json '{"prefix":"skill","owner":{"type":"team","id":"me"},"category":"guidance"}' > preview.json
+#     stmt list --category guidance
+#     stmt gate --json '{"id":"w1","operation":"code.write","context":{"branch":"main"}}'
+# EXIT STATUS
+#     0 success
+#     1 storage or runtime error
+#     2 usage error (invalid input document, CEL expression, scope path or dependency graph)
+#     3 the gate returned BLOCK
+#     4 evaluation indeterminate, or guidance incomplete
+#     5 revision, identity or lease conflict, or a busy database
+#     6 unavailable boundary or resource, or authoring disabled
+# ENVIRONMENT
+#     STMT_DB         the SQLite file (created mode 0600)
+#     STMT_DOMAIN     the domain the database is bound to
+#     STMT_SCOPE      the registered scope path, e.g. / or /repo
+#     STMT_POLICY_MODE=consume   disables authoring, keeps decisions and work receipts
+#     SOURCE_DATE_EPOCH   date for the standalone archive's entries (make stmt-package); default: last commit
+# KEYWORDS
+#     rules policy statements guidance gate agents sqlite cel workflow queue
+# SEE ALSO
+#     govern
+# MANPAGE <<<
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Answer --help via st-man WITHOUT touching the runtime (keeps st-man --check honest). The standalone archive
+# (tools/stmt/scripts/package.js) ships without st-man, so there the manpage block above is printed as is.
+for a in "$@"; do case "$a" in -h|--help)
+  [ -x "$ROOT/bin/st-man" ] && exec "$ROOT/bin/st-man" stmt
+  sed -n '/^# MANPAGE >>>/,/^# MANPAGE <<</{/^# MANPAGE/d;s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
+esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+# No npm dependencies: the CEL runtime is vendored under tools/stmt/vendor.
+exec node "$ROOT/tools/stmt/src/cli.js" "$@"

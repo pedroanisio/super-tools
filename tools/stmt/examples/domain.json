@@ -1,0 +1,42 @@
+{
+  "statements": [
+    {
+      "id": "code.review",
+      "expected_revision": 0,
+      "document": {
+        "statement": "Block writes to main until the change has been reviewed.",
+        "owner": {
+          "type": "team",
+          "id": "platform"
+        },
+        "category": "engineering",
+        "priority": 4,
+        "conditionals": [
+          "ctx.branch == 'main' && !ctx.reviewed"
+        ],
+        "rule": {
+          "effect": "BLOCK",
+          "trigger": {
+            "kind": "EVENT",
+            "phase": "BEFORE",
+            "operation": "code.write"
+          }
+        }
+      }
+    },
+    {
+      "id": "response.format",
+      "expected_revision": 0,
+      "document": {
+        "statement": "Return a concise Markdown summary.",
+        "owner": {
+          "type": "team",
+          "id": "platform"
+        },
+        "category": "engineering",
+        "priority": 2,
+        "override_key": "response.format"
+      }
+    }
+  ]
+}
