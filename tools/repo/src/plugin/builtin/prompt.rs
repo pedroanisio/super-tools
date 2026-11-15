@@ -399,7 +399,7 @@ fn parse_yaml_fields(text: &str) -> HashMap<String, String> {
                 .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
                 .unwrap_or(value);
 
-            map.insert(key.clone(), value.to_string());
+            map.insert(key, value.to_string());
         }
     }
 

@@ -1308,8 +1308,6 @@ fn extract_bundled_skill_zips(skills_dir: &Path) {
             let Some(entry_path) = entry.enclosed_name() else {
                 continue;
             };
-            let entry_path = entry_path.clone();
-
             // Strip the subdirectory prefix so files land directly in dest_dir/.
             let relative = entry_path
                 .to_string_lossy()
@@ -2352,8 +2350,7 @@ fn deploy_skill_zip(
 
         let entry_path = entry
             .enclosed_name()
-            .ok_or_else(|| format!("{skill_name}: unsafe path in ZIP"))?
-            .clone();
+            .ok_or_else(|| format!("{skill_name}: unsafe path in ZIP"))?;
 
         // Strip the subdirectory prefix so files land directly in skill_dir/.
         let relative = entry_path
