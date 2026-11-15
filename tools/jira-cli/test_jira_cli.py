@@ -369,6 +369,14 @@ class Transport(unittest.TestCase):
         self.assertIn('HTTP 404', str(ctx.exception))
         self.assertEqual(request.call_count, 1)
 
+    def test_http_error_responses_are_closed(self):
+        retried, raised = http_error(503), http_error(404, b'{"errorMessages":["no"]}')
+        with patch.object(self.client.opener, 'open', side_effect=[retried, raised]), patch('jira_cli.client.time.sleep'):
+            with self.assertRaisesRegex(JiraError, 'HTTP 404'):
+                self.client.request('GET', '/issue/A-1')
+        self.assertTrue(retried.fp.closed, 'a retried error response leaks its socket')
+        self.assertTrue(raised.fp.closed, 'a reported error response leaks its socket')
+
     def test_read_retry_rate_limit(self):
         error = http_error(429, headers={'Retry-After': '0'})
         with patch.object(self.client.opener, 'open', side_effect=[error, response(b'{"id":"1"}')]) as req, patch('jira_cli.client.time.sleep'):
