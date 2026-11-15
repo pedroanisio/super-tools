@@ -33,6 +33,7 @@ target/
 
 # --- vendored binaries (downloaded by tool `deps.py` sidecars; not source) ---
 tools/*/vendor/
+# stmt vendors MIT-licensed JavaScript source (tools/stmt/THIRD-PARTY.md), not a download: track it.
 !tools/stmt/vendor/
 
 # --- ephemeral output ---
@@ -61,5 +62,6 @@ generated/doc-hygiene/govern/quarantine-manifest.json
 AGENT.md
 
 generated/govern-package/
+generated/stmt-package/
 generated/transcribe/
 generated/video-rea/
