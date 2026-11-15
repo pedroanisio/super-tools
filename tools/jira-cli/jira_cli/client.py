@@ -253,19 +253,20 @@ class Client:
                 with opening() as response:
                     return consume(response)
             except urllib.error.HTTPError as exc:
-                retry = exc.headers.get('Retry-After', '') if exc.headers else ''
-                delay = retry_delay(retry, attempt)
-                if safe and exc.code in (429, 502, 503, 504) and attempt < 3 and delay <= 60:
-                    time.sleep(delay)
-                    continue
-                detail = error_text(exc.read(8192).decode('utf-8', errors='replace'))
-                detail = detail.replace(self.auth, '[REDACTED]').replace(self.token, '[REDACTED]')
-                uncertain = not safe and (exc.code >= 500 or exc.code in (408, 409))
-                suffix = ' Write outcome may be uncertain; inspect Jira before retrying.' if uncertain else ''
-                if exc.code == 429:
-                    reason = exc.headers.get('RateLimit-Reason') if exc.headers else None
-                    suffix += f' Rate limited; Retry-After={retry or "not provided"}' + (f'; RateLimit-Reason={reason}' if reason else '') + '.'
-                raise JiraError(f'HTTP {exc.code}: {detail}{suffix}', exc.code, uncertain) from None
+                with exc:  # closes the error's response; left open it leaks the socket (a ResourceWarning on 3.14)
+                    retry = exc.headers.get('Retry-After', '') if exc.headers else ''
+                    delay = retry_delay(retry, attempt)
+                    if safe and exc.code in (429, 502, 503, 504) and attempt < 3 and delay <= 60:
+                        time.sleep(delay)
+                        continue
+                    detail = error_text(exc.read(8192).decode('utf-8', errors='replace'))
+                    detail = detail.replace(self.auth, '[REDACTED]').replace(self.token, '[REDACTED]')
+                    uncertain = not safe and (exc.code >= 500 or exc.code in (408, 409))
+                    suffix = ' Write outcome may be uncertain; inspect Jira before retrying.' if uncertain else ''
+                    if exc.code == 429:
+                        reason = exc.headers.get('RateLimit-Reason') if exc.headers else None
+                        suffix += f' Rate limited; Retry-After={retry or "not provided"}' + (f'; RateLimit-Reason={reason}' if reason else '') + '.'
+                    raise JiraError(f'HTTP {exc.code}: {detail}{suffix}', exc.code, uncertain) from None
             except (urllib.error.URLError, TimeoutError, OSError, ValueError):
                 suffix = ' Inspect Jira before retrying: the write may have succeeded.' if not safe else ''
                 raise JiraError('Network/TLS error or invalid JSON response.' + suffix, uncertain=not safe) from None
