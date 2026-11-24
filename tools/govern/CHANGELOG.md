@@ -9,6 +9,12 @@ All notable changes to govern are documented here, following Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.3.11] - 2026-11-24
+
+### Fixed
+
+- `bin/govern` is the one 0.3.9 shipped: `govern help` without `st-man` runs `govern.ts help` (Node) instead of printing the launcher's MANPAGE block. The 0.3.9 recovery commit took only `tools/govern`, so 0.3.10 went out with the 0.3.8 launcher.
+
 ## [0.3.10] - 2026-11-24
 
 ### Changed
