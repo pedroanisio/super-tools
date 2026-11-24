@@ -257,7 +257,7 @@ export function checkAnswer(raw: string): { ok: true; a: { resposta: string; apu
 /** What must not reach the channel is not the URL: it is the secret inside it and the ping. A draft that answers
  * "qual era a notificationUrl" with the URL removed answers nothing — that happened, in this thread. So a link keeps
  * its host, its path and its query, loses any embedded credential and the VALUE of any parameter whose name reads as
- * a secret (ferramentas.loki.redacao p0: a log URL carries tokens, but ?externalId=6053806&status=PAID carries the
+ * a secret (ferramentas.loki.redacao p0: a log URL carries tokens, but ?externalId=1234567&status=PAID carries the
  * answer), and comes back in backticks, which Slack renders as data instead of a clickable link. A mention keeps the
  * name and loses the ping. Refusal stays for what cannot be repaired: the shape, and a claimed action. */
 const SECRET_PARAM = /(token|secret|signature|sign|key|auth|password|pwd|senha|credential|session|cvv|card|bearer)/i;

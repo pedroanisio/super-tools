@@ -74,8 +74,8 @@ const responses = () => {
   return { sent, request };
 };
 
-test("the server profile: Tayet takes three buttons, closes a card on its first click and talks over Socket Mode", () => {
-  assert.deepEqual(TAYET, { kind: "tayet", api: SIDECAR, maxButtons: 3, singleAnswer: true, socketOnly: true });
+test("the server profile: Tayet takes 25 buttons and closes a card on its first click", () => {
+  assert.deepEqual(TAYET, { kind: "tayet", api: SIDECAR, maxButtons: 25, singleAnswer: true });
   assert.equal(serverOf(undefined, {}).api, "https://slack.com/api");
   assert.equal(serverOf({ server: "tayet", api: SIDECAR }, { GOVERN_SLACK_API: "http://127.0.0.1:9/x" }).api, "http://127.0.0.1:9/x", "the environment wins");
   // A URL Slack hands out is Slack's own host over https, or on the configured non-Slack API's own origin; nothing else.
@@ -88,11 +88,8 @@ test("the server profile: Tayet takes three buttons, closes a card on its first 
     { type: "context", elements: [{ type: "mrkdwn", text: "b" }] }]), "a\n\nb");
 });
 
-test("the config refuses Tayet with Slack forms or without Socket Mode, and an API that is not an http(s) URL", () => {
+test("the config refuses an API that is not an http(s) URL and an unknown server; Tayet with forms or over HTTP is accepted", () => {
   for (const [slack, why] of [
-    [{ server: "tayet", transport: "socket", forms: true }, /slack\.forms: must be off/],
-    [{ server: "tayet" }, /slack\.transport: must be "socket"/],
-    [{ server: "tayet", transport: "http" }, /slack\.transport: must be "socket"/],
     [{ api: "ftp://127.0.0.1/x" }, /slack\.api: must be an http/],
     [{ server: "mattermost" }, /slack\.server/],
   ] as const) {
@@ -100,6 +97,14 @@ test("the config refuses Tayet with Slack forms or without Socket Mode, and an A
     setConfig(e, { slack: { team: "T0TEAM", ...slack } });
     const r = govern(e, ["slack", "serve"], { SLACK_SIGNING_SECRET: "signing-secret-with-32-characters", SLACK_APP_TOKEN: "local" });
     assert.notEqual(r.code, 0); assert.match(r.err, why);
+  }
+  // From tayet-agent 0.3 (Tayet server 0.1.2) a sidecar has forms and posts signed clicks over HTTP: the config takes both,
+  // and serve gets past the config to the missing bot token.
+  for (const slack of [{ server: "tayet", transport: "socket", forms: true }, { server: "tayet" }, { server: "tayet", transport: "http", forms: true }]) {
+    const e = makeEnv("slack-tayet-config");
+    setConfig(e, { slack: { team: "T0TEAM", ...slack } });
+    const r = govern(e, ["slack", "serve"], { SLACK_SIGNING_SECRET: "signing-secret-with-32-characters", SLACK_APP_TOKEN: "local" });
+    assert.doesNotMatch(r.err, /slack\.(forms|transport|server):/, JSON.stringify(slack));
   }
 });
 
@@ -189,7 +194,7 @@ test("notify on Tayet: the card's text is the whole message, and a card a click 
   });
 }));
 
-test("notify on Tayet: five choices go out as two cards of at most three buttons, and both close when the gate is decided", async () => scenario(async (e) => {
+test("notify on Tayet: five choices go out on one card, which closes when the gate is decided", async () => scenario(async (e) => {
   // Lane t2 starts at the pick stage: its gate has four options and Send back.
   write(join(e.root, "PALS-Notes/processes/choices.json"), JSON.stringify({ ...PROCESS, name: "choices", stages: PROCESS.stages.slice(1), gates: PROCESS.gates.slice(1) }));
   create("t2", { process: "choices", title: "Ticket two" });
@@ -199,18 +204,17 @@ test("notify on Tayet: five choices go out as two cards of at most three buttons
     const r = await notify({ api, server, token: "local", channel: "C0SUP", lanes: ["t2"] });
     assert.deepEqual(r.failed, []);
     const posts = calls.filter((c) => c.method === "chat.postMessage");
-    assert.deepEqual(posts.map((c) => actionsOf(c.body).length), [3, 2]);
-    assert.match(String(posts[1]!.body.text), /more choices \(2 of 2\)/);
-    // Gil picks option 4, on the second card.
+    assert.deepEqual(posts.map((c) => actionsOf(c.body).length), [5], "a Tayet card carries up to 25 buttons");
+    // Gil picks option 4.
     const { request } = responses();
     const v = decisionValue(load("t2"), { gate: "choose" }, "approve", { final: "D" });
-    const c = await handleSocketInteraction({ ...click(v, { user: "U0GIL", label: "Option 4", ts: "1793000000.000002", responseUrl: `${new URL(api).origin}/slack/response/y` }) }, "E9", { server, request });
+    const c = await handleSocketInteraction({ ...click(v, { user: "U0GIL", label: "Option 4", ts: "1793000000.000001", responseUrl: `${new URL(api).origin}/slack/response/y` }) }, "E9", { server, request });
     assert.equal(c.status, 200, JSON.stringify(c.value));
     assert.equal(load("t2").data?.["final"], "D");
     calls.length = 0;
     const done = await notify({ api, server, token: "local", channel: "C0SUP", lanes: ["t2"] });
     assert.deepEqual(done.closed, ["t2:gate:choose"]);
-    assert.deepEqual(calls.filter((x) => x.method === "chat.update").map((x) => x.body.ts).sort(), ["1793000000.000001", "1793000000.000002"]);
+    assert.deepEqual(calls.filter((x) => x.method === "chat.update").map((x) => x.body.ts).sort(), ["1793000000.000001"]);
     assert.equal(answered().size, 0);
   });
 }));
