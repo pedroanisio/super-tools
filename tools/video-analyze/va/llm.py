@@ -6,14 +6,19 @@ All LLM output must be treated as untrusted and validated explicitly.
 
 The model's reply, and every cache entry (a stored reply), is parsed and
 validated by `synthesis.parse_synthesis` against what the request carried
-before anything uses it. A reply that fails is discarded, never cached, and
-the run's notes list its problems; its cost stays in the ledger. A valid
+before anything uses it. A fresh reply that fails is never cached and never
+patched locally: the model is shown its own reply and every problem the
+validator found and asked once (`Config.corrections`, at most
+MAX_CORRECTIONS) for a complete corrected reply, which goes through the same
+parse and the same spending check. A reply that still fails is discarded and
+the run's notes list its problems; every call's cost stays in the ledger. A valid
 reply that departs from the caps and form the prompt asks for (too many
 scenes, beats, findings or closing entries, long frame notes, beats not in
 `mm:ss — what happens` form; see `synthesis.form_departures`) is kept as
 returned: the result lists every departure in `form_departures`, the notes
-say so, and the log has a warning. There is one request per run and no retry;
-the batch wait is bounded by `batch_wait_s` and SDK retries by `retries`.
+say so, and the log has a warning. There is one request per run plus at most
+`corrections` correction turns (none in batch mode); the batch wait is
+bounded by `batch_wait_s` and SDK retries by `retries`.
 
 Claude accepts text and still images (JPEG, PNG, GIF, WebP) — not audio or
 video. So what leaves this machine is: downscaled JPEG stills, the transcript
@@ -64,6 +69,8 @@ MAX_IMAGE_PAYLOAD = 20 * 1024 * 1024   # stay well under the 32 MB request limit
 MAX_OUTPUT_TOKENS = 32000
 BATCH_DISCOUNT = 0.5                   # Message Batches are billed at half price
 NOTE_PROBLEMS = 8                      # validation problems quoted in a note; the log has them all
+MAX_CORRECTIONS = 2                    # hard ceiling on correction turns per request
+CORRECTION_PROBLEMS = 40               # validation problems quoted back to the model
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -97,6 +104,21 @@ class Config:
     batch: bool = False
     batch_wait_s: float = 3600.0
     batch_poll_s: float = 30.0
+    corrections: int = 1
+
+
+def correction_prompt(problems: list[str]) -> str:
+    """The follow-up turn after a reply failed validation: the problems, verbatim, and what to return."""
+    shown = problems[:CORRECTION_PROBLEMS]
+    more = (f"\n(and {len(problems) - CORRECTION_PROBLEMS} more of the same kinds)"
+            if len(problems) > CORRECTION_PROBLEMS else "")
+    return ("Your reply failed validation and cannot be used. The validator found:\n"
+            + "\n".join(f"- {p}" for p in shown) + more
+            + "\n\nReturn the complete analysis again, in the same schema, with every one of these "
+            "problems corrected. Change only what the problems require; keep everything else as it was. "
+            "A beat outside its scene means either the beat's timestamp or the scene's start_s/end_s is "
+            "wrong: fix whichever disagrees with the stills and the transcript, and keep scenes in order "
+            "without overlap.")
 
 
 @dataclass
@@ -149,7 +171,7 @@ Retention and audience claims are hypotheses, because no audience analytics were
 
 Finish with what the maker can use: what works, what does not, techniques worth reusing, and improvements ordered by how much they would help.
 
-Be economical with words: the reader wants the points, and every output token costs money. Keep each evidence string to one sentence, give at most five findings per dimension (the ones that matter most), at most twelve scenes with up to five beats each (each beat written as `mm:ss — what happens`), at most six entries in each closing list, and one note of under 25 words per still in frame_notes.
+Be economical with words: the reader wants the points, and every output token costs money. Keep each evidence string to one sentence, give at most five findings per dimension (the ones that matter most), at most twelve scenes with up to five beats each (each beat written as `mm:ss — what happens`), at most six entries in each closing list, and one note of under 25 words per still in frame_notes. Every beat's timestamp must fall inside its own scene's start_s–end_s, so set a scene's start_s no later than its first beat.
 """
 
 
@@ -251,9 +273,13 @@ class Analyst:
         All LLM output must be treated as untrusted and validated explicitly.
 
         `parse` must raise SynthesisInvalid on any defect. A cached reply goes
-        through `parse` too and is ignored if it fails. A fresh reply that is
-        refused, cut off, without exactly one text block, or rejected by
-        `parse` is discarded with a note and never cached. No retry.
+        through `parse` too and is ignored if it fails. A fresh reply rejected
+        by `parse` is never cached or patched: the model gets its reply and the
+        problems back and is asked for a complete corrected reply, at most
+        `corrections` times (never in batch mode), each turn passing the same
+        spending check and the same `parse`. A reply that is refused, cut off,
+        without exactly one text block, or still rejected after the last turn
+        is discarded with a note. Every call's cost stays in the ledger.
         """
         wire = [{k: v for k, v in b.items() if not k.startswith("_")} for b in content]
         key = hashlib.sha256(json.dumps(
@@ -275,15 +301,66 @@ class Analyst:
                                           "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0})
                 return cached
 
-        est_tokens, est_cost = self.estimate(content, SYSTEM, max_tokens)
+        messages: list[dict] = [{"role": "user", "content": wire}]
+        est_tokens, _ = self.estimate(content, SYSTEM, max_tokens)
+        corrections = 0 if self.cfg.batch else max(0, min(self.cfg.corrections, MAX_CORRECTIONS))
+        for turn in range(corrections + 1):
+            label = name if turn == 0 else f"{name} correction {turn}"
+            try:
+                self._check_budget(label, messages, max_tokens, est_tokens)
+            except BudgetExceeded as e:
+                if turn == 0:
+                    raise
+                self.notes.append(f"The {name} response was discarded and no correction was requested: {e}.")
+                LOG.warning("model: %s", e)
+                return None
+            message = self._request(label, messages, schema, max_tokens, cache_file)
+            if message is None:
+                return None
+            if message.stop_reason == "refusal":
+                self.notes.append(f"The model declined the {label} request.")
+                return None
+            if message.stop_reason == "max_tokens":
+                self.notes.append(f"The {label} response hit the {max_tokens}-token output cap and was discarded.")
+                return None
+            texts = [b.text for b in message.content if b.type == "text"]
+            try:
+                if len(texts) != 1:
+                    raise SynthesisInvalid(["the reply has no text block"] if not texts
+                                           else [f"the reply has {len(texts)} text blocks, expected 1"])
+                parsed = parse(texts[0])
+            except SynthesisInvalid as e:
+                if turn < corrections and len(texts) == 1:
+                    self._reject(f"The {label} response failed validation; the model was asked to correct it",
+                                 e.problems)
+                    prompt = correction_prompt(e.problems)
+                    messages = messages + [{"role": "assistant", "content": texts[0]},
+                                           {"role": "user", "content": prompt}]
+                    est_tokens += (len(texts[0]) + len(prompt)) * 2 // 5 + 8
+                    continue
+                self._reject(f"The {label} response failed validation and was discarded", e.problems)
+                return None
+            if turn:
+                self.notes.append(f"The {name} response passed validation after {turn} correction "
+                                  f"turn{'' if turn == 1 else 's'}.")
+            if self.cfg.use_cache and cache_file:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(json.dumps(parsed.to_dict()), encoding="utf-8")
+            return parsed
+        return None
+
+    def _check_budget(self, name: str, messages: list[dict], max_tokens: int, est_tokens: int) -> None:
+        """Raise BudgetExceeded if this request could push spending past the limit or the context window."""
+        pin, pout = self._price(self.cfg.model)
+        scale = BATCH_DISCOUNT if self.cfg.batch else 1.0
+        est_cost = (est_tokens * pin + max_tokens * pout) / 1e6 * scale
         # The local estimate is rough; the token-counting endpoint is exact and free,
         # so use it for the spending check whenever it answers.
         try:
             exact = self.client.messages.count_tokens(
-                model=self.cfg.model, system=SYSTEM, messages=[{"role": "user", "content": wire}]).input_tokens
-            pin, pout = self._price(self.cfg.model)
+                model=self.cfg.model, system=SYSTEM, messages=messages).input_tokens
             est_tokens = exact
-            est_cost = (exact * pin + max_tokens * pout) / 1e6 * (BATCH_DISCOUNT if self.cfg.batch else 1.0)
+            est_cost = (exact * pin + max_tokens * pout) / 1e6 * scale
         except Exception as e:  # counting is an optimisation; any failure falls back to the estimate
             LOG.debug("model: token count unavailable (%s); using the local estimate", type(e).__name__)
         if self.ledger.spent + est_cost > self.ledger.limit_usd:
@@ -294,9 +371,12 @@ class Analyst:
         if limit and est_tokens > limit:
             raise BudgetExceeded(f"{name} needs about {est_tokens:,} input tokens; the model accepts {limit:,}")
 
+    def _request(self, name: str, messages: list[dict], schema: dict, max_tokens: int,
+                 cache_file: Path | None):
+        """Send one request and record its cost; None (with a note) when no reply came back."""
         import anthropic
         try:
-            message = self._send(wire, schema, max_tokens, cache_file)
+            message = self._send(messages, schema, max_tokens, cache_file)
             if message is None:      # a batch that is still processing, or one that failed
                 return None
         except anthropic.AuthenticationError:
@@ -329,32 +409,13 @@ class Analyst:
             "stop_reason": message.stop_reason, "request_id": getattr(message, "_request_id", None)})
         LOG.info("model: %s — %s in / %s out tokens, $%.3f (total $%.2f of $%.2f)", name,
                  f"{tokens_in:,}", f"{usage.output_tokens:,}", cost, self.ledger.spent, self.ledger.limit_usd)
+        return message
 
-        if message.stop_reason == "refusal":
-            self.notes.append(f"The model declined the {name} request.")
-            return None
-        if message.stop_reason == "max_tokens":
-            self.notes.append(f"The {name} response hit the {max_tokens}-token output cap and was discarded.")
-            return None
-        texts = [b.text for b in message.content if b.type == "text"]
-        try:
-            if len(texts) != 1:
-                raise SynthesisInvalid(["the reply has no text block"] if not texts
-                                       else [f"the reply has {len(texts)} text blocks, expected 1"])
-            parsed = parse(texts[0])
-        except SynthesisInvalid as e:
-            self._reject(f"The {name} response failed validation and was discarded", e.problems)
-            return None
-        if self.cfg.use_cache and cache_file:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(parsed.to_dict()), encoding="utf-8")
-        return parsed
-
-    def _send(self, wire: list[dict], schema: dict, max_tokens: int, cache_file: Path | None = None):
+    def _send(self, messages: list[dict], schema: dict, max_tokens: int, cache_file: Path | None = None):
         import anthropic
         kwargs: dict = {
             "model": self.cfg.model, "max_tokens": max_tokens, "system": SYSTEM,
-            "messages": [{"role": "user", "content": wire}],
+            "messages": messages,
             "output_config": {"format": {"type": "json_schema", "schema": schema}},
         }
         if self.caps.get("effort"):

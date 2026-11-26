@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "floors": {
-    "super_tools": 40.62,
+    "super_tools": 42.42,
     "tools/android-nav": 40.42,
     "tools/annotate-html": 50.0,
     "tools/bundled-pos-annotate": 69.23,
@@ -37,7 +37,7 @@
     "tools/tts-dialogue": 75.67,
     "tools/txt-to-rdf": 45.0,
     "tools/upscale-video": 44.44,
-    "tools/video-analyze": 67.88,
+    "tools/video-analyze": 75.86,
     "tools/video-rea": 100.0,
     "tools/yt-channel-stats": 66.66
   }

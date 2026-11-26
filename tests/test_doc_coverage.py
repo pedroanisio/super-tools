@@ -19,6 +19,7 @@ from super_tools.doc_coverage import (
     DynamicEnvRead,
     EnvAllowance,
     FlagExemption,
+    ForeignSource,
     Policy,
     check_env,
     check_flags,
@@ -540,6 +541,54 @@ class CliTests(unittest.TestCase):
                         flag_exemptions=(), excluded_paths=())
         self.assertEqual(check_env(repo.root, tools=["demo"], policy=policy), [])
         self.assertEqual(len(check_env(repo.root, policy=policy)), 1)
+
+
+class ForeignSourceTests(unittest.TestCase):
+    """A second launcher whose entry point lives in another tool's directory."""
+
+    def _repo(self) -> Repo:
+        repo = Repo(self, manpage(options="--quiet  less output"), {"tools/demo/main.py": """
+            import argparse
+            argparse.ArgumentParser().add_argument("--quiet")
+        """, "tools/demo/other.py": ("#!/usr/bin/env python3\nimport argparse, os\n"
+                                    "argparse.ArgumentParser().add_argument('--title')\n"
+                                    "os.getenv('OTHER_TOKEN')\n")})
+        other = manpage(options="--title  report title", environment="OTHER_TOKEN  token")
+        (repo.root / "bin" / "other").write_text(other.replace("demo", "other"), encoding="utf-8")
+        (repo.root / "bin" / "other").chmod(0o755)
+        return repo
+
+    POLICY = Policy(allowances=(), dynamic=(), flag_exemptions=(), excluded_paths=(), foreign_sources=(
+        ForeignSource("other", "tools/demo/other.py", "bin/other execs it"),))
+
+    def test_without_the_entry_the_owner_is_blamed(self) -> None:
+        repo = self._repo()
+        self.assertEqual(subjects(check_flags(repo.root, tools=["demo"], policy=EMPTY),
+                                  "flag-undocumented"), ["--title"])
+        self.assertEqual(subjects(check_env(repo.root, tools=["demo"], policy=EMPTY),
+                                  "env-undocumented"), ["OTHER_TOKEN"])
+
+    def test_the_file_is_checked_against_the_claiming_tool(self) -> None:
+        repo = self._repo()
+        self.assertEqual(check_flags(repo.root, policy=self.POLICY), [])
+        self.assertEqual(check_env(repo.root, policy=self.POLICY), [])
+        self.assertEqual([r.name for r in env_reads(repo.root, "other", self.POLICY)], ["OTHER_TOKEN"])
+        self.assertEqual(env_reads(repo.root, "demo", self.POLICY), [])
+
+    def test_claimed_file_still_has_to_be_documented_by_the_claimer(self) -> None:
+        repo = self._repo()
+        (repo.root / "bin" / "other").write_text(manpage().replace("demo", "other"), encoding="utf-8")
+        self.assertEqual(subjects(check_flags(repo.root, tools=["other"], policy=self.POLICY),
+                                  "flag-undocumented"), ["--title"])
+        self.assertEqual(subjects(check_env(repo.root, tools=["other"], policy=self.POLICY),
+                                  "env-undocumented"), ["OTHER_TOKEN"])
+
+    def test_stale_entry_is_reported(self) -> None:
+        repo = Repo(self, manpage(), {})
+        policy = Policy(allowances=(), dynamic=(), flag_exemptions=(), excluded_paths=(), foreign_sources=(
+            ForeignSource("gone", "tools/demo/gone.py", "removed"),))
+        self.assertEqual(subjects(check_env(repo.root, policy=policy), "allowlist-stale"),
+                         ["tools/demo/gone.py"])
 
 
 class NoExecutionTests(unittest.TestCase):

@@ -10,7 +10,9 @@ Two checks, both static (no tool is ever executed):
 
 A tool is an executable in bin/; its code is bin/<tool> plus every source file
 under tools/<tool>/ except tests, dependency and build directories, and the
-paths the policy excludes with a reason.
+paths the policy excludes with a reason. A file the policy assigns to another
+tool (ForeignSource: a second launcher whose entry point lives in this tool's
+directory) is scanned for that tool instead.
 
 Reads are collected per language:
 
@@ -98,11 +100,22 @@ class FlagExemption:
 
 
 @dataclass(frozen=True)
+class ForeignSource:
+    """A file under tools/<owner>/ that is the entry point of another launcher,
+    TOOL: it is scanned for TOOL and against TOOL's manpage, not the owner's."""
+
+    tool: str
+    path: str  # repo-relative file
+    reason: str
+
+
+@dataclass(frozen=True)
 class Policy:
     allowances: tuple[EnvAllowance, ...]
     dynamic: tuple[DynamicEnvRead, ...]
     flag_exemptions: tuple[FlagExemption, ...]
     excluded_paths: tuple[tuple[str, str], ...]  # (repo-relative prefix, reason)
+    foreign_sources: tuple[ForeignSource, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -188,6 +201,12 @@ def source_files(root: Path, tool: str, policy: Policy) -> list[tuple[str, Path,
     lang = _language(launcher)
     if lang:
         out.append((f"bin/{tool}", launcher, lang))
+    claimed = {f.path for f in policy.foreign_sources}
+    for f in policy.foreign_sources:
+        path = root / f.path
+        lang = _language(path) if f.tool == tool and path.is_file() else None
+        if lang:
+            out.append((f.path, path, lang))
     tool_dir = root / "tools" / tool
     if tool_dir.is_dir():
         for dirpath, dirnames, filenames in os.walk(tool_dir):
@@ -195,7 +214,8 @@ def source_files(root: Path, tool: str, policy: Policy) -> list[tuple[str, Path,
             for fname in sorted(filenames):
                 path = Path(dirpath) / fname
                 rel = path.relative_to(root).as_posix()
-                if TEST_FILE_RE.match(fname) or _excluded(rel, policy) or not path.is_file():
+                if (TEST_FILE_RE.match(fname) or _excluded(rel, policy) or rel in claimed
+                        or not path.is_file()):
                     continue
                 lang = _language(path)
                 if lang:
@@ -780,6 +800,9 @@ def check_env(root: Path, tools: Sequence[str] | None = None,
                      for d in policy.dynamic if d not in used_dynamic]
         findings += [Finding("(policy)", "allowlist-stale", p, "excluded_paths")
                      for p, _ in policy.excluded_paths if not (root / p).exists()]
+        findings += [Finding(f.tool, "allowlist-stale", f.path, "ForeignSource")
+                     for f in policy.foreign_sources
+                     if not ((root / f.path).is_file() and (root / "bin" / f.tool).is_file())]
     return _sort(findings)
 
 
@@ -892,6 +915,9 @@ DEFAULT_POLICY = Policy(
         DynamicEnvRead("video-analyze", "tools/video-analyze/va/llm.py", "cfg.api_key_env",
                        ("ANTROPIC_API_KEY",),
                        "LLMConfig.api_key_env, filled from --api-key-env (default checked here)"),
+        DynamicEnvRead("channel-study", "tools/video-analyze/study.py", "ns.api_key_env",
+                       ("ANTROPIC_API_KEY",),
+                       "channel-study --api-key-env NAME; the default is checked here, any other name is the user's own"),
     ),
     flag_exemptions=(
         FlagExemption("tools/notebook-dl/deps.py", _DEPS.format("tools/notebook-dl/deps.py")),
@@ -913,6 +939,10 @@ DEFAULT_POLICY = Policy(
                                   "Gradle's generated wrapper and nothing under it runs as the govern command")),
         ("tools/repo/defaults", ("content repo embeds with include_str! and writes out (docs, prompts, "
                                  "templates, skill scripts such as treemeta.sh); none of it runs as the repo command")),
+    ),
+    foreign_sources=(
+        ForeignSource("channel-study", "tools/video-analyze/study.py",
+                      "bin/channel-study execs it; it lives beside video-analyze to share the va package and venv"),
     ),
 )
 

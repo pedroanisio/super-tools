@@ -201,8 +201,10 @@ SYNTH = {"summary": "A test.", "premise": "Bars and tone.",
 class FakeClient:
     """Stands in for anthropic.Anthropic: records requests, returns canned structured output."""
 
-    def __init__(self, beta_error=None, stop_reason="end_turn", image_input=True, texts=None):
+    def __init__(self, beta_error=None, stop_reason="end_turn", image_input=True, texts=None, replies=None):
         self.sent: list[dict] = []
+        # `replies`: one list of text blocks per request, in order (overrides `texts`).
+        self.replies = list(replies) if replies else None
         self.beta_error, self.stop_reason, self.image_input = beta_error, stop_reason, image_input
         # The text blocks of the reply; by default one block holding SYNTH.
         self.texts = [json.dumps(SYNTH)] if texts is None else texts
@@ -216,9 +218,10 @@ class FakeClient:
                           "effort": {"supported": True, "medium": {"supported": True}}}))
 
     def _message(self, kw):
+        texts = self.replies.pop(0) if self.replies else self.texts
         return SimpleNamespace(
             content=[SimpleNamespace(type="thinking", thinking="")]
-            + [SimpleNamespace(type="text", text=t) for t in self.texts],
+            + [SimpleNamespace(type="text", text=t) for t in texts],
             usage=SimpleNamespace(input_tokens=1000, output_tokens=500, cache_creation_input_tokens=0,
                                   cache_read_input_tokens=0),
             stop_reason=self.stop_reason, model=kw["model"], _request_id="req_test")
@@ -443,7 +446,7 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
         # Model output is validated before it is used or cached; one request, no retry.
         def model_run(tag, texts=None, transcript=None, screenplay=None, image_input=True):
             client = FakeClient(texts=texts, image_input=image_input)
-            analyst = llm.Analyst(llm.Config(cache_dir=tmp / tag), client=client)
+            analyst = llm.Analyst(llm.Config(cache_dir=tmp / tag, corrections=0), client=client)
             analyst.verify_model()
             return analyst, client, analyst.run(a, transcript, screenplay)
 
@@ -558,6 +561,54 @@ if shutil.which("ffmpeg") and shutil.which("ffprobe"):
         check("cache: an entry nested too deeply to decode is not used; the request is made again",
               len(c31.sent) == 1 and res31["synthesis"]["summary"] == "A test."
               and any("cache" in n and "nested too deeply" in n for n in res31["notes"]))
+
+        # Correction turns: a rejected reply goes back to the model with its problems; the
+        # corrected reply passes the same validation; nothing is patched locally.
+        bad_json = json.dumps(dict(SYNTH, scores=SYNTH["scores"][1:]))
+        good_json = json.dumps(SYNTH)
+
+        def corr_run(tag, replies, **cfg):
+            client = FakeClient(replies=replies)
+            analyst = llm.Analyst(llm.Config(cache_dir=tmp / tag, **cfg), client=client)
+            analyst.verify_model()
+            return analyst, client, analyst.run(a, None, None)
+
+        an40, c40, res40 = corr_run("c40", [[bad_json], [good_json]])
+        msgs40 = c40.sent[1]["messages"] if len(c40.sent) == 2 else []
+        check("correction: a rejected reply is sent back with its problems and the corrected reply is used",
+              res40["synthesis"] is not None and len(c40.sent) == 2 and len(msgs40) == 3
+              and msgs40[1] == {"role": "assistant", "content": bad_json}
+              and f"no score for {rubric.DIMENSION_IDS[0]}" in msgs40[2]["content"]
+              and [c["call"] for c in an40.ledger.calls] == ["analysis", "analysis correction 1"]
+              and any("after 1 correction turn" in n for n in res40["notes"])
+              and len(list((tmp / "c40").glob("*.json"))) == 1)
+        an41, c41, res41 = corr_run("c41", [[bad_json], ['{"summary": "half']])
+        check("correction: a corrected reply that still fails is discarded, nothing cached, both calls billed",
+              res41["synthesis"] is None and len(c41.sent) == 2 and len(an41.ledger.calls) == 2
+              and not list((tmp / "c41").glob("*.json"))
+              and any("asked to correct" in n for n in res41["notes"])
+              and any("correction 1 response failed validation and was discarded" in n and "not valid JSON" in n
+                      for n in res41["notes"]))
+        _, c42, res42 = corr_run("c42", [[bad_json]] * 9, corrections=99)
+        check(f"correction: turns are capped at MAX_CORRECTIONS ({llm.MAX_CORRECTIONS}) whatever the config says",
+              res42["synthesis"] is None and len(c42.sent) == llm.MAX_CORRECTIONS + 1)
+        _, c43, res43 = corr_run("c43", [[bad_json], [good_json]], corrections=0)
+        check("correction: 0 turns means a rejected reply is discarded after one request",
+              res43["synthesis"] is None and len(c43.sent) == 1)
+        _, c44, res44 = corr_run("c44", [[good_json, good_json]] * 3)
+        check("correction: a reply without exactly one text block is not echoed back",
+              res44["synthesis"] is None and len(c44.sent) == 1)
+        # price_out=1 USD/Mtok: each request is estimated at $0.032 and billed at $0.0005,
+        # so the first fits a $0.0322 limit and the correction does not.
+        an45, c45, res45 = corr_run("c45", [[bad_json], [good_json]], price_in=0.0, price_out=1.0, max_usd=0.0322)
+        check("correction: a correction past the spending limit is not sent and the note says so truthfully",
+              res45["synthesis"] is None and len(c45.sent) == 1 and res45["stopped"] is None
+              and any("no correction was requested" in n for n in res45["notes"])
+              and not any(n.startswith("Nothing was sent") for n in res45["notes"]))
+        many = [f"problem {i}" for i in range(100)]
+        cp = llm.correction_prompt(many)
+        check("correction: the prompt quotes a bounded number of problems",
+              "- problem 39" in cp and "- problem 40" not in cp and "60 more" in cp)
 
         a["llm"] = {**res, "usage": an.ledger.to_dict(), "transmission": an.manifest}
         for f in a["frames"]:

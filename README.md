@@ -283,6 +283,7 @@ Every tool tracked in `bin/`, with the one-line summary from its manpage
 | `android-nav` | install an Android app and capture all of its navigation | binary: python3, adb; Android device/emulator; credential: none; service: none. |
 | `annotate-html` | render a pos-annotate document as a standalone HTML dashboard | binary: python3; credential: none; service: none. |
 | `bundled-pos-annotate` | annotate many doc-envelopes into one merged annotation | binary: python3; spaCy packages and language model; credential: none; service: none. |
+| `channel-study` | compare several video-analyze runs and write one consolidated PDF report | binary: python3; the video-analyze venv (weasyprint for the PDF); credential: configured API key for the model stage; service: Anthropic API for the model stage. |
 | `claim-chain` | reconstruct a pos-annotate annotated.json as logic-bound claim chains | binary: python3; credential: none; service: none. |
 | `confluence-export` | export every space, page, blog post, comment, label and attachment a Confluence Cloud account can read | binary: python3; credential: Atlassian email and API token; service: Confluence Cloud. |
 | `deep-dive` | generate a two-host NotebookLM-style deep-dive podcast script from source documents, ready for TTS | binary: python3, pdftotext for PDFs; structlog; credential: Anthropic API key (except dry-run); service: Anthropic API (except dry-run). |
