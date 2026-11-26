@@ -1,0 +1,78 @@
+#!/usr/bin/env sh
+# MANPAGE >>>
+# NAME
+#     channel-study — compare several video-analyze runs and write one consolidated PDF report
+# NEEDS
+#     binary: python3; the video-analyze venv (weasyprint for the PDF); credential: configured API key for the model stage; service: Anthropic API for the model stage.
+# SYNOPSIS
+#     channel-study RUN_DIR RUN_DIR... [-o DIR] [--title TEXT] [--llm auto|on|off]
+#                   [--model ID] [--effort LEVEL] [--max-usd N] [--corrections N]
+#                   [--api-key-env NAME] [--no-cache] [--no-pdf] [--json]
+# DESCRIPTION
+#     Reads the analysis.json and frames/ of 2 to 12 video-analyze run
+#     directories (one per video, usually from the same channel) and writes a
+#     report that compares them.
+#
+#     Local part — always, sends nothing: a side-by-side table of the
+#     measurements (duration, shots, cuts per minute, shot lengths, speech
+#     share, words per minute, pauses, loudness, pitch, brightness, colour,
+#     on-screen text, freezes), each labelled consistent / moderate / varies
+#     across the videos from its coefficient of variation; the hues every video
+#     shares; pacing sparklines; per-video pages with stills, palette, the
+#     opening words and, when the run had one, that video's own model analysis
+#     (summary, scenes, strengths, techniques, scores).
+#
+#     Model part — when the API key variable is set: one request with about 8
+#     downscaled stills per video, each video's measurements, the opening and
+#     closing of its transcript and its per-video model analysis. It returns the
+#     channel signature, the recurring formula, techniques seen in at least two
+#     videos, differences, a note per video, recommendations and what cannot be
+#     assessed. The reply is parsed strictly and validated against what was
+#     sent (known videos, stills that were sent, list caps); a failing reply
+#     gets --corrections correction turns and is otherwise discarded with the
+#     reason in the report. Nothing in the report is invented to fill a gap.
+# OPTIONS
+#     -o, --output DIR        output directory (default: var/out/channel-study/<run-id>)
+#     --title TEXT            report title (default: "Channel study")
+#     --llm MODE              auto (use the model if the key is set), on, off (default auto)
+#     --model ID              Anthropic model (default claude-opus-5-5)
+#     --effort LEVEL          low|medium|high|xhigh|max (default medium)
+#     --max-usd N             spending limit for the model part in USD (default 1.00)
+#     --corrections N         correction turns for a reply that fails validation (0-2, default 1)
+#     --api-key-env NAME      variable holding the API key (default ANTROPIC_API_KEY)
+#     --no-cache              ignore and do not write the local response cache
+#     --no-pdf                write study.html, study.md and study.json only
+#     --json                  print study.json to stdout instead of the report path
+#     -h, --help              show this manpage
+# EXIT STATUS
+#     0  report written
+#     1  the report could not be written
+#     2  usage error (bad option, invalid value, too few or too many run directories)
+#     3  --llm on and the key or model is unusable
+#     4  a run directory is missing, is not a video-analyze run, or repeats another's video
+# ENVIRONMENT
+#     ANTROPIC_API_KEY  API key for the model part (the name is intentional; change it
+#                       with --api-key-env). Read at run time only; never written out.
+#     ST_VAR, ST_RUN_ID, ST_LOG_LEVEL — set by this launcher (see README).
+# FILES
+#     study.pdf, study.html, study.md, study.json, and (model part) transmission.json.
+#     Model responses are cached under var/cache/video-analyze/llm/.
+# EXAMPLES
+#     video-analyze a.mp4 -o runs/a && video-analyze b.mp4 -o runs/b && video-analyze c.mp4 -o runs/c
+#     channel-study runs/a runs/b runs/c --title "Quanta Magazine" -o study/
+#     channel-study runs/* --llm off
+# KEYWORDS
+#     channel study compare videos style formula house-style report pdf youtube
+#     video analysis claude anthropic
+# SEE ALSO
+#     video-analyze - media-dl - yt-channel-stats - st-man
+# MANPAGE <<<
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for a in "$@"; do case "$a" in -h|--help) exec "$ROOT/bin/st-man" channel-study ;; esac; done
+export ST_ROOT="$ROOT" ST_VAR="${ST_VAR:-$ROOT/var}"
+: "${ST_RUN_ID:=$(date -u '+%Y%m%dT%H%M%SZ')-$(od -An -N3 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')}"
+export ST_RUN_ID
+PY="$ROOT/tools/video-analyze/.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+exec "$PY" "$ROOT/tools/video-analyze/study.py" "$@"

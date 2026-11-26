@@ -231,6 +231,44 @@ check of about 1.86 at P=8 (a sanity check, not a target); the Brazil P=3
 median of 1.02 is close to the independent value of about 1.07 and shows no
 grid. Sampling differs, so exact agreement is not expected.
 
+## Comparing several videos: `channel-study`
+
+`channel-study` reads 2 to 12 finished run directories (usually one channel's
+videos) and writes one consolidated report: `study.pdf`, `study.html`,
+`study.md` and `study.json`.
+
+<!-- readme-example: skip: needs finished video-analyze runs and an LLM API -->
+```sh
+video-analyze a.mp4 -o runs/a && video-analyze b.mp4 -o runs/b && video-analyze c.mp4 -o runs/c
+channel-study runs/a runs/b runs/c --title "Quanta Magazine" -o study/
+channel-study runs/* --llm off           # measurements only, nothing leaves the machine
+```
+
+- **Local part** (always runs): a side-by-side table of the measurements, each
+  labelled *consistent* (coefficient of variation ≤ 0.15), *moderate* (≤ 0.35)
+  or *varies*. Loudness is judged by its spread in LU instead: ≤ 1.5 or ≤ 4.
+  The local part also shows hues that cover at least 10% of every video,
+  cuts-per-30 s and words-per-minute sparklines, and one page per video. Each
+  video page has stills, palette, opening words and that run's own model
+  analysis, if it had one.
+- **Model part** (when the key is set): one request with 8 stills per video
+  (768 px), each video's measurements, the start and end of its transcript and
+  its per-video analysis. `va.study_synthesis.parse_study` validates the reply.
+  It must cite only known videos (`V1`…) and stills that were actually sent
+  (`V2/F013`). Each recurring technique must cite at least two videos.
+  `per_video` must have exactly one entry per video, in order, and list
+  lengths are capped. A failing reply gets `--corrections` correction turns.
+  If it still fails, it is discarded and the reason goes into the report.
+  `transmission.json` records what was sent.
+- The runs must be distinct (by input SHA-256) and come from `video-analyze`.
+  Runs made with `--llm off` work; their pages just lack the per-video
+  model analysis.
+
+Exit status: 0 report written; 1 report could not be written; 2 usage error
+(bad option, invalid value, fewer than 2 or more than 12 run directories);
+3 `--llm on` with an unusable key or model; 4 a run directory is missing, is
+not a `video-analyze` run, or repeats another's video.
+
 ## Reading the report
 
 `report.md` is also rendered to `report.pdf` (A4, images embedded) through WeasyPrint;

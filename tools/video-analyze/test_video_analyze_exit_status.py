@@ -24,6 +24,7 @@ class ExitStatusTests(unittest.TestCase):
         modules["va.media"].require = Mock()
         modules["va.llm"].LLMUnavailable = Unavailable
         modules["va.llm"].Config = lambda **kw: SimpleNamespace(**kw)
+        modules["va.llm"].MAX_CORRECTIONS = 2
         modules["va.llm"].Analyst = Mock(side_effect=Unavailable("unusable key/model"))
         modules["va.speech"].promo_candidates = Mock(return_value=[])
         spec = importlib.util.spec_from_file_location("video_exit_main", Path(__file__).with_name("main.py"))

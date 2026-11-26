@@ -68,6 +68,9 @@
 #     --max-frames N          most frames sent to the model (default 40)
 #     --frame-max-edge PX     long edge of frames sent to the model (default 1024)
 #     --retries N             API retries on rate limits / server errors (default 4)
+#     --corrections N         when a reply fails validation, show the model the problems and
+#                             ask for a corrected reply up to N times (0-2, default 1; each
+#                             turn is billed and checked against --max-usd; off with --batch)
 #     --no-cache              ignore and do not write the local response cache
 #     --no-fallback           do not request server-side refusal fallback
 #     --no-send-frames        send no images (text-only model analysis)
@@ -177,6 +180,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--max-frames", type=int, default=40)
     p.add_argument("--frame-max-edge", type=int, default=1024)
     p.add_argument("--retries", type=int, default=4)
+    p.add_argument("--corrections", type=int, choices=range(llm.MAX_CORRECTIONS + 1), default=1)
     p.add_argument("--no-cache", action="store_true")
     p.add_argument("--no-fallback", action="store_true")
     p.add_argument("--no-send-frames", action="store_true")
@@ -463,7 +467,7 @@ def model_stage(ns: argparse.Namespace, a: dict, out: Path) -> int:
         max_frames=ns.max_frames, frame_max_edge=ns.frame_max_edge, retries=ns.retries,
         use_cache=not ns.no_cache, fallback=not ns.no_fallback, send_frames=not ns.no_send_frames,
         send_transcript=not ns.no_send_transcript, price_in=ns.price_in, price_out=ns.price_out,
-        batch=ns.batch, cache_dir=VAR / "cache" / TOOL / "llm")
+        batch=ns.batch, corrections=ns.corrections, cache_dir=VAR / "cache" / TOOL / "llm")
     transcript_text = speech.as_text(a["transcript"]) if a.get("transcript") else None
     screenplay_text = None
     if ns.screenplay:

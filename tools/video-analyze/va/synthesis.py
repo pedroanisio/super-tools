@@ -308,13 +308,41 @@ def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict:
     return out
 
 
+MAX_JSON_DEPTH = 32   # the schema nests 4 levels; anything far deeper is not an analysis
+
+
+def _json_depth(text: str) -> int:
+    """Deepest bracket nesting in `text`, ignoring brackets inside JSON strings."""
+    depth = deepest = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif ch in "]}":
+            depth -= 1
+    return deepest
+
+
 def decode_json(text: str) -> Any:
     """Strict JSON decode: duplicate keys, NaN and Infinity are errors.
 
-    Nesting deeper than the decoder's recursion limit is an error too: the
-    decoder raises RecursionError, which is mapped here so that it reaches the
-    caller as SynthesisInvalid like any other defect in the reply.
+    Nesting deeper than MAX_JSON_DEPTH is an error too, checked before
+    decoding so the bound does not depend on the interpreter's decoder (Python
+    3.14 decodes 20,000 levels without a RecursionError); a RecursionError the
+    decoder still raises is mapped the same way.
     """
+    if _json_depth(text) > MAX_JSON_DEPTH:
+        raise SynthesisInvalid(["the reply is nested too deeply to decode"])
     try:
         return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_reject_constant)
     except ValueError as exc:  # JSONDecodeError is a ValueError
