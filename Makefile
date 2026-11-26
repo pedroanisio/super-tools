@@ -207,10 +207,13 @@ test-selftests:
 ## test-node: the node suites (tools/*/test/*.test.ts and *.test.js); a failing suite prints node's failing-tests report
 test-node:
 	echo "==> test: node suites (tools/*/test/*.test.ts, *.test.js)"
+	# Half the processors: a test file spawns node children of its own, so one file per processor runs about twice
+	# as many busy processes as the machine has, and the suites' time limits then measure the machine, not the code.
+	jobs=$$(( ( $$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2) + 1 ) / 2 ))
 	for d in $$(find tools -maxdepth 2 -type d -name test | sort); do
 	  files=$$(ls "$$d"/*.test.ts "$$d"/*.test.js 2>/dev/null) || true
 	  [ -n "$$files" ] || continue
-	  if out=$$( node --test --test-reporter=spec --disable-warning=ExperimentalWarning $$files 2>&1 ); then
+	  if out=$$( node --test --test-concurrency=$$jobs --test-reporter=spec --disable-warning=ExperimentalWarning $$files 2>&1 ); then
 	    echo "  PASS $$d ($$(printf '%s\n' "$$out" | grep -oE '^ℹ pass [0-9]+' | grep -oE '[0-9]+') passed)"
 	  else
 	    echo "  FAIL $$d"
