@@ -205,17 +205,18 @@ test("a polling service: exit 75 is 'not yet', asked again after poll seconds wi
   const e = makeEnv("canary-poll");
   write(join(processes(e), "espera.json"), JSON.stringify({
     version: 1, name: "espera", fields: {},
-    stages: [{ name: "esperar", service: { command: "olhar", attempts: 1, poll: 1 }, next: [{ to: ["fim"] }] }, { name: "fim", next: [] }], gates: [],
+    stages: [{ name: "esperar", service: { command: "olhar", attempts: 1, poll: 3600 }, next: [{ to: ["fim"] }] }, { name: "fim", next: [] }], gates: [],
   }));
   assert.equal(govern(e, ["new", "w1", "--process", "espera", "--title", "w"]).code, 0);
   const counter = join(e.root, "count");
   writeFileSync(counter, "0");
   const script = `const fs=require('fs');const n=+fs.readFileSync(${JSON.stringify(counter)},'utf8')+1;fs.writeFileSync(${JSON.stringify(counter)},String(n));console.log('round '+n);process.exit(n<3?75:0)`;
   assert.equal(govern(e, ["cmd", "w1", "olhar", "--", process.execPath, "-e", script]).code, 0);
+  // The poll is an hour, so the next pass is "due at" however slowly this machine runs it; editRun makes it due now.
   const editRun = () => { const f = join(e.root, "PALS-Notes", "govern-state", "drive", "state.json"), s = JSON.parse(readFileSync(f, "utf8")); delete s["w1:esperar"].notBefore; writeFileSync(f, JSON.stringify(s)); };
   const first = govern(e, ["drive"]);
   assert.equal(first.code, 0, first.out + first.err);
-  assert.match(first.out, /w1 esperar: not yet; asked again after 1s .*round 1/);
+  assert.match(first.out, /w1 esperar: not yet; asked again after 3600s .*round 1/);
   assert.match(govern(e, ["drive"]).out, /due at/);
   editRun();
   assert.match(govern(e, ["drive"]).out, /not yet.*round 2/);
