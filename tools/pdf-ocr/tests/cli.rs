@@ -2,10 +2,28 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::RwLock;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+/// Held for writing while a program file is written and for reading while a child is started.
+/// A child started while another test still has a program open for writing holds that descriptor
+/// until its own exec, and running the program in that moment fails with "Text file busy".
+static PROGRAMS: RwLock<()> = RwLock::new(());
+/// `Command::output`, with the start of the child kept apart from the writing of program files.
+fn output(command: &mut Command) -> Output {
+    let child = {
+        let _starting = PROGRAMS.read().unwrap();
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    child.wait_with_output().unwrap()
+}
 struct Sandbox(PathBuf);
 impl Sandbox {
     fn new() -> Self {
@@ -29,6 +47,7 @@ impl Sandbox {
     }
     fn script(&self, name: &str, body: &str) {
         let p = self.0.join(name);
+        let _writing = PROGRAMS.write().unwrap();
         fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -47,10 +66,7 @@ impl Sandbox {
         c
     }
     fn run(&self, args: &[&str]) -> Output {
-        self.command(env!("CARGO_BIN_EXE_pdf-ocr"))
-            .args(args)
-            .output()
-            .unwrap()
+        output(self.command(env!("CARGO_BIN_EXE_pdf-ocr")).args(args))
     }
     fn renderer(&self, mode: &str) {
         self.script(
@@ -431,26 +447,22 @@ fn test_launcher_help_build_failure_and_exec() {
         .collect::<String>();
     assert_eq!(
         strings(
-            &s.command(repo.join("bin/pdf-ocr"))
-                .arg("--help")
-                .output()
-                .unwrap(),
+            &output(s.command(repo.join("bin/pdf-ocr")).arg("--help")),
             0
         ),
         (expected.clone(), String::new())
     );
     // Copy the launcher verbatim so the release executable/build artifacts stay temporary.
     fs::create_dir(s.0.join("bin")).unwrap();
-    fs::copy(repo.join("bin/pdf-ocr"), s.0.join("bin/pdf-ocr")).unwrap();
+    {
+        let _writing = PROGRAMS.write().unwrap();
+        fs::copy(repo.join("bin/pdf-ocr"), s.0.join("bin/pdf-ocr")).unwrap();
+    }
     s.script(
         "cargo",
         "printf '%s\\n' \"$@\" > \"$LOG\"; printf 'build unavailable\\n' >&2; exit 73",
     );
-    let actual = s
-        .command(repo.join("bin/pdf-ocr"))
-        .arg("--bad")
-        .output()
-        .unwrap();
+    let actual = output(s.command(repo.join("bin/pdf-ocr")).arg("--bad"));
     if repo.join("tools/pdf-ocr/target/release/pdf-ocr").exists() {
         assert_eq!(
             strings(&actual, 2),
@@ -474,10 +486,7 @@ fn test_launcher_help_build_failure_and_exec() {
     }
     assert_eq!(
         strings(
-            &s.command(s.0.join("bin/pdf-ocr"))
-                .arg("scan.pdf")
-                .output()
-                .unwrap(),
+            &output(s.command(s.0.join("bin/pdf-ocr")).arg("scan.pdf")),
             73
         ),
         (String::new(), "build unavailable\n".into())
@@ -493,13 +502,7 @@ fn test_launcher_help_build_failure_and_exec() {
     fs::create_dir_all(&release).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pdf-ocr"), release.join("pdf-ocr")).unwrap();
     assert_eq!(
-        strings(
-            &s.command(s.0.join("bin/pdf-ocr"))
-                .arg("--bad")
-                .output()
-                .unwrap(),
-            2
-        ),
+        strings(&output(s.command(s.0.join("bin/pdf-ocr")).arg("--bad")), 2),
         (
             String::new(),
             format!("pdf-ocr: unexpected argument: --bad\n\n{}\n", usage())
