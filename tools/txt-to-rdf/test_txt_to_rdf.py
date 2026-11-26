@@ -299,8 +299,10 @@ class TxtToRdfTests(unittest.TestCase):
         result = subprocess.run([launcher, "--format", "invalid"], cwd=self.root, env=self.env,
                                 capture_output=True, text=True, check=False)
         self.assertEqual((result.returncode, result.stdout), (2, ""))
-        self.assertEqual(result.stderr.splitlines()[-1],
-                         "main.py: error: argument --format: invalid choice: 'invalid' (choose from turtle, ntriples, jsonld, xml)")
+        # argparse quotes the choices in some Python releases and not in others.
+        self.assertRegex(result.stderr.splitlines()[-1],
+                         r"^main\.py: error: argument --format: invalid choice: 'invalid' "
+                         r"\(choose from '?turtle'?, '?ntriples'?, '?jsonld'?, '?xml'?\)$")
         self.assertEqual(list(self.root.iterdir()), [self.bin])
 
     @unittest.skipUnless(HAS_RDFLIB, "rdflib is missing")
