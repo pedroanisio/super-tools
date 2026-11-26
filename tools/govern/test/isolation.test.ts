@@ -108,7 +108,8 @@ test("importing the helpers puts a test file in a temp workspace, whatever the e
 
 test("a real test file run from inside a live workspace leaves that workspace untouched", () => {
   const { live, env, before } = hostile();
-  const r = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "--test", join(HERE, "attribution.test.ts")], { cwd: live, encoding: "utf8", timeout: 120000, env });
+  // The timeout only stops a hang. The file takes about 30 s alone and several times that beside the rest of the suite.
+  const r = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "--test", join(HERE, "attribution.test.ts")], { cwd: live, encoding: "utf8", timeout: 600000, env });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.deepEqual(snapshot(live), before);
 });
