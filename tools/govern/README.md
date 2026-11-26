@@ -197,6 +197,7 @@ uses built-in help when the repository's `st-man` tool is absent.
 
 The process owner can name a gate decider once:
 
+<!-- readme-example: skip: needs a govern workspace whose request process has arc4d3 as a gate owner, and an ops/example lane -->
 ```sh
 govern delegate request '*' --to arc4d3 --quote "arc4d3 decides request gates"
 govern delegate --list
