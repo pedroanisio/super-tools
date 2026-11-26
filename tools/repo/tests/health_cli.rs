@@ -44,20 +44,25 @@ impl Drop for TempRepo {
     }
 }
 
-fn run_health(repo_root: &Path, args: &[&str]) -> Output {
-    Command::new(repo_bin())
+/// `repo health` in `repo_root`, without the Python environment of the shell that runs the tests:
+/// the venv check reads `VIRTUAL_ENV` and `CONDA_DEFAULT_ENV` before it looks at the folder.
+fn health_command(repo_root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(repo_bin());
+    command
         .args(["health"])
         .args(args)
         .current_dir(repo_root)
-        .output()
-        .unwrap()
+        .env_remove("VIRTUAL_ENV")
+        .env_remove("CONDA_DEFAULT_ENV");
+    command
+}
+
+fn run_health(repo_root: &Path, args: &[&str]) -> Output {
+    health_command(repo_root, args).output().unwrap()
 }
 
 fn run_health_with_path(repo_root: &Path, args: &[&str], path: &Path) -> Output {
-    Command::new(repo_bin())
-        .args(["health"])
-        .args(args)
-        .current_dir(repo_root)
+    health_command(repo_root, args)
         .env("PATH", path)
         .output()
         .unwrap()
