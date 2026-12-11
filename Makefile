@@ -210,9 +210,34 @@ test-node:
 	# Half the processors: a test file spawns node children of its own, so one file per processor runs about twice
 	# as many busy processes as the machine has, and the suites' time limits then measure the machine, not the code.
 	jobs=$$(( ( $$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2) + 1 ) / 2 ))
+	suites=()
 	for d in $$(find tools -maxdepth 2 -type d -name test | sort); do
+	  [ -n "$$(ls "$$d"/*.test.ts "$$d"/*.test.js 2>/dev/null)" ] && suites+=("$$d")
+	done
+	[ $${#suites[@]} -gt 0 ] || exit 0
+	command -v node >/dev/null || { echo "  FAIL: node is not installed"; exit 1; }
+	# A tool's package.json engines.node is the Node its suite needs. Check every suite before running any, so an
+	# old Node on PATH is named at once instead of surfacing as assertion failures after the long suites have run.
+	have=$$(node --version)
+	version='^v([0-9]+)\.([0-9]+)\.([0-9]+)'
+	range='^>=([0-9]+)(\.([0-9]+))?(\.([0-9]+))?$$'
+	[[ $$have =~ $$version ]] || { echo "  FAIL: cannot read the Node version from \"$$have\""; exit 1; }
+	h1=$$((10#$${BASH_REMATCH[1]})) h2=$$((10#$${BASH_REMATCH[2]})) h3=$$((10#$${BASH_REMATCH[3]}))
+	for d in "$${suites[@]}"; do
+	  package="$$(dirname "$$d")/package.json"
+	  [ -f "$$package" ] || continue
+	  want=$$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).engines?.node ?? ""' "$$package")
+	  [ -n "$$want" ] || continue
+	  if ! [[ $$want =~ $$range ]]; then
+	    echo "  FAIL $$d: $$package engines.node is \"$$want\"; the gate reads only >=X[.Y[.Z]]"; exit 1
+	  fi
+	  w1=$$((10#$${BASH_REMATCH[1]})) w2=$$((10#$${BASH_REMATCH[3]:-0})) w3=$$((10#$${BASH_REMATCH[5]:-0}))
+	  if (( h1 < w1 || (h1 == w1 && (h2 < w2 || (h2 == w2 && h3 < w3))) )); then
+	    echo "  FAIL $$d: needs Node $$want ($$package engines.node), found $$have"; exit 1
+	  fi
+	done
+	for d in "$${suites[@]}"; do
 	  files=$$(ls "$$d"/*.test.ts "$$d"/*.test.js 2>/dev/null) || true
-	  [ -n "$$files" ] || continue
 	  if out=$$( node --test --test-concurrency=$$jobs --test-reporter=spec --disable-warning=ExperimentalWarning $$files 2>&1 ); then
 	    echo "  PASS $$d ($$(printf '%s\n' "$$out" | grep -oE '^ℹ pass [0-9]+' | grep -oE '[0-9]+') passed)"
 	  else
