@@ -95,6 +95,14 @@
     "export": {
       "summary": "Export full current documents owned by this exact scope, including disabled and expired heads."
     },
+    "render": {
+      "input": "render",
+      "flags": [
+        "out",
+        "check"
+      ],
+      "summary": "Render the visible, active statements as a Markdown view grouped by category. --out FILE writes it, --check FILE compares it (exit 7 when stale); with neither, result.markdown holds it."
+    },
     "convert-md": {
       "input": "markdown",
       "flags": [
@@ -630,6 +638,38 @@
           "category"
         ]
       },
+      "render": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[^\\r\\n]*$"
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]{0,63}$"
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+          }
+        }
+      },
       "after_event": {
         "type": "object",
         "additionalProperties": false,
@@ -713,7 +753,8 @@
     "3": "blocked decision",
     "4": "indeterminate decision or incomplete resolution",
     "5": "conflict, stale lease, busy database or event ID reuse",
-    "6": "unavailable boundary/resource or disabled authoring"
+    "6": "unavailable boundary/resource or disabled authoring",
+    "7": "rendered view differs from the store, or is missing"
   },
   "io": "One UTF-8 JSON envelope on stdout: {protocol:1,ok:true,result} or {protocol:1,ok:false,error:{code,message}}. --json STRING or --file PATH|-; 1 MiB input limit.",
   "workflow": [
