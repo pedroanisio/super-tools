@@ -4,7 +4,7 @@ import { document } from './model.js';
 
 // Produce a reviewable bundle. Only an explicit import can write these records.
 export function convertMarkdown(text, options) {
-  keys(options, ['source', 'prefix', 'owner', 'category']);
+  keys(options, ['source', 'prefix', 'owner', 'category', 'tags']);
   const source = string(options.source, 'source', 1024),
     prefix = id(options.prefix, 'prefix');
   const sha256 = createHash('sha256').update(text).digest('hex'),
@@ -23,6 +23,7 @@ export function convertMarkdown(text, options) {
         statement,
         owner: options.owner,
         category: options.category,
+        ...(options.tags === undefined ? {} : { tags: options.tags }),
         evidence: [{ ref: source, locator: 'lines ' + start + '–' + last, sha256 }]
       });
       statements.push({ id: key, expected_revision: 0, document: entry });

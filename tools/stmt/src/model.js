@@ -1,6 +1,6 @@
 import { compile } from './cel.js';
 import { calendar } from './schedule.js';
-import { id, integer, keys, need, operation, stable, statementId, string, visible } from './common.js';
+import { id, integer, keys, need, operation, stable, statementId, string, tags, visible } from './common.js';
 
 const timestamp = (n, label) => integer(n, label, 0, 253402300799);
 
@@ -41,7 +41,7 @@ function ruleDocument(rule) {
 }
 export function document(data) {
   keys(data, ['statement', 'owner', 'category', 'ttl_seconds', 'priority', 'evidence', 'conditionals', 'rule',
-    'requires', 'enabled', 'override_key'
+    'requires', 'enabled', 'override_key', 'tags'
   ], 'statement');
   string(data.statement, 'statement');
   keys(data.owner, ['type', 'id'], 'owner');
@@ -70,6 +70,7 @@ export function document(data) {
     need(rule === null, 'Only plain instructions may declare override_key');
   }
   need(requires.length === 0 || rule?.effect === 'ACT', 'Only ACT rules may require other statements');
+  const labels = tags(data.tags === undefined ? [] : data.tags);
   return {
     statement: data.statement,
     owner: data.owner,
@@ -81,14 +82,15 @@ export function document(data) {
     enabled,
     rule,
     override_key,
-    requires: [...requires].sort()
+    requires: [...requires].sort(),
+    tags: labels
   };
 }
 export function content(row) {
   const { statement, owner, category, priority, ttl_seconds, evidence, conditionals, enabled, rule, requires,
-    override_key } = row;
+    override_key, tags } = row;
   return { statement, owner, category, priority, ttl_seconds, evidence, conditionals, enabled, rule, requires,
-    override_key };
+    override_key, tags };
 }
 export function validateGraph(rows) {
   const byId = new Map(rows.map(r => [r.id, r]));

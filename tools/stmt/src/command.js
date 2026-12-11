@@ -1,18 +1,19 @@
 import { parseArgs } from 'node:util';
 import { openSync, readSync, closeSync } from 'node:fs';
 import { resolve as absolute, basename } from 'node:path';
-import { Fault, integer, keys, missing, need, object, transaction, visible, scopePath } from './common.js';
+import { Fault, integer, keys, missing, need, object, tag, transaction, visible, scopePath } from './common.js';
 import { contract, writesPolicy } from './contract.js';
-import { openStore, active, exportScope, get, save } from './store.js';
+import { openStore, active, exportScope, get, save, ENGINE_SCHEMA } from './store.js';
 import { resolve, deliver, inspect, journal, tick } from './events.js';
 import { work, claim, acknowledge } from './work.js';
 import { convertMarkdown } from './markdown.js';
 
 const bools = ['help', 'version', 'adopt'];
+const repeated = ['tag'];
 const flags = Object.fromEntries(['db', 'domain', 'scope', 'file', 'json', 'context', 'category', 'if-revision',
-    'revision', 'markdown', ...bools
+    'revision', 'markdown', ...repeated, ...bools
   ]
-  .map(k => [k, { type: bools.includes(k) ? 'boolean' : 'string' }]));
+  .map(k => [k, { type: bools.includes(k) ? 'boolean' : 'string', multiple: repeated.includes(k) }]));
 
 function options(argv) {
   try { return parseArgs({ args: argv, options: flags, allowPositionals: true }); } catch (e) { throw new Fault('USAGE',
@@ -73,7 +74,7 @@ function route(s, cmd, key, o, data) {
   switch (cmd) {
     case 'init':
     case 'scope-add':
-      return { domain: s.domain, scope: s.scope, engine_schema: 1, statement_schema: 2 };
+      return { domain: s.domain, scope: s.scope, engine_schema: ENGINE_SCHEMA, statement_schema: 2 };
     case 'create':
     case 'revise':
       return save(s, [{ id: key, expected_revision: cmd === 'create' ? 0 : numeric(o['if-revision'], '--if-revision',
@@ -89,8 +90,11 @@ function route(s, cmd, key, o, data) {
       return get(s, key, o.revision === undefined ? undefined : numeric(o.revision, '--revision', 1));
     case 'history':
       return get(s, key, undefined, true);
-    case 'list':
-      return active(s).filter(r => o.category === undefined || r.category === o.category);
+    case 'list': {
+      const wanted = (o.tag ?? []).map(tag);
+      return active(s).filter(r => (o.category === undefined || r.category === o.category) &&
+        wanted.every(t => r.tags.includes(t)));
+    }
     case 'resolve':
     case 'match': {
       if (o.context !== undefined) {

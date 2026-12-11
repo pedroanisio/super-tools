@@ -34,7 +34,7 @@ function concurrent(args, env) {
 test('agent discovers JSON contract, writes stdin, revises and reads the real entry point', t => {
   const f = fixture(t),
     { env, call } = harness(f);
-  assert.equal(proc(['--version'], env).body.result.version, '1.0.0');
+  assert.equal(proc(['--version'], env).body.result.version, '1.1.0');
   assert.equal(proc(['--help'], env).body.result.protocol, 1);
   assert.ok(call().body.result.commands.gate);
   assert.equal(call('init').exit, 0);

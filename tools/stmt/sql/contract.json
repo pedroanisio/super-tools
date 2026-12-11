@@ -1,6 +1,6 @@
 {
   "name": "stmt",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "protocol": 1,
   "commands": {
     "contract": {
@@ -40,9 +40,10 @@
       "summary": "Read immutable snapshots of one visible statement."
     },
     "list": {
-      "summary": "Read unexpired, enabled visible heads in precedence order.",
+      "summary": "Read unexpired, enabled visible heads in precedence order. --tag repeats; a head must carry every tag given.",
       "flags": [
-        "category"
+        "category",
+        "tag"
       ]
     },
     "resolve": {
@@ -395,6 +396,15 @@
                 "type": "null"
               }
             ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]{0,63}$"
+            },
+            "maxItems": 32,
+            "uniqueItems": true
           }
         },
         "required": [
@@ -603,6 +613,15 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 256
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._:-]{0,63}$"
+            },
+            "maxItems": 32,
+            "uniqueItems": true
           }
         },
         "required": [
