@@ -6,7 +6,9 @@ import { content, document, validateGraph } from './model.js';
 
 const script = file => readFileSync(new URL('../sql/' + file, import.meta.url), 'utf8');
 const baseSQL = script('statement-store.sql'),
-  engineSQL = script('engine.sql');
+  engineSQL = script('engine.sql'),
+  upgradeSQL = script('engine-v2.sql');
+export const ENGINE_SCHEMA = 2;
 const table = (db, name) => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name);
 const identity = db => db.prepare('SELECT domain,version FROM engine_meta WHERE singleton=1').get();
 export function openStore(path, domain, scope, init = false, adopt = false, register = false) {
@@ -31,7 +33,7 @@ export function openStore(path, domain, scope, init = false, adopt = false, regi
       db.exec(baseSQL);
       transaction(db, () => {
         db.exec(engineSQL);
-        db.prepare('INSERT OR IGNORE INTO engine_meta VALUES(1,?,1)').run(domain);
+        db.prepare('INSERT OR IGNORE INTO engine_meta VALUES(1,?,?)').run(domain, ENGINE_SCHEMA);
         db.exec("INSERT OR IGNORE INTO locations SELECT DISTINCT statement_id,'/' FROM statement_revisions");
         if (legacy)
           for (const row of select(db, true)) {
@@ -43,7 +45,8 @@ export function openStore(path, domain, scope, init = false, adopt = false, regi
     }
     const owner = identity(db);
     if (owner?.domain !== domain) missing();
-    need(owner.version === 1, 'Unsupported engine schema version');
+    need(owner.version === 1 || owner.version === ENGINE_SCHEMA, 'Unsupported engine schema version');
+    if (owner.version === 1) transaction(db, () => { if (identity(db).version === 1) db.exec(upgradeSQL); });
     if (register) transaction(db, () => {
       const parent = scope.slice(0, scope.lastIndexOf('/')) || '/';
       if (!db.prepare('SELECT 1 FROM scopes WHERE path=?').get(parent)) missing();
@@ -71,13 +74,14 @@ function decode(r) {
     rule: JSON.parse(r.rule),
     requires: JSON.parse(r.deps ?? '[]'),
     enabled: r.enabled !== 0,
-    override_key: r.override_key
+    override_key: r.override_key,
+    tags: JSON.parse(r.tags ?? '[]')
   };
 }
 
 function select(db, latest, where = '', args = []) {
   const view = latest ? 'latest_statements' : 'statement_snapshots';
-  return db.prepare(`SELECT s.*, l.scope, o.enabled, o.requires AS deps, o.override_key
+  return db.prepare(`SELECT s.*, l.scope, o.enabled, o.requires AS deps, o.override_key, o.tags
     FROM ${view} s JOIN locations l USING(statement_id)
     LEFT JOIN revision_options o USING(statement_id,revision) ${where}`).all(...args).map(decode);
 }
@@ -115,8 +119,9 @@ function append(store, item, allowSame) {
     category,priority,ttl_seconds,evidence,conditionals,rule) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
     .run(key, rev, data.statement, data.owner.type, data.owner.id, data.category, data.priority, data.ttl_seconds,
       stable(data.evidence), stable(data.conditionals), data.rule === null ? null : stable(data.rule));
-  db.prepare('INSERT INTO revision_options VALUES(?,?,?,?,?)').run(key, rev, Number(data.enabled), stable(data
-    .requires), data.override_key);
+  db.prepare(`INSERT INTO revision_options(statement_id,revision,enabled,requires,override_key,tags)
+    VALUES(?,?,?,?,?,?)`).run(key, rev, Number(data.enabled), stable(data.requires), data.override_key,
+    stable(data.tags));
   return { id: key, revision: rev, changed: true };
 }
 export function save(store, items, allowSame = false) {

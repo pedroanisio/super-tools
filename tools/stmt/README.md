@@ -8,8 +8,8 @@ Use `stmt` as the policy store for an agent runtime. Agents load relevant instru
 
 A store is the single source of truth for an agent runtime's rules. Read a rule in one of two ways, never from a hand-kept copy:
 
-1. **From the database.** Use `stmt list --category C` for a category, `stmt get ID` for one rule with its evidence, and `stmt history ID` for its revisions. Use `stmt resolve --context JSON` for rules whose CEL conditions depend on the context. A statement with no conditionals matches every context, so `resolve` does not narrow those by subject.
-2. **From a generated view.** A tool renders a document such as `CLAUDE.md` or `AGENTS.md` from the store's enabled heads, and renders it again whenever the store changes. A view puts each statement's id beside it, carries a banner naming its generator and the command that regenerates it, and has a check mode that fails when it no longer matches the store. Regenerate the view; never edit it by hand.
+1. **From the database.** Use `stmt list --category C` for a category, `stmt list --tag T` for the rules carrying a tag (repeat `--tag` to require several), `stmt get ID` for one rule with its evidence, and `stmt history ID` for its revisions. Use `stmt resolve --context JSON` for rules whose CEL conditions depend on the context. A statement with no conditionals matches every context, so `resolve` does not narrow those by subject.
+2. **From a generated view.** `stmt render` writes a document such as `CLAUDE.md` or `AGENTS.md` from the store's visible, active heads; run it again whenever the store changes. A view puts each statement's id beside it, carries a banner naming its generator and the command that regenerates it, and `stmt render --check FILE` fails when the file no longer matches the store. Regenerate the view; never edit it by hand.
 
 Hand-written documents such as skills, briefs and notes drift. When one needs a rule, it cites the rule's id instead of restating it; where it does restate a rule, the store's enabled head wins. To change a rule, revise the statement (`revise ID --if-revision N`, or `import` with `expected_revision`), then regenerate every view built from it. `convert-md` is the one-way path in: once prose is migrated, its Markdown is evidence, not a second source.
 
@@ -27,9 +27,11 @@ stmt scope-add --scope /repo
 export STMT_SCOPE=/repo
 stmt import --file "$pkg/examples/repository.json"
 stmt resolve --context '{"branch":"main","reviewed":true}'
+stmt render --json '{"title":"Repository rules"}' --out RULES.md
+stmt render --json '{"title":"Repository rules"}' --check RULES.md
 ```
 
-Here the repository's JSON instruction shadows the domain's Markdown default. The domain's review policy still applies.
+Here the repository's JSON instruction shadows the domain's Markdown default. The domain's review policy still applies. `RULES.md` is the generated view of what an agent at `/repo` reads. The `--check` exits 0 while the store is unchanged.
 
 <!-- readme-example: skip: the first gate exits 3 by design, and ack needs the action_id and token claim returns -->
 ```sh
@@ -88,6 +90,7 @@ A host can also implement the protocol in another language. Every command writes
 | 4 | Evaluation indeterminate or guidance incomplete |
 | 5 | Revision, identity or lease conflict, or a busy database |
 | 6 | Unavailable boundary/resource or disabled authoring |
+| 7 | A rendered view differs from the store, or is missing |
 
 ## Boundaries and precedence
 
@@ -103,7 +106,7 @@ A trusted launcher can pin those environment values. Flags may narrow a pinned s
 
 ## Author and migrate
 
-`create ID` and `revise ID --if-revision N` accept complete documents via `--json`, `--file PATH` or `--file -`. Statement text is 1–512 Unicode code points, with spaces counted. Supply a nonblank `statement`, `owner:{type,id}` and `category`. Optional fields include `priority` (0–4), `ttl_seconds`, `evidence`, Boolean CEL `conditionals`, `enabled`, `override_key`, `rule` and `requires`. Setting `enabled:false` appends a retired revision. TTL starts anew at each revision. `get` and `history` expose past or expired records for inspection.
+`create ID` and `revise ID --if-revision N` accept complete documents via `--json`, `--file PATH` or `--file -`. Statement text is 1–512 Unicode code points, with spaces counted. Supply a nonblank `statement`, `owner:{type,id}` and `category`. Optional fields include `priority` (0–4), `ttl_seconds`, `evidence`, Boolean CEL `conditionals`, `enabled`, `override_key`, `rule`, `requires` and `tags`. A statement has one category and up to 32 tags. A tag is 1–64 lowercase letters, digits, `.`, `_`, `:` or `-`, starting with a letter or digit; the store keeps them sorted, and a change to the tags is a new revision. Setting `enabled:false` appends a retired revision. TTL starts anew at each revision. `get` and `history` expose past or expired records for inspection.
 
 The trigger operation and requested action are separate. This example runs a check after a write changed at least one file.
 
@@ -123,7 +126,7 @@ The trigger operation and requested action are separate. This example runs a che
 
 `requires` lists prerequisite statement IDs. Both endpoints must be ACT rules with identical triggers. The predecessor must be visible from the dependent's scope. `import` accepts forward references in one atomic batch and rejects cycles, missing prerequisites, and cross-boundary links. Editing a referenced trigger can require updating several records in the same batch. A false, expired or disabled prerequisite suppresses its dependents for that occurrence. Failed work cancels its descendants. Unrelated branches may finish.
 
-To migrate prose, preview each source before import. `convert-md` splits paragraphs at Unicode boundaries and records the source file, line span and content digest as evidence. It creates plain instructions. An author can add explicit CEL, actions and chains to the preview.
+To migrate prose, preview each source before import. `convert-md` splits paragraphs at Unicode boundaries and records the source file, line span and content digest as evidence. It creates plain instructions. An optional `tags` list in the metadata is applied to every paragraph. An author can add explicit CEL, actions and chains to the preview.
 
 <!-- readme-example: skip: needs an AGENTS.md in the working directory and a database the Try it example set up -->
 ```sh
@@ -132,7 +135,25 @@ stmt import --file preview.json
 stmt list --category guidance
 ```
 
-Use the same flow for `SKILL.md` or `AGENT.md`. Identical reimports are idempotent. An edited record requires its current `expected_revision`. Review changed paragraph IDs and retire obsolete entries explicitly. `export` produces authoring documents owned by the selected scope. To back up revision history, events and leases together, use SQLite's backup facility. For a populated standalone v1/v2 database, back up the file and run `stmt init --adopt` at `/`. Adoption validates current heads and places legacy statements at the domain root. Oversized current v1 text must first be superseded with a compliant revision; older text remains readable.
+Use the same flow for `SKILL.md` or `AGENT.md`. Identical reimports are idempotent. An edited record requires its current `expected_revision`. Review changed paragraph IDs and retire obsolete entries explicitly. `export` produces authoring documents owned by the selected scope. To back up revision history, events and leases together, use SQLite's backup facility. A database created before tags (engine schema 1) is upgraded in place the first time this version opens it; its existing revisions read as untagged, and older versions of `stmt` then refuse the file. For a populated standalone v1/v2 database, back up the file and run `stmt init --adopt` at `/`. Adoption validates current heads and places legacy statements at the domain root. Oversized current v1 text must first be superseded with a compliant revision; older text remains readable.
+
+## Generate a view
+
+`render` turns the statements visible from the current scope into one Markdown document. Its options come as JSON through `--json` or `--file`: an optional `title` (default `Rules`), `categories` (keep statements in any of them) and `tags` (keep statements carrying all of them).
+
+<!-- readme-example: skip: needs a database the Try it example set up -->
+```sh
+stmt render --json '{"title":"Repository rules","tags":["ci"]}' --out CLAUDE.md
+stmt render --json '{"title":"Repository rules","tags":["ci"]}' --check CLAUDE.md
+```
+
+With `--out FILE` the command writes the file and reports `written`, which is false when the file already held the same bytes. The write goes to a temporary file in the same directory and is renamed into place, and an existing file keeps its mode; a new file gets mode 0600. With `--check FILE` it writes nothing and reports `current`. A stale or missing file exits 7, with `ok:true`, like a gate's `BLOCK`. With neither flag the document is in `result.markdown`. Every form returns the document's `sha256` and the statement `ids` in document order. Consume mode allows `render`.
+
+The document begins with three HTML comments. They name the generator, give the exact `render` command that rebuilds the file, and give the matching `--check` command. Domain, scope and the normalized options are spelled out in those commands, so CI can run the check line as written; `FILE` stands for the view's path. Then come the title, one `##` section per category in code-point order, and one list item per statement in precedence order. An item's first line carries the statement's ID and priority, followed where they apply by its inherited scope, tags, rule (`blocks`, `after … runs`, schedule), prerequisites, override key, CEL conditions and expiry. The statement's text follows, indented into the item.
+
+The text is rendered as Markdown, exactly as stored. Each statement is its own list item, so a code fence or HTML block it leaves open ends with the item and cannot hide the statements after it. An HTML comment left open outside a fence gets a closing `-->`. Other raw HTML passes through unchanged. IDs, conditions and operations appear as code spans; titles and category headings have their ASCII punctuation escaped.
+
+A statement can lose every resolution: when an earlier statement in precedence order shares its `override_key` and has no conditions, that statement always wins. The view leaves such a statement out, even when the winner sits in a category the filters drop. A winner that has conditions does not always apply, so the view keeps both and shows their override key. The output depends only on the store and the options, so the same store always renders the same bytes. Expired and disabled heads are left out, as they are from `list`.
 
 ## Events, schedules and recovery
 

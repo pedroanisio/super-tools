@@ -8,7 +8,8 @@
 #     stmt contract
 #     stmt init [--adopt]  |  scope-add --scope PATH
 #     stmt create ID --json DOC  |  revise ID --if-revision N --json DOC  |  get ID  |  history ID
-#     stmt list [--category C]  |  export  |  import --file PATH
+#     stmt list [--category C] [--tag T]...  |  export  |  import --file PATH
+#     stmt render [--json OPTIONS] [--out FILE | --check FILE]
 #     stmt convert-md --markdown FILE --json '{"prefix":..,"owner":{..},"category":..}'
 #     stmt resolve --context JSON
 #     stmt gate --json REQUEST  |  emit --json EVENT  |  events --json QUERY
@@ -17,7 +18,8 @@
 #     Holds an agent's rules as statements with numbered revisions. resolve returns the
 #     guidance that applies to a context; gate returns ALLOW, BLOCK or INDETERMINATE
 #     before an operation; emit records what happened after it and queues the follow-up
-#     work that ACT rules ask for. Every command writes one JSON envelope to stdout.
+#     work that ACT rules ask for; render writes the rules as a Markdown view. Every command
+#     writes one JSON envelope to stdout.
 #     A database is bound to one domain at init; scopes form a path tree, and a scope
 #     sees its own and its ancestors' statements. The store is the source of truth: agents
 #     read rules from it directly (list, get, history) or from documents generated from it
@@ -28,11 +30,17 @@
 #     --json TEXT              the input document inline
 #     --if-revision N          the revision a revise must replace
 #     --category C             list one category
+#     --tag T                  list only statements carrying tag T; repeat to require several
+#     --out FILE               render: write the view to FILE (atomic; a new file is mode 0600)
+#     --check FILE             render: compare FILE with the store; exit 7 when it differs or is missing
 # EXAMPLES
 #     export STMT_DB="$PWD/rules.sqlite" STMT_DOMAIN=studio STMT_SCOPE=/
 #     stmt init
 #     stmt convert-md --markdown SKILL.md --json '{"prefix":"skill","owner":{"type":"team","id":"me"},"category":"guidance"}' > preview.json
 #     stmt list --category guidance
+#     stmt list --tag ci --tag review
+#     stmt render --json '{"title":"Repository rules","tags":["ci"]}' --out CLAUDE.md
+#     stmt render --json '{"title":"Repository rules","tags":["ci"]}' --check CLAUDE.md
 #     stmt gate --json '{"id":"w1","operation":"code.write","context":{"branch":"main"}}'
 # EXIT STATUS
 #     0 success
@@ -42,6 +50,7 @@
 #     4 evaluation indeterminate, or guidance incomplete
 #     5 revision, identity or lease conflict, or a busy database
 #     6 unavailable boundary or resource, or authoring disabled
+#     7 render --check: the view differs from the store, or is missing
 # ENVIRONMENT
 #     STMT_DB         the SQLite file (created mode 0600)
 #     STMT_DOMAIN     the domain the database is bound to

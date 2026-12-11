@@ -33,6 +33,17 @@ export function id(value, name = 'id') {
   need(typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value), 'Invalid ' + name);
   return value;
 }
+export function tag(value) {
+  need(typeof value === 'string' && /^[a-z0-9][a-z0-9._:-]{0,63}$/.test(value),
+    'Invalid tag: use 1-64 lowercase letters, digits, ".", "_", ":" or "-", starting with a letter or digit');
+  return value;
+}
+export function tags(value) {
+  need(Array.isArray(value) && value.length <= 32, 'Expected a tag list of up to 32 items');
+  value.forEach(tag);
+  need(new Set(value).size === value.length, 'Duplicate tag');
+  return [...value].sort();
+}
 export const statementId = value => string(value, 'statement ID', 1048576);
 export function operation(value) {
   need(typeof value === 'string' && /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(value) && value.length <= 128,

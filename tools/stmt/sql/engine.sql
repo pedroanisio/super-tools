@@ -11,6 +11,7 @@ INSERT OR IGNORE INTO scopes VALUES('/');
 CREATE TABLE IF NOT EXISTS revision_options (
     statement_id TEXT NOT NULL, revision INTEGER NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
     requires TEXT NOT NULL CHECK(json_type(requires)='array'), override_key TEXT,
+    tags TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags) AND json_type(tags)='array'),
     PRIMARY KEY(statement_id,revision),
     FOREIGN KEY(statement_id,revision) REFERENCES statement_revisions(statement_id,revision)
 ) STRICT;

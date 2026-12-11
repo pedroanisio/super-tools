@@ -1,18 +1,22 @@
 import { parseArgs } from 'node:util';
-import { openSync, readSync, closeSync } from 'node:fs';
+import { chmodSync, closeSync, openSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync }
+  from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { resolve as absolute, basename } from 'node:path';
-import { Fault, integer, keys, missing, need, object, transaction, visible, scopePath } from './common.js';
+import { Fault, integer, keys, missing, need, object, tag, transaction, visible, scopePath } from './common.js';
 import { contract, writesPolicy } from './contract.js';
-import { openStore, active, exportScope, get, save } from './store.js';
+import { openStore, active, exportScope, get, save, ENGINE_SCHEMA } from './store.js';
 import { resolve, deliver, inspect, journal, tick } from './events.js';
 import { work, claim, acknowledge } from './work.js';
 import { convertMarkdown } from './markdown.js';
+import { render } from './render.js';
 
 const bools = ['help', 'version', 'adopt'];
+const repeated = ['tag'];
 const flags = Object.fromEntries(['db', 'domain', 'scope', 'file', 'json', 'context', 'category', 'if-revision',
-    'revision', 'markdown', ...bools
+    'revision', 'markdown', 'out', 'check', ...repeated, ...bools
   ]
-  .map(k => [k, { type: bools.includes(k) ? 'boolean' : 'string' }]));
+  .map(k => [k, { type: bools.includes(k) ? 'boolean' : 'string', multiple: repeated.includes(k) }]));
 
 function options(argv) {
   try { return parseArgs({ args: argv, options: flags, allowPositionals: true }); } catch (e) { throw new Fault('USAGE',
@@ -55,6 +59,41 @@ function numeric(text, name, minimum) {
   return integer(Number(text), name, minimum);
 }
 
+const absent = e => { if (e.code !== 'ENOENT') throw e; };
+
+// Write the view beside its target and rename it into place, keeping the mode an existing file has.
+function writeView(path, markdown) {
+  let mode = 0o600;
+  try {
+    mode = statSync(path).mode & 0o777;
+    if (readFileSync(path).equals(Buffer.from(markdown))) return false;
+  } catch (e) { absent(e); }
+  const temp = path + '.' + process.pid + '.' + randomBytes(6).toString('hex') + '.tmp';
+  try {
+    writeFileSync(temp, markdown, { mode, flag: 'wx' });
+    chmodSync(temp, mode);
+    renameSync(temp, path);
+  } catch (e) {
+    try { unlinkSync(temp); } catch (cleanup) { absent(cleanup); }
+    throw e;
+  }
+  return true;
+}
+
+function view(s, o, data) {
+  need(o.out === undefined || o.check === undefined, 'Choose one of --out and --check');
+  for (const path of [o.out, o.check]) need(path === undefined || (path !== '' && path !== '-'),
+    'A view path must name a file');
+  const { markdown, sha256, ids } = render(s, data);
+  if (o.check !== undefined) {
+    let found = null;
+    try { found = createHash('sha256').update(readFileSync(o.check)).digest('hex'); } catch (e) { absent(e); }
+    return { path: o.check, current: found === sha256, sha256, found_sha256: found, ids };
+  }
+  if (o.out !== undefined) return { path: o.out, written: writeView(o.out, markdown), sha256, ids };
+  return { markdown, sha256, ids };
+}
+
 function boundary(o, env, cmd) {
   const path = o.db ?? env.STMT_DB,
     domain = o.domain ?? env.STMT_DOMAIN,
@@ -73,7 +112,7 @@ function route(s, cmd, key, o, data) {
   switch (cmd) {
     case 'init':
     case 'scope-add':
-      return { domain: s.domain, scope: s.scope, engine_schema: 1, statement_schema: 2 };
+      return { domain: s.domain, scope: s.scope, engine_schema: ENGINE_SCHEMA, statement_schema: 2 };
     case 'create':
     case 'revise':
       return save(s, [{ id: key, expected_revision: cmd === 'create' ? 0 : numeric(o['if-revision'], '--if-revision',
@@ -85,12 +124,17 @@ function route(s, cmd, key, o, data) {
     }
     case 'export':
       return exportScope(s);
+    case 'render':
+      return view(s, o, data);
     case 'get':
       return get(s, key, o.revision === undefined ? undefined : numeric(o.revision, '--revision', 1));
     case 'history':
       return get(s, key, undefined, true);
-    case 'list':
-      return active(s).filter(r => o.category === undefined || r.category === o.category);
+    case 'list': {
+      const wanted = (o.tag ?? []).map(tag);
+      return active(s).filter(r => (o.category === undefined || r.category === o.category) &&
+        wanted.every(t => r.tags.includes(t)));
+    }
     case 'resolve':
     case 'match': {
       if (o.context !== undefined) {
@@ -124,6 +168,7 @@ function status(result, cmd) {
     if (events.some(r => r.decision === 'BLOCK')) return 3;
     if (events.some(r => r.decision === 'INDETERMINATE')) return 4;
   }
+  if (cmd === 'render') return result.current === false ? 7 : 0;
   return ['match', 'resolve'].includes(cmd) && result.errors.length ? 4 : 0;
 }
 export function run(argv, env = {}) {
@@ -146,7 +191,7 @@ export function run(argv, env = {}) {
     }
     const data = spec.input ? input(o) : {};
     store = boundary(o, env, cmd);
-    const readOnly = ['get', 'history', 'list', 'export', 'resolve', 'match', 'event', 'events', 'work'].includes(cmd);
+    const readOnly = ['get', 'history', 'list', 'export', 'render', 'resolve', 'match', 'event', 'events', 'work'].includes(cmd);
     const call = () => route(store, cmd, key, o, data);
     const result = readOnly ? transaction(store.db, call, false) : call();
     return success(result, status(result, cmd));
