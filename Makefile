@@ -26,7 +26,7 @@ SHELL := bash
 PY := $(CURDIR)/.venv/bin/python
 MAKEFILE_PATH := $(lastword $(MAKEFILE_LIST))
 
-.PHONY: check check-all conform lint test test-selftests test-node test-tools deps-test ts-deps android stmt-package docs venv help
+.PHONY: check check-all conform lint test test-selftests test-node test-tools deps-test ts-deps android stmt-package stmt-vendor docs venv help
 
 ## check: the gate (default goal): conform + lint + test
 check: conform lint test
@@ -288,7 +288,17 @@ android:
 
 ## stmt-package: build the standalone stmt archive and its SHA256SUMS in generated/stmt-package/ (Node alone runs it)
 stmt-package:
-	node tools/stmt/scripts/package.js
+	cd tools/stmt && node scripts/package.js --out ../../generated/stmt-package
+
+## stmt-vendor: replace tools/stmt with a clean copy of github.com/pedroanisio/stmt at REF (default main); records the commit in tools/stmt/VENDORED.md
+stmt-vendor:
+	cache=var/stmt-upstream; ref="$${REF:-main}"
+	if [ -d "$$cache/.git" ]; then git -C "$$cache" fetch -q origin; else git clone -q https://github.com/pedroanisio/stmt.git "$$cache"; fi
+	git -C "$$cache" checkout -q --detach "$$(git -C "$$cache" rev-parse --verify -q "origin/$$ref" || git -C "$$cache" rev-parse --verify "$$ref")"
+	commit=$$(git -C "$$cache" rev-parse HEAD)
+	rsync -a --delete --exclude .git --exclude VENDORED.md "$$cache/" tools/stmt/
+	printf '%s\n' '# Vendored: stmt' '' 'This directory is a copy of https://github.com/pedroanisio/stmt. Change it there, then run `make stmt-vendor REF=<ref>`;' 'an edit made here is overwritten by the next sync.' '' 'bin/stmt of this repository keeps its own copy of the manpage for st-man: when the manpage in tools/stmt/bin/stmt changes, carry the change over.' '' "Commit: $$commit" > tools/stmt/VENDORED.md
+	echo "tools/stmt is stmt at $$commit"
 
 ## docs: regenerate README.md's generated blocks (tree, tool index, make targets)
 docs: venv
