@@ -11,7 +11,8 @@ Checks:
 
 Only files tracked by git are checked. Paths under a hidden directory, `_tmp/`,
 `generated/`, `var/`, `node_modules/` or `.venv/` are skipped, and so are the
-directories in EXCLUDED_PATHS, whose Markdown is not repository documentation. Links inside
+directories in EXCLUDED_PATHS, whose Markdown is not repository documentation. `backlinks` also
+skips the README of a vendored copy (a directory holding VENDORED.md), which belongs to another repository. Links inside
 fenced code blocks and inline code spans are not links and are ignored.
 
 Usage:
@@ -180,8 +181,11 @@ def backlink_target(readme: str) -> str:
 def missing_backlinks(root: Path) -> list[str]:
     """Sub-READMEs with no link that resolves to the root README.md."""
     missing = []
-    for rel in checked_markdown(_git_ls_files(root)):
-        if rel == "README.md" or posixpath.basename(rel) != "README.md":
+    tracked = _git_ls_files(root)
+    # A vendored copy (its directory holds VENDORED.md) is another repository's README: it cannot link here.
+    vendored = {posixpath.dirname(rel) for rel in tracked if posixpath.basename(rel) == "VENDORED.md"}
+    for rel in checked_markdown(tracked):
+        if rel == "README.md" or posixpath.basename(rel) != "README.md" or posixpath.dirname(rel) in vendored:
             continue
         paths = (local_path(link.target) for link in extract_links(_read(root, rel)))
         if not any(path is not None and resolve(rel, path) == "README.md" for path in paths):

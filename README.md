@@ -471,6 +471,7 @@ Every target, from the `## target:` comment above it in the Makefile:
 | `make ts-deps` | npm ci --ignore-scripts each tools/*/tsconfig.json project (installs the tsc that lint runs) |
 | `make android` | test and build the govern remote Android app (debug APK); needs a JDK 17+ and an Android SDK (ANDROID_HOME) |
 | `make stmt-package` | build the standalone stmt archive and its SHA256SUMS in generated/stmt-package/ (Node alone runs it) |
+| `make stmt-vendor` | replace tools/stmt with a clean copy of github.com/pedroanisio/stmt at REF (default main); records the commit in tools/stmt/VENDORED.md |
 | `make docs` | regenerate README.md's generated blocks (tree, tool index, make targets) |
 | `make help` | list these targets (read from the `## target:` comment above each one) |
 <!-- END GENERATED: make-targets -->

@@ -27,8 +27,8 @@ test('the archive runs stmt from Node alone, CEL included, and leaves the tests 
 
   const list = spawnSync('tar', ['-tzf', archive], {encoding: 'utf8'}).stdout.split('\n').filter(Boolean);
   const folder = `stmt-${version}`;
-  for (const want of ['bin/stmt', 'README.md', 'tools/stmt/src/cli.js', 'tools/stmt/sql/statement-store.sql',
-    'tools/stmt/vendor/cel/lib/index.js', 'tools/stmt/vendor/cel/LICENSE', 'tools/stmt/THIRD-PARTY.md']) {
+  for (const want of ['bin/stmt', 'README.md', 'src/cli.js', 'sql/statement-store.sql',
+    'vendor/cel/lib/index.js', 'vendor/cel/LICENSE', 'THIRD-PARTY.md']) {
     assert.ok(list.includes(`${folder}/${want}`), `missing ${want}`);
   }
   assert.ok(!list.some(p => p.includes('/test/') || p.includes('/scripts/')), 'tests or build scripts were packed');
