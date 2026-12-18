@@ -101,6 +101,17 @@ class BacklinksTest(unittest.TestCase):
         self.assertIn("tools/a/README.md (link to ../../README.md)", out)
         self.assertIn("frontend/README.md (link to ../README.md)", out)
 
+    def test_a_vendored_readme_needs_no_backlink(self) -> None:
+        tree = GitTree(self)
+        tree.write("README.md", "# root\n")
+        tree.write("tools/a/README.md", "# a\n\nno link here\n")
+        tree.write("tools/a/VENDORED.md", "# Vendored\n")
+        tree.write("tools/b/README.md", "# b\n\nno link here\n")
+        code, out = tree.run("backlinks")
+        self.assertEqual(code, 1)
+        self.assertNotIn("tools/a/README.md", out)
+        self.assertIn("tools/b/README.md", out)
+
     def test_wrong_relative_depth_is_not_a_backlink(self) -> None:
         tree = GitTree(self)
         tree.write("README.md", "# root\n")
